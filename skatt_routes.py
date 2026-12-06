@@ -3,12 +3,12 @@
 
 Offentlige aggregater (uten navn) ligger i data/skatt/ og bygges med
 scripts/bygg_skatt_data.py. Persondata (navn og tall per person) ligger aldri
-i git, siden repoet er offentlig. Den hentes fra, i prioritert rekkefølge:
+i git, siden repoet er offentlig. Den leses fra, i prioritert rekkefølge:
 
-  1. SKATT_DB_PATH (sti til skatt_personer.sqlite)
-  2. data/skatt_privat/skatt_personer.sqlite (lokal utvikling)
-  3. S3: s3://$SKATT_S3_BUCKET|$S3_BUCKET_NAME/skatt/skatt_personer.sqlite.gz,
-     lastet ned og pakket ut til en temp-mappe første gang den trengs.
+  1. PostgreSQL på Raspberry Pi-en, skjemaet skatt (SKATT_DATABASE_URL,
+     ellers REGNSKAP_DATABASE_URL / DATABASE_URL_REGNSKAP).
+  2. SQLite: SKATT_DB_PATH eller data/skatt_privat/skatt_personer.sqlite
+     (lokal utvikling).
 
 Hele /skatt ligger bak tilgangskoden i app.py (ikke i _PUBLIC_PATHS).
 """
@@ -19,10 +19,9 @@ import gzip
 import json
 import os
 import re
-import shutil
 import sqlite3
-import tempfile
 import threading
+import time
 from functools import lru_cache
 from pathlib import Path
 
@@ -36,13 +35,12 @@ AGGREGAT_FILER = {
     "postnr": ROOT / "data" / "skatt" / "postnr_aggregater.json",
 }
 LOKAL_DB = ROOT / "data" / "skatt_privat" / "skatt_personer.sqlite"
-S3_NOKKEL = "skatt/skatt_personer.sqlite.gz"
 
 _KODE = re.compile(r"^\d{4}$")
 _MAKS_TREFF = 40
 
 _db_lock = threading.Lock()
-_db_state: dict = {"sti": None, "status": None, "feil": None, "traad": None}
+_db_state: dict = {}
 
 PERSON_FELT = (
     "navn, fodselsaar, inntekt, formue, skatt, formuesskatt, "
@@ -84,71 +82,91 @@ def _poststed(pnr: str | None) -> str | None:
 
 
 # ---------------------------------------------------------------------------
-# Persondata (privat)
+# Persondata (privat): PostgreSQL på Pi-en, ellers lokal SQLite
 # ---------------------------------------------------------------------------
 
-def _s3_bucket() -> str:
-    return (os.environ.get("SKATT_S3_BUCKET") or os.environ.get("S3_BUCKET_NAME") or "").strip()
+_PG_SJEKK_SEK = 60.0
 
 
-def _hent_fra_s3() -> None:
+def _pg_url() -> str:
+    return (
+        os.environ.get("SKATT_DATABASE_URL")
+        or os.environ.get("REGNSKAP_DATABASE_URL")
+        or os.environ.get("DATABASE_URL_REGNSKAP")
+        or ""
+    ).strip()
+
+
+def _sqlite_sti() -> Path | None:
+    miljo = (os.environ.get("SKATT_DB_PATH") or "").strip()
+    for kandidat in (Path(miljo) if miljo else None, LOKAL_DB):
+        if kandidat and kandidat.exists():
+            return kandidat
+    return None
+
+
+def _pg_klar(url: str) -> bool:
+    """Sjekker (med kort cache) at skjemaet skatt finnes i PostgreSQL."""
+    naa = time.monotonic()
+    with _db_lock:
+        if _db_state.get("pg_url") == url and naa - _db_state.get("pg_sjekket", -1e9) < _PG_SJEKK_SEK:
+            return bool(_db_state.get("pg_ok"))
+    ok, feil = False, None
     try:
-        import boto3
+        import psycopg
 
-        bucket = _s3_bucket()
-        mappe = Path(tempfile.gettempdir()) / "prisanalyse_skatt"
-        mappe.mkdir(parents=True, exist_ok=True)
-        gz = mappe / "skatt_personer.sqlite.gz"
-        maal = mappe / "skatt_personer.sqlite"
-        s3 = boto3.client("s3", region_name=os.environ.get("AWS_REGION", "eu-north-1"))
-        s3.download_file(bucket, S3_NOKKEL, str(gz))
-        tmp = maal.with_suffix(".tmp")
-        with gzip.open(gz, "rb") as inn, open(tmp, "wb") as ut:
-            shutil.copyfileobj(inn, ut, length=4 * 1024 * 1024)
-        tmp.replace(maal)
-        gz.unlink(missing_ok=True)
-        with _db_lock:
-            _db_state.update(sti=maal, status="klar", feil=None)
+        with psycopg.connect(url, connect_timeout=5) as con:
+            ok = con.execute("SELECT to_regclass('skatt.personer') IS NOT NULL").fetchone()[0]
+            if not ok:
+                feil = "skjemaet skatt finnes ikke i databasen ennå"
     except Exception as exc:  # noqa: BLE001 - vises som status i UI
-        with _db_lock:
-            _db_state.update(status="feil", feil=f"{type(exc).__name__}: {exc}")
+        feil = f"{type(exc).__name__}: {exc}"
+    with _db_lock:
+        _db_state.update(pg_url=url, pg_sjekket=naa, pg_ok=ok, feil=feil)
+    return ok
+
+
+def _backend() -> tuple[str, str | None]:
+    """('pg', url), ('sqlite', sti), ('feil', None) eller ('mangler', None)."""
+    url = _pg_url()
+    if url and _pg_klar(url):
+        return "pg", url
+    sti = _sqlite_sti()
+    if sti:
+        return "sqlite", str(sti)
+    return ("feil" if url else "mangler"), None
 
 
 def _db_status() -> str:
-    """'klar', 'laster', 'mangler' eller 'feil'. Starter S3-nedlasting ved behov."""
-    with _db_lock:
-        if _db_state["status"] in ("klar", "laster"):
-            return _db_state["status"]
-        if _db_state["status"] == "feil":
-            return "feil"
-        miljo = (os.environ.get("SKATT_DB_PATH") or "").strip()
-        for kandidat in (Path(miljo) if miljo else None, LOKAL_DB):
-            if kandidat and kandidat.exists():
-                _db_state.update(sti=kandidat, status="klar")
-                return "klar"
-        if not _s3_bucket():
-            _db_state["status"] = "mangler"
-            return "mangler"
-        _db_state["status"] = "laster"
-        t = threading.Thread(target=_hent_fra_s3, name="skatt-s3", daemon=True)
-        _db_state["traad"] = t
-        t.start()
-        return "laster"
+    art, _ = _backend()
+    return "klar" if art in ("pg", "sqlite") else art
 
 
-def _db() -> sqlite3.Connection | None:
-    if _db_status() != "klar":
-        return None
-    con = sqlite3.connect(f"file:{_db_state['sti']}?mode=ro", uri=True)
-    con.row_factory = sqlite3.Row
-    return con
+def _sporring(sql: str, params: tuple | list = ()) -> list[dict] | None:
+    """Kjører en lesespørring mot aktiv backend. SQL skrives med ? og
+    tabellnavnene vg/ba/personer; for PostgreSQL legges skjemaet skatt på."""
+    art, kilde = _backend()
+    if art == "pg":
+        import psycopg
+        from psycopg.rows import dict_row
+
+        pg_sql = re.sub(r"\b(FROM|JOIN)\s+(vg|ba|personer)\b", r"\1 skatt.\2", sql).replace("?", "%s")
+        with psycopg.connect(kilde, connect_timeout=5, row_factory=dict_row) as con:
+            return list(con.execute(pg_sql, params).fetchall())
+    if art == "sqlite":
+        con = sqlite3.connect(f"file:{kilde}?mode=ro", uri=True)
+        con.row_factory = sqlite3.Row
+        try:
+            return [dict(r) for r in con.execute(sql, params).fetchall()]
+        finally:
+            con.close()
+    return None
 
 
 def _status_svar(status: str):
     meldinger = {
-        "laster": "Persondata lastes ned. Prøv igjen om noen sekunder.",
-        "mangler": "Persondata er ikke lastet opp ennå. Kartet viser bare aggregater.",
-        "feil": "Klarte ikke å hente persondata: " + str(_db_state.get("feil") or ""),
+        "mangler": "Persondata er ikke koblet til. Kartet viser bare aggregater.",
+        "feil": "Får ikke kontakt med persondatabasen: " + str(_db_state.get("feil") or ""),
     }
     return jsonify({"status": status, "melding": meldinger.get(status, "")}), 503
 
@@ -158,10 +176,6 @@ def _aar_param(standard: int) -> int:
         return int(request.args.get("aar", standard))
     except (TypeError, ValueError):
         abort(400)
-
-
-def _rader(rows) -> list[dict]:
-    return [dict(r) for r in rows]
 
 
 def navn_sok(navn: str) -> str:
@@ -202,20 +216,17 @@ def api_kommune(kode: str):
     if not _KODE.match(kode):
         abort(400)
     aar = _aar_param(2025)
-    con = _db()
-    if con is None:
+    rader = _sporring(
+        f"SELECT p_inntekt, p_formue, p_skatt, {PERSON_FELT} FROM vg WHERE aar = ? AND kommune = ?",
+        (aar, kode),
+    )
+    if rader is None:
         return _status_svar(_db_status())
-    with con:
-        lister = {}
-        for liste in ("inntekt", "formue", "skatt"):
-            rows = con.execute(
-                f"SELECT p_{liste} AS plass, {PERSON_FELT}, p_inntekt, p_formue, p_skatt "
-                f"FROM vg WHERE aar = ? AND kommune = ? AND p_{liste} IS NOT NULL "
-                f"ORDER BY p_{liste}",
-                (aar, kode),
-            ).fetchall()
-            lister[liste] = _rader(rows)
-    con.close()
+    lister = {}
+    for liste in ("inntekt", "formue", "skatt"):
+        p = f"p_{liste}"
+        paa = sorted((r for r in rader if r[p] is not None), key=lambda r: r[p])
+        lister[liste] = [{"plass": r[p], **r} for r in paa]
     return jsonify({"kode": kode, "navn": _kommunenavn(kode), "aar": aar, "lister": lister})
 
 
@@ -224,16 +235,13 @@ def api_postnr(pnr: str):
     if not _KODE.match(pnr):
         abort(400)
     aar = _aar_param(2025)
-    con = _db()
-    if con is None:
+    rader = _sporring(
+        f"SELECT plass, {PERSON_FELT} FROM ba WHERE aar = ? AND postnummer = ? ORDER BY plass",
+        (aar, pnr),
+    )
+    if rader is None:
         return _status_svar(_db_status())
-    with con:
-        rows = con.execute(
-            f"SELECT plass, {PERSON_FELT} FROM ba WHERE aar = ? AND postnummer = ? ORDER BY plass",
-            (aar, pnr),
-        ).fetchall()
-    con.close()
-    return jsonify({"kode": pnr, "navn": _poststed(pnr), "aar": aar, "lister": {"inntekt": _rader(rows)}})
+    return jsonify({"kode": pnr, "navn": _poststed(pnr), "aar": aar, "lister": {"inntekt": rader}})
 
 
 @skatt_bp.route("/api/sok")
@@ -242,19 +250,15 @@ def api_sok():
     deler = [d for d in q.split() if len(d) >= 2][:5]
     if not deler:
         return jsonify({"treff": []})
-    con = _db()
-    if con is None:
-        return _status_svar(_db_status())
     hvor = " AND ".join("navn_sok LIKE ?" for _ in deler)
-    args = [f"%{d}%" for d in deler]
-    with con:
-        rows = con.execute(
-            f"SELECT navn, navn_sok, fodselsaar, forste_aar, siste_aar, antall, kommune, postnummer "
-            f"FROM personer WHERE {hvor} ORDER BY antall DESC, siste_aar DESC LIMIT {_MAKS_TREFF}",
-            args,
-        ).fetchall()
-    con.close()
-    treff = _rader(rows)
+    args = [f"%{d.replace(chr(92), '').replace('%', '').replace('_', '')}%" for d in deler]
+    treff = _sporring(
+        f"SELECT navn, navn_sok, fodselsaar, forste_aar, siste_aar, antall, kommune, postnummer "
+        f"FROM personer WHERE {hvor} ORDER BY antall DESC, siste_aar DESC LIMIT {_MAKS_TREFF}",
+        args,
+    )
+    if treff is None:
+        return _status_svar(_db_status())
     for t in treff:
         t["kommunenavn"] = _kommunenavn(t.get("kommune"))
         t["poststed"] = _poststed(t.get("postnummer"))
@@ -270,23 +274,18 @@ def api_person():
         abort(400)
     if not nokkel:
         abort(400)
-    con = _db()
-    if con is None:
+    vg_rader = _sporring(
+        f"SELECT aar, kommune, p_inntekt, p_formue, p_skatt, {PERSON_FELT} "
+        f"FROM vg WHERE navn_sok = ? AND fodselsaar = ? ORDER BY aar",
+        (nokkel, fodselsaar),
+    )
+    if vg_rader is None:
         return _status_svar(_db_status())
-    with con:
-        vg = con.execute(
-            f"SELECT aar, kommune, p_inntekt, p_formue, p_skatt, {PERSON_FELT} "
-            f"FROM vg WHERE navn_sok = ? AND fodselsaar = ? ORDER BY aar",
-            (nokkel, fodselsaar),
-        ).fetchall()
-        ba = con.execute(
-            f"SELECT aar, postnummer, plass, {PERSON_FELT} "
-            f"FROM ba WHERE navn_sok = ? AND fodselsaar = ? ORDER BY aar",
-            (nokkel, fodselsaar),
-        ).fetchall()
-    con.close()
-    vg_rader = _rader(vg)
-    ba_rader = _rader(ba)
+    ba_rader = _sporring(
+        f"SELECT aar, postnummer, plass, {PERSON_FELT} "
+        f"FROM ba WHERE navn_sok = ? AND fodselsaar = ? ORDER BY aar",
+        (nokkel, fodselsaar),
+    ) or []
     for r in vg_rader:
         r["kommunenavn"] = _kommunenavn(r["kommune"])
     for r in ba_rader:

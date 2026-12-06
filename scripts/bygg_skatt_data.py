@@ -18,18 +18,20 @@ Utdata deles i to:
       static/geo/Postnummer-S.geojson
   * Privat (navn og tall per person, skal IKKE i git - repoet er offentlig):
       <privat-dir>/skatt_personer.sqlite (+ .gz)
-    Lastes opp til S3 (S3_BUCKET_NAME, nøkkel skatt/skatt_personer.sqlite.gz)
-    med --last-opp-s3. Appen henter den ved behov og spør mot SQLite, slik at
-    minnebruken på Render holder seg lav.
+    Lastes inn i skjemaet skatt i PostgreSQL på Raspberry Pi-en med
+    --last-opp-pg (eller --kun-last-opp). Appen på Render spør mot den samme
+    databasen som regnskapsdataene (SKATT_DATABASE_URL, ellers
+    REGNSKAP_DATABASE_URL).
 
 Kjøring lokalt:
   python -m scripts.bygg_skatt_data \
       --db C:/Users/Rober/PycharmProjects/Skatt/skatt_dekomp.sqlite \
       --endringer C:/Users/Rober/PycharmProjects/Skatt/kommuneendringer_2012_2025.sql \
-      --postnummer postal-codes.json.gz --last-opp-s3
+      --postnummer postal-codes.json.gz --last-opp-pg
 
-Kun opplasting av allerede bygde private filer:
-  python -m scripts.bygg_skatt_data --kun-last-opp
+Kun opplasting av allerede bygd privat fil:
+  python -m scripts.bygg_skatt_data --kun-last-opp --privat-dir <mappe> \
+      --pg-url postgresql://bruker:passord@<pi>:5432/<db>
 """
 
 from __future__ import annotations
@@ -52,7 +54,6 @@ KOMMUNE_GEOJSON = ROOT / "static" / "geo" / "Kommuner-M.geojson"
 KOMMUNE_GEOJSON_S = ROOT / "static" / "geo" / "Kommuner-S.geojson"
 POSTNR_GEOJSON = ROOT / "static" / "geo" / "Postnummer-S.geojson"
 INNBYGGERE = ROOT / "data" / "kommune_innbyggere.json"
-S3_PREFIKS = "skatt/"
 PRIVAT_DB = "skatt_personer.sqlite"
 PRIVAT_GZ = PRIVAT_DB + ".gz"
 
@@ -396,24 +397,109 @@ def bygg_kommune_geo_forenklet() -> dict:
 
 
 # ---------------------------------------------------------------------------
-# S3
+# PostgreSQL på Raspberry Pi
 # ---------------------------------------------------------------------------
 
-def last_opp_s3(privat_dir: Path) -> None:
+PG_SKJEMA = "skatt"
+PG_TABELLER = {
+    "vg": [
+        ("aar", "smallint"), ("kommune", "text"), ("navn", "text"), ("fodselsaar", "smallint"),
+        ("inntekt", "bigint"), ("formue", "bigint"), ("skatt", "bigint"), ("formuesskatt", "bigint"),
+        ("personinntekt_est", "bigint"), ("finansinntekt_est", "bigint"), ("effektiv_skatt", "real"),
+        ("profil", "text"), ("p_inntekt", "smallint"), ("p_formue", "smallint"), ("p_skatt", "smallint"),
+        ("navn_sok", "text"),
+    ],
+    "ba": [
+        ("aar", "smallint"), ("postnummer", "text"), ("plass", "smallint"), ("navn", "text"),
+        ("fodselsaar", "smallint"), ("inntekt", "bigint"), ("formue", "bigint"), ("skatt", "bigint"),
+        ("formuesskatt", "bigint"), ("personinntekt_est", "bigint"), ("finansinntekt_est", "bigint"),
+        ("effektiv_skatt", "real"), ("profil", "text"), ("navn_sok", "text"),
+    ],
+    "personer": [
+        ("navn_sok", "text"), ("fodselsaar", "smallint"), ("navn", "text"), ("forste_aar", "smallint"),
+        ("siste_aar", "smallint"), ("antall", "integer"), ("kommune", "text"), ("postnummer", "text"),
+    ],
+}
+PG_INDEKSER = (
+    "CREATE INDEX vg_aar_kommune ON skatt.vg (aar, kommune)",
+    "CREATE INDEX vg_person ON skatt.vg (navn_sok, fodselsaar)",
+    "CREATE INDEX ba_aar_postnr ON skatt.ba (aar, postnummer)",
+    "CREATE INDEX ba_person ON skatt.ba (navn_sok, fodselsaar)",
+    "CREATE INDEX personer_navn ON skatt.personer (navn_sok text_pattern_ops)",
+)
+
+
+def _pg_url(argument: str | None) -> str:
     try:
         from dotenv import load_dotenv
         load_dotenv(ROOT / ".env")
     except ModuleNotFoundError:
         pass
-    import boto3
+    url = (
+        argument
+        or os.environ.get("SKATT_DATABASE_URL")
+        or os.environ.get("REGNSKAP_DATABASE_URL")
+        or os.environ.get("DATABASE_URL_REGNSKAP")
+        or ""
+    ).strip()
+    if not url:
+        raise SystemExit("Oppgi --pg-url eller sett SKATT_DATABASE_URL / REGNSKAP_DATABASE_URL.")
+    return url
 
-    bucket = (os.environ.get("SKATT_S3_BUCKET") or os.environ.get("S3_BUCKET_NAME") or "").strip()
-    if not bucket:
-        raise SystemExit("Mangler S3_BUCKET_NAME (eller SKATT_S3_BUCKET).")
-    s3 = boto3.client("s3", region_name=os.environ.get("AWS_REGION", "eu-north-1"))
-    sti = privat_dir / PRIVAT_GZ
-    s3.upload_file(str(sti), bucket, S3_PREFIKS + PRIVAT_GZ)
-    print(f"Lastet opp {sti} -> s3://{bucket}/{S3_PREFIKS}{PRIVAT_GZ}")
+
+def _sqlite_for_opplasting(privat_dir: Path) -> Path:
+    sti = privat_dir / PRIVAT_DB
+    if sti.exists():
+        return sti
+    gz = privat_dir / PRIVAT_GZ
+    if not gz.exists():
+        raise SystemExit(f"Fant verken {sti} eller {gz}.")
+    with gzip.open(gz, "rb") as inn, open(sti, "wb") as ut:
+        while blokk := inn.read(4 * 1024 * 1024):
+            ut.write(blokk)
+    return sti
+
+
+def last_opp_pg(privat_dir: Path, url: str, les_rolle: str | None = None) -> None:
+    """Kopierer persondata fra den private SQLite-fila til skjemaet skatt i PostgreSQL.
+
+    Lastes inn i *_ny-tabeller og byttes inn i én transaksjon, så siden er oppe
+    under hele oppdateringen.
+    """
+    import psycopg
+
+    kilde = sqlite3.connect(f"file:{_sqlite_for_opplasting(privat_dir)}?mode=ro", uri=True)
+    with psycopg.connect(url, connect_timeout=10) as pg:
+        with pg.cursor() as cur:
+            cur.execute(f"CREATE SCHEMA IF NOT EXISTS {PG_SKJEMA}")
+            for tabell, kolonner in PG_TABELLER.items():
+                ny = f"{PG_SKJEMA}.{tabell}_ny"
+                cur.execute(f"DROP TABLE IF EXISTS {ny}")
+                cur.execute(f"CREATE TABLE {ny} ({', '.join(f'{k} {t}' for k, t in kolonner)})")
+                navn = ", ".join(k for k, _ in kolonner)
+                antall = 0
+                with cur.copy(f"COPY {ny} ({navn}) FROM STDIN") as cp:
+                    for rad in kilde.execute(f"SELECT {navn} FROM {tabell}"):
+                        cp.write_row(rad)
+                        antall += 1
+                print(f"Kopierte {antall} rader til {ny}")
+        pg.commit()
+        with pg.cursor() as cur:
+            for tabell in PG_TABELLER:
+                cur.execute(f"DROP TABLE IF EXISTS {PG_SKJEMA}.{tabell}")
+                cur.execute(f"ALTER TABLE {PG_SKJEMA}.{tabell}_ny RENAME TO {tabell}")
+            for sql in PG_INDEKSER:
+                cur.execute(sql)
+            if les_rolle:
+                cur.execute(f"GRANT USAGE ON SCHEMA {PG_SKJEMA} TO {les_rolle}")
+                cur.execute(f"GRANT SELECT ON ALL TABLES IN SCHEMA {PG_SKJEMA} TO {les_rolle}")
+        pg.commit()
+        with pg.cursor() as cur:
+            for tabell in PG_TABELLER:
+                cur.execute(f"ANALYZE {PG_SKJEMA}.{tabell}")
+        pg.commit()
+    kilde.close()
+    print(f"Ferdig: persondata ligger i skjemaet {PG_SKJEMA} i PostgreSQL.")
 
 
 # ---------------------------------------------------------------------------
@@ -444,12 +530,16 @@ def main() -> None:
     ap.add_argument("--endringer", type=Path, help="kommuneendringer_2012_2025.sql")
     ap.add_argument("--postnummer", type=Path, help="postal-codes.json.gz (norwegian-geodata)")
     ap.add_argument("--privat-dir", type=Path, default=PRIVAT_DIR)
-    ap.add_argument("--last-opp-s3", action="store_true")
-    ap.add_argument("--kun-last-opp", action="store_true")
+    ap.add_argument("--last-opp-pg", action="store_true",
+                    help="last persondata inn i PostgreSQL (Raspberry Pi) etter bygging")
+    ap.add_argument("--kun-last-opp", action="store_true",
+                    help="bare last eksisterende privat fil inn i PostgreSQL")
+    ap.add_argument("--pg-url", help="postgresql://... (ellers SKATT_DATABASE_URL / REGNSKAP_DATABASE_URL)")
+    ap.add_argument("--pg-les-rolle", help="rolle som skal få SELECT, hvis appen bruker en annen bruker")
     a = ap.parse_args()
 
     if a.kun_last_opp:
-        last_opp_s3(a.privat_dir)
+        last_opp_pg(a.privat_dir, _pg_url(a.pg_url), a.pg_les_rolle)
         return
     if not a.db or not a.endringer:
         ap.error("--db og --endringer må oppgis")
@@ -489,8 +579,8 @@ def main() -> None:
 
     skriv_privat_db(a.privat_dir, vg_personer, ba_personer)
 
-    if a.last_opp_s3:
-        last_opp_s3(a.privat_dir)
+    if a.last_opp_pg:
+        last_opp_pg(a.privat_dir, _pg_url(a.pg_url), a.pg_les_rolle)
 
 
 if __name__ == "__main__":

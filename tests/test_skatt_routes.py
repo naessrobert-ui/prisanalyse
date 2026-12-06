@@ -42,16 +42,45 @@ def _ba_rader() -> pd.DataFrame:
     }])
 
 
-@pytest.fixture()
-def klient(tmp_path, monkeypatch):
-    db = bygg.skriv_privat_db(tmp_path, _vg_rader(), _ba_rader())
-    monkeypatch.setenv("SKATT_DB_PATH", str(db))
-    skatt_routes._db_state.update(sti=None, status=None, feil=None, traad=None)
+PG_MILJO = ("SKATT_DATABASE_URL", "REGNSKAP_DATABASE_URL", "DATABASE_URL_REGNSKAP")
+
+
+def _app() -> Flask:
     app = Flask(__name__, template_folder=str(ROOT / "templates"))
     app.config["TESTING"] = True
     app.register_blueprint(skatt_routes.skatt_bp)
-    yield app.test_client()
-    skatt_routes._db_state.update(sti=None, status=None, feil=None, traad=None)
+    return app
+
+
+@pytest.fixture()
+def klient(tmp_path, monkeypatch):
+    db = bygg.skriv_privat_db(tmp_path, _vg_rader(), _ba_rader())
+    for navn in PG_MILJO:
+        monkeypatch.delenv(navn, raising=False)
+    monkeypatch.setenv("SKATT_DB_PATH", str(db))
+    skatt_routes._db_state.clear()
+    yield _app().test_client()
+    skatt_routes._db_state.clear()
+
+
+@pytest.fixture()
+def pg_klient(tmp_path, monkeypatch):
+    """Kjører mot ekte PostgreSQL når SKATT_TEST_PG_URL er satt (hoppes over ellers)."""
+    import os
+
+    url = os.environ.get("SKATT_TEST_PG_URL")
+    if not url:
+        pytest.skip("SKATT_TEST_PG_URL er ikke satt")
+    bygg.skriv_privat_db(tmp_path, _vg_rader(), _ba_rader())
+    bygg.last_opp_pg(tmp_path, url)
+    for navn in PG_MILJO:
+        monkeypatch.delenv(navn, raising=False)
+    monkeypatch.setenv("SKATT_DATABASE_URL", url)
+    monkeypatch.setattr(skatt_routes, "LOKAL_DB", tmp_path / "ingen.sqlite")
+    monkeypatch.delenv("SKATT_DB_PATH", raising=False)
+    skatt_routes._db_state.clear()
+    yield _app().test_client()
+    skatt_routes._db_state.clear()
 
 
 def test_side_rendres(klient):
@@ -88,7 +117,12 @@ def test_kommuneliste_sortert_per_liste(klient):
     assert klient.get("/skatt/api/kommune/abc").status_code == 400
 
 
-def test_postnr_og_personhistorikk(klient):
+@pytest.mark.parametrize("navn", ["klient", "pg_klient"])
+def test_postnr_og_personhistorikk(navn, request):
+    klient = request.getfixturevalue(navn)
+    j = klient.get("/skatt/api/kommune/4601?aar=2025").get_json()
+    assert [p["navn"] for p in j["lister"]["formue"]] == ["OLA NORDMANN", "KARI NORDMANN"]
+
     j = klient.get("/skatt/api/postnr/5003?aar=2025").get_json()
     assert j["lister"]["inntekt"][0]["navn"] == "Kari Nordmann"
 
@@ -98,20 +132,32 @@ def test_postnr_og_personhistorikk(klient):
     p = klient.get("/skatt/api/person?navn_sok=kari nordmann&fodselsaar=1960").get_json()
     assert [r["aar"] for r in p["vg"]] == [2024, 2025]
     assert p["ba"][0]["postnummer"] == "5003"
+    assert p["vg"][0]["kommunenavn"] == "Bergen"
 
 
 def test_uten_persondata_gir_503(tmp_path, monkeypatch):
     monkeypatch.setenv("SKATT_DB_PATH", str(tmp_path / "finnes_ikke.sqlite"))
     monkeypatch.setattr(skatt_routes, "LOKAL_DB", tmp_path / "finnes_ikke_heller.sqlite")
-    monkeypatch.delenv("S3_BUCKET_NAME", raising=False)
-    monkeypatch.delenv("SKATT_S3_BUCKET", raising=False)
-    skatt_routes._db_state.update(sti=None, status=None, feil=None, traad=None)
-    app = Flask(__name__, template_folder=str(ROOT / "templates"))
-    app.register_blueprint(skatt_routes.skatt_bp)
-    r = app.test_client().get("/skatt/api/kommune/4601")
+    for navn in PG_MILJO:
+        monkeypatch.delenv(navn, raising=False)
+    skatt_routes._db_state.clear()
+    r = _app().test_client().get("/skatt/api/kommune/4601")
     assert r.status_code == 503
     assert r.get_json()["status"] == "mangler"
-    skatt_routes._db_state.update(sti=None, status=None, feil=None, traad=None)
+    skatt_routes._db_state.clear()
+
+
+def test_pg_som_ikke_svarer_gir_feil_status(tmp_path, monkeypatch):
+    monkeypatch.setattr(skatt_routes, "LOKAL_DB", tmp_path / "ingen.sqlite")
+    monkeypatch.delenv("SKATT_DB_PATH", raising=False)
+    for navn in PG_MILJO:
+        monkeypatch.delenv(navn, raising=False)
+    monkeypatch.setenv("SKATT_DATABASE_URL", "postgresql://x:y@127.0.0.1:1/ingen")
+    skatt_routes._db_state.clear()
+    r = _app().test_client().get("/skatt/api/sok?q=kari")
+    assert r.status_code == 503
+    assert r.get_json()["status"] == "feil"
+    skatt_routes._db_state.clear()
 
 
 def test_kodeoversetter_slaar_sammen_og_faller_tilbake_paa_navn():
