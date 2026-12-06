@@ -50,3 +50,6 @@ data/media_mentions_robert_naess.parquet
 data/vaer_fasit/
 data/klima_norge.json
 data/historikk/*.parquet
+
+# Persondata for /skatt (navn og tall per person) - aldri i git, repoet er offentlig
+data/skatt_privat/
