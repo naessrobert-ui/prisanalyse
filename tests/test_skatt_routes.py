@@ -173,3 +173,9 @@ def test_kodeoversetter_slaar_sammen_og_faller_tilbake_paa_navn():
     assert f(2022, "1507", "Ålesund") == "1508"
     assert f(2024, "4601", "Bergen") == "4601"
     assert f(2022, "0414", "Vang") == "3454"
+
+
+def test_lonnsvekst_endepunkt(klient):
+    j = klient.get("/skatt/api/aggregater/lonnsvekst").get_json()
+    assert j["vekst"]["2025"] == 4.9
+    assert set(map(int, j["vekst"])) >= set(range(2013, 2026))

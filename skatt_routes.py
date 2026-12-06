@@ -33,6 +33,8 @@ ROOT = Path(__file__).resolve().parent
 AGGREGAT_FILER = {
     "kommune": ROOT / "data" / "skatt" / "kommune_aggregater.json",
     "postnr": ROOT / "data" / "skatt" / "postnr_aggregater.json",
+    # Årslønnsvekst (SSB/TBU) som sammenligningsgrunnlag for endringene.
+    "lonnsvekst": ROOT / "data" / "skatt" / "lonnsvekst.json",
 }
 LOKAL_DB = ROOT / "data" / "skatt_privat" / "skatt_personer.sqlite"
 
