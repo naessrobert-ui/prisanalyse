@@ -476,7 +476,6 @@
     } catch (e) {
       listeData = null;
       boks.innerHTML = '<div class="tomt">' + esc(e.message) + '</div>';
-      if (e.status === 503 && e.body && e.body.status === "laster") setTimeout(() => { if (S.valgt === kode) hentListe(kode); }, 4000);
     }
   }
   function visListe() {
@@ -634,8 +633,8 @@
     else skrivHash();
     try {
       const st = await hentJson("/skatt/api/status");
-      if (st.status === "mangler") settStatus("Persondata er ikke lastet opp ennå. Kartet og tallene virker, men topplister og personsøk krever datafilen.");
-      if (st.status === "laster") settStatus("Persondata lastes ned i bakgrunnen …");
+      if (st.status === "mangler") settStatus("Persondatabasen er ikke koblet til. Kartet og tallene virker, men topplister og personsøk krever den.");
+      if (st.status === "feil") settStatus("Får ikke kontakt med persondatabasen på Raspberry Pi-en. Kartet og tallene virker likevel.");
     } catch (e) { /* ignorer */ }
   }
   start().catch(e => { document.getElementById("sideInnhold").innerHTML = '<div class="tomt">Feil: ' + esc(e.message) + '</div>'; });
