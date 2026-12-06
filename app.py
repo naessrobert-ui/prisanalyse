@@ -58,6 +58,7 @@ from media_mentions_routes import media_mentions_bp
 from ferie_routes import ferie_bp
 from innbytte_leads import innbytte_leads_bp
 from newsweb_routes import newsweb_bp
+from skatt_routes import skatt_bp
 
 
 
@@ -377,6 +378,7 @@ def create_app() -> Flask:
     app.register_blueprint(media_mentions_bp)
     app.register_blueprint(newsweb_bp)
     app.register_blueprint(ferie_bp)
+    app.register_blueprint(skatt_bp)
 
     # Start bakgrunnsjobb som prefetcher snødybde for hele Norge
     start_warmup()
