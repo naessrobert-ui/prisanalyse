@@ -305,3 +305,73 @@ def api_person():
         r["poststed"] = _poststed(r["postnummer"])
     navn = (vg_rader or ba_rader or [{}])[-1].get("navn")
     return jsonify({"navn": navn, "fodselsaar": fodselsaar, "vg": vg_rader, "ba": ba_rader})
+
+
+_PERIODE_SORTERING = {
+    "sum_inntekt", "sum_skatt", "sum_lonn", "sum_finans",
+    "snitt_inntekt", "snitt_skatt", "snitt_formue", "maks_formue", "antall_aar",
+}
+_PERIODE_MAKS = 200
+
+
+@skatt_bp.route("/api/periode/<niva>/<kode>")
+def api_periode(niva: str, kode: str):
+    """Summer og snitt per person over en periode for én kommune eller ett postnummer.
+
+    snitt=liste: delt på antall år personen er på listene (kan blåse opp tallene,
+    siden år under listegrensen faller bort). snitt=periode: delt på alle år i
+    perioden, der år utenfor listene teller som 0 (gir et nedre anslag).
+    """
+    if niva not in ("kommune", "postnr") or not _KODE.match(kode):
+        abort(400)
+    try:
+        fra = int(request.args.get("fra", 2012))
+        til = int(request.args.get("til", 2025))
+    except ValueError:
+        abort(400)
+    if til < fra:
+        fra, til = til, fra
+    snitt = request.args.get("snitt", "liste")
+    if snitt not in ("liste", "periode"):
+        abort(400)
+    sorter = request.args.get("sorter", "sum_inntekt")
+    if sorter not in _PERIODE_SORTERING:
+        abort(400)
+
+    tabell, felt = ("vg", "kommune") if niva == "kommune" else ("ba", "postnummer")
+    rader = _sporring(
+        "SELECT navn_sok, fodselsaar, MAX(navn) AS navn, COUNT(*) AS antall_aar, "
+        "MIN(aar) AS forste_aar, MAX(aar) AS siste_aar, SUM(inntekt) AS sum_inntekt, "
+        "SUM(skatt) AS sum_skatt, SUM(formue) AS sum_formue, MAX(formue) AS maks_formue, "
+        "SUM(personinntekt_est) AS sum_lonn, SUM(finansinntekt_est) AS sum_finans "
+        f"FROM {tabell} WHERE {felt} = ? AND aar BETWEEN ? AND ? "
+        "GROUP BY navn_sok, fodselsaar",
+        (kode, fra, til),
+    )
+    if rader is None:
+        return _status_svar(_db_status())
+
+    # Antall år med data for området i perioden (ikke alle år finnes for postnummer).
+    aar_med_data = _sporring(
+        f"SELECT COUNT(DISTINCT aar) AS n FROM {tabell} WHERE {felt} = ? AND aar BETWEEN ? AND ?",
+        (kode, fra, til),
+    ) or [{"n": 0}]
+    periode_aar = int(aar_med_data[0]["n"] or 0) or 1
+
+    for r in rader:
+        for k in ("sum_inntekt", "sum_skatt", "sum_formue", "maks_formue", "sum_lonn", "sum_finans"):
+            r[k] = int(r[k] or 0)
+        deler = r["antall_aar"] if snitt == "liste" else periode_aar
+        r["snitt_inntekt"] = round(r["sum_inntekt"] / deler)
+        r["snitt_skatt"] = round(r["sum_skatt"] / deler)
+        # Formue er en beholdning: snitt over årene personen er på listene uansett.
+        r["snitt_formue"] = round(r["sum_formue"] / r["antall_aar"])
+        r.pop("sum_formue", None)
+    rader.sort(key=lambda r: r[sorter], reverse=True)
+    for i, r in enumerate(rader[:_PERIODE_MAKS], start=1):
+        r["plass"] = i
+    navn = _kommunenavn(kode) if niva == "kommune" else _poststed(kode)
+    return jsonify({
+        "kode": kode, "navn": navn, "fra": fra, "til": til, "snitt": snitt, "sorter": sorter,
+        "aar_med_data": periode_aar, "antall_personer": len(rader), "personer": rader[:_PERIODE_MAKS],
+    })
