@@ -18,7 +18,7 @@ Utdata deles i to:
       static/geo/Postnummer-S.geojson
   * Privat (navn og tall per person, skal IKKE i git - repoet er offentlig):
       <privat-dir>/skatt_personer.sqlite (+ .gz)
-    Lastes inn i skjemaet skatt i PostgreSQL på Raspberry Pi-en med
+    Lastes inn i tabellene skatt_vg/skatt_ba/skatt_personer i PostgreSQL med
     --last-opp-pg (eller --kun-last-opp). Appen på Render spør mot den samme
     databasen som regnskapsdataene (SKATT_DATABASE_URL, ellers
     REGNSKAP_DATABASE_URL).
@@ -400,7 +400,8 @@ def bygg_kommune_geo_forenklet() -> dict:
 # PostgreSQL på Raspberry Pi
 # ---------------------------------------------------------------------------
 
-PG_SKJEMA = "skatt"
+PG_SKJEMA_ONSKET = "skatt"
+PG_PREFIKS = "skatt_"   # tabellene heter skatt_vg, skatt_ba og skatt_personer
 PG_TABELLER = {
     "vg": [
         ("aar", "smallint"), ("kommune", "text"), ("navn", "text"), ("fodselsaar", "smallint"),
@@ -421,12 +422,38 @@ PG_TABELLER = {
     ],
 }
 PG_INDEKSER = (
-    "CREATE INDEX vg_aar_kommune ON skatt.vg (aar, kommune)",
-    "CREATE INDEX vg_person ON skatt.vg (navn_sok, fodselsaar)",
-    "CREATE INDEX ba_aar_postnr ON skatt.ba (aar, postnummer)",
-    "CREATE INDEX ba_person ON skatt.ba (navn_sok, fodselsaar)",
-    "CREATE INDEX personer_navn ON skatt.personer (navn_sok text_pattern_ops)",
+    ("vg_aar_kommune", "vg", "(aar, kommune)"),
+    ("vg_person", "vg", "(navn_sok, fodselsaar)"),
+    ("ba_aar_postnr", "ba", "(aar, postnummer)"),
+    ("ba_person", "ba", "(navn_sok, fodselsaar)"),
+    ("personer_navn", "personer", "(navn_sok text_pattern_ops)"),
 )
+
+
+def _velg_skjema(pg) -> str:
+    """Bruker skjemaet skatt hvis brukeren kan lage det, ellers første skjema
+    der brukeren har CREATE (typisk public)."""
+    import psycopg
+
+    try:
+        with pg.transaction():
+            pg.execute(f"CREATE SCHEMA IF NOT EXISTS {PG_SKJEMA_ONSKET}")
+    except psycopg.errors.InsufficientPrivilege:
+        pass
+    rad = pg.execute(
+        "SELECT nspname FROM pg_namespace "
+        "WHERE has_schema_privilege(current_user, nspname, 'CREATE') "
+        "AND nspname NOT LIKE 'pg\\_%%' AND nspname <> 'information_schema' "
+        "ORDER BY (nspname = %s) DESC, (nspname = 'public') DESC, nspname LIMIT 1",
+        (PG_SKJEMA_ONSKET,),
+    ).fetchone()
+    if not rad:
+        bruker = pg.execute("SELECT current_user, current_database()").fetchone()
+        raise SystemExit(
+            f"Databasebrukeren {bruker[0]} kan ikke opprette tabeller noe sted i {bruker[1]}. "
+            f"Be en admin kjøre: GRANT CREATE ON DATABASE {bruker[1]} TO {bruker[0]};"
+        )
+    return rad[0]
 
 
 def _pg_url(argument: str | None) -> str:
@@ -460,8 +487,9 @@ def _sqlite_for_opplasting(privat_dir: Path) -> Path:
     return sti
 
 
-def last_opp_pg(privat_dir: Path, url: str, les_rolle: str | None = None) -> None:
-    """Kopierer persondata fra den private SQLite-fila til skjemaet skatt i PostgreSQL.
+def last_opp_pg(privat_dir: Path, url: str, les_rolle: str | None = None) -> str:
+    """Kopierer persondata fra den private SQLite-fila til tabellene skatt_vg,
+    skatt_ba og skatt_personer i PostgreSQL. Returnerer skjemaet som ble brukt.
 
     Lastes inn i *_ny-tabeller og byttes inn i én transaksjon, så siden er oppe
     under hele oppdateringen.
@@ -470,12 +498,17 @@ def last_opp_pg(privat_dir: Path, url: str, les_rolle: str | None = None) -> Non
 
     kilde = sqlite3.connect(f"file:{_sqlite_for_opplasting(privat_dir)}?mode=ro", uri=True)
     with psycopg.connect(url, connect_timeout=10) as pg:
+        skjema = _velg_skjema(pg)
+        print(f"Bruker skjemaet {skjema}")
+
+        def t(navn: str) -> str:
+            return f'"{skjema}".{PG_PREFIKS}{navn}'
+
         with pg.cursor() as cur:
-            cur.execute(f"CREATE SCHEMA IF NOT EXISTS {PG_SKJEMA}")
             for tabell, kolonner in PG_TABELLER.items():
-                ny = f"{PG_SKJEMA}.{tabell}_ny"
+                ny = t(tabell + "_ny")
                 cur.execute(f"DROP TABLE IF EXISTS {ny}")
-                cur.execute(f"CREATE TABLE {ny} ({', '.join(f'{k} {t}' for k, t in kolonner)})")
+                cur.execute(f"CREATE TABLE {ny} ({', '.join(f'{k} {typ}' for k, typ in kolonner)})")
                 navn = ", ".join(k for k, _ in kolonner)
                 antall = 0
                 with cur.copy(f"COPY {ny} ({navn}) FROM STDIN") as cp:
@@ -486,20 +519,22 @@ def last_opp_pg(privat_dir: Path, url: str, les_rolle: str | None = None) -> Non
         pg.commit()
         with pg.cursor() as cur:
             for tabell in PG_TABELLER:
-                cur.execute(f"DROP TABLE IF EXISTS {PG_SKJEMA}.{tabell}")
-                cur.execute(f"ALTER TABLE {PG_SKJEMA}.{tabell}_ny RENAME TO {tabell}")
-            for sql in PG_INDEKSER:
-                cur.execute(sql)
+                cur.execute(f"DROP TABLE IF EXISTS {t(tabell)}")
+                cur.execute(f"ALTER TABLE {t(tabell + '_ny')} RENAME TO {PG_PREFIKS}{tabell}")
+            for indeks, tabell, kolonner in PG_INDEKSER:
+                cur.execute(f"CREATE INDEX {PG_PREFIKS}{indeks} ON {t(tabell)} {kolonner}")
             if les_rolle:
-                cur.execute(f"GRANT USAGE ON SCHEMA {PG_SKJEMA} TO {les_rolle}")
-                cur.execute(f"GRANT SELECT ON ALL TABLES IN SCHEMA {PG_SKJEMA} TO {les_rolle}")
+                cur.execute(f'GRANT USAGE ON SCHEMA "{skjema}" TO {les_rolle}')
+                for tabell in PG_TABELLER:
+                    cur.execute(f"GRANT SELECT ON {t(tabell)} TO {les_rolle}")
         pg.commit()
         with pg.cursor() as cur:
             for tabell in PG_TABELLER:
-                cur.execute(f"ANALYZE {PG_SKJEMA}.{tabell}")
+                cur.execute(f"ANALYZE {t(tabell)}")
         pg.commit()
     kilde.close()
-    print(f"Ferdig: persondata ligger i skjemaet {PG_SKJEMA} i PostgreSQL.")
+    print(f"Ferdig: persondata ligger i {skjema}.skatt_vg, skatt_ba og skatt_personer.")
+    return skjema
 
 
 # ---------------------------------------------------------------------------

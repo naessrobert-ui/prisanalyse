@@ -5,8 +5,8 @@ Offentlige aggregater (uten navn) ligger i data/skatt/ og bygges med
 scripts/bygg_skatt_data.py. Persondata (navn og tall per person) ligger aldri
 i git, siden repoet er offentlig. Den leses fra, i prioritert rekkefølge:
 
-  1. PostgreSQL på Raspberry Pi-en, skjemaet skatt (SKATT_DATABASE_URL,
-     ellers REGNSKAP_DATABASE_URL / DATABASE_URL_REGNSKAP).
+  1. PostgreSQL, tabellene skatt_vg, skatt_ba og skatt_personer
+     (SKATT_DATABASE_URL, ellers REGNSKAP_DATABASE_URL / DATABASE_URL_REGNSKAP).
   2. SQLite: SKATT_DB_PATH eller data/skatt_privat/skatt_personer.sqlite
      (lokal utvikling).
 
@@ -106,23 +106,31 @@ def _sqlite_sti() -> Path | None:
 
 
 def _pg_klar(url: str) -> bool:
-    """Sjekker (med kort cache) at skjemaet skatt finnes i PostgreSQL."""
+    """Sjekker (med kort cache) at tabellen skatt_personer finnes i PostgreSQL,
+    og husker hvilket skjema den ligger i."""
     naa = time.monotonic()
     with _db_lock:
         if _db_state.get("pg_url") == url and naa - _db_state.get("pg_sjekket", -1e9) < _PG_SJEKK_SEK:
             return bool(_db_state.get("pg_ok"))
-    ok, feil = False, None
+    ok, feil, skjema = False, None, None
     try:
         import psycopg
 
         with psycopg.connect(url, connect_timeout=5) as con:
-            ok = con.execute("SELECT to_regclass('skatt.personer') IS NOT NULL").fetchone()[0]
-            if not ok:
-                feil = "skjemaet skatt finnes ikke i databasen ennå"
+            rad = con.execute(
+                "SELECT n.nspname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace "
+                "WHERE c.relname = 'skatt_personer' AND c.relkind = 'r' "
+                "AND has_table_privilege(c.oid, 'SELECT') "
+                "ORDER BY (n.nspname = 'skatt') DESC, (n.nspname = 'public') DESC LIMIT 1"
+            ).fetchone()
+            if rad:
+                ok, skjema = True, rad[0]
+            else:
+                feil = "tabellen skatt_personer finnes ikke i databasen ennå"
     except Exception as exc:  # noqa: BLE001 - vises som status i UI
         feil = f"{type(exc).__name__}: {exc}"
     with _db_lock:
-        _db_state.update(pg_url=url, pg_sjekket=naa, pg_ok=ok, feil=feil)
+        _db_state.update(pg_url=url, pg_sjekket=naa, pg_ok=ok, pg_skjema=skjema, feil=feil)
     return ok
 
 
@@ -144,13 +152,16 @@ def _db_status() -> str:
 
 def _sporring(sql: str, params: tuple | list = ()) -> list[dict] | None:
     """Kjører en lesespørring mot aktiv backend. SQL skrives med ? og
-    tabellnavnene vg/ba/personer; for PostgreSQL legges skjemaet skatt på."""
+    tabellnavnene vg/ba/personer; for PostgreSQL blir de skjema.skatt_vg osv."""
     art, kilde = _backend()
     if art == "pg":
         import psycopg
         from psycopg.rows import dict_row
 
-        pg_sql = re.sub(r"\b(FROM|JOIN)\s+(vg|ba|personer)\b", r"\1 skatt.\2", sql).replace("?", "%s")
+        skjema = str(_db_state.get("pg_skjema") or "public").replace('"', "")
+        pg_sql = re.sub(
+            r"\b(FROM|JOIN)\s+(vg|ba|personer)\b", lambda m: f'{m.group(1)} "{skjema}".skatt_{m.group(2)}', sql
+        ).replace("?", "%s")
         with psycopg.connect(kilde, connect_timeout=5, row_factory=dict_row) as con:
             return list(con.execute(pg_sql, params).fetchall())
     if art == "sqlite":
