@@ -118,6 +118,24 @@ def test_kommuneliste_sortert_per_liste(klient):
 
 
 @pytest.mark.parametrize("navn", ["klient", "pg_klient"])
+def test_periode_summerer_per_person(navn, request):
+    klient = request.getfixturevalue(navn)
+    j = klient.get("/skatt/api/periode/kommune/4601?fra=2024&til=2025&sorter=sum_inntekt").get_json()
+    assert j["aar_med_data"] == 2
+    kari = j["personer"][0]
+    assert kari["navn"] == "KARI NORDMANN"
+    assert kari["antall_aar"] == 2 and kari["sum_inntekt"] == 17_000_000
+    assert kari["snitt_inntekt"] == 8_500_000
+    ola = next(p for p in j["personer"] if p["navn"] == "OLA NORDMANN")
+    assert ola["snitt_inntekt"] == 5_000_000  # snitt over år på listen
+    j2 = klient.get("/skatt/api/periode/kommune/4601?fra=2024&til=2025&snitt=periode").get_json()
+    ola2 = next(p for p in j2["personer"] if p["navn"] == "OLA NORDMANN")
+    assert ola2["snitt_inntekt"] == 2_500_000  # snitt over hele perioden
+    assert klient.get("/skatt/api/periode/kommune/4601?sorter=drop").status_code == 400
+    assert klient.get("/skatt/api/periode/postnr/5003?fra=2024&til=2025").get_json()["personer"][0]["navn"] == "Kari Nordmann"
+
+
+@pytest.mark.parametrize("navn", ["klient", "pg_klient"])
 def test_postnr_og_personhistorikk(navn, request):
     klient = request.getfixturevalue(navn)
     j = klient.get("/skatt/api/kommune/4601?aar=2025").get_json()

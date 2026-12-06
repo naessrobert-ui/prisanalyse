@@ -86,6 +86,14 @@
   .vekst-tittel { font-size: 12px; color: var(--text-2); margin: 2px 0 6px; }
   .tile.vekst .v.pos { color: #84b9f3; } .tile.vekst .v.neg { color: #f2a57e; }
   .snu { margin-left: 8px; background: var(--panel-2); color: var(--text-2); border: 1px solid var(--line); border-radius: 8px; padding: 3px 9px; font: inherit; font-size: 11.5px; cursor: pointer; }
+  .aarlinje { display: flex; flex-wrap: wrap; gap: 4px; margin: 4px 0 8px; }
+  .aarlinje button { background: var(--panel-2); color: var(--text-2); border: 1px solid var(--line); border-radius: 7px; padding: 3px 7px; font: inherit; font-size: 11.5px; cursor: pointer; }
+  .aarlinje button.on { color: #fff; border-color: var(--accent); background: rgba(51,140,237,.3); }
+  .aarlinje button.periode { margin-left: 6px; font-weight: 600; }
+  .periodevalg { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin: 0 0 8px; color: var(--text-2); font-size: 12.5px; }
+  .periodevalg select { padding: 4px 6px; }
+  .seg.liten button { padding: 4px 9px; font-size: 12px; }
+  th.sortert { color: #cce3fd; }
   .tabs { display: flex; gap: 6px; margin: 6px 0 8px; }
   .tabs button { background: var(--panel-2); color: var(--text-2); border: 1px solid var(--line); border-radius: 8px; padding: 5px 10px; font: inherit; font-size: 12.5px; cursor: pointer; }
   .tabs button.on { color: #fff; border-color: var(--accent); background: rgba(51,140,237,.25); }
@@ -224,7 +232,8 @@
   const GEO = { kommune: "/static/geo/Kommuner-S.geojson", postnr: "/static/geo/Postnummer-S.geojson" };
   const PROFIL = { "lønnstaker": "Lønnstaker", "kapitaleier": "Kapitaleier", "blandet": "Blandet", "formuesdominert": "Formuesdominert", "pensjonist": "Pensjonist" };
 
-  const S = { niva: "kommune", aar: null, maal: "sum_formue", visning: "endring", valgt: null, liste: "formue", fra: null, graf: "endring", rangSnu: false };
+  const S = { niva: "kommune", aar: null, maal: "sum_formue", visning: "endring", valgt: null, liste: "formue", fra: null, graf: "endring", rangSnu: false,
+    listeModus: "aar", pFra: null, pTil: null, snitt: "liste", pSort: "sum_inntekt" };
   const agg = {}, geo = {}, idx = {};
   let kart, lag = null, breaks = [], seriegraf = null, persongraf = null;
 
@@ -544,7 +553,19 @@
       '<button data-g="' + v + '" class="' + (S.graf === v ? "on" : "") + '">' + esc(t) + '</button>').join("") + '</div>';
     html += '<div class="chart-box"><canvas id="serie" aria-label="Utvikling over tid"></canvas></div>';
     if (kode !== NORGE) {
-      html += '<div class="tabs" id="listeTabs">' +
+      const alleAar = agg[n].aar;
+      if (S.pFra == null || !alleAar.includes(S.pFra)) S.pFra = alleAar[0];
+      if (S.pTil == null || !alleAar.includes(S.pTil)) S.pTil = alleAar[alleAar.length - 1];
+      const aarValg = (id, verdiNa) => '<select id="' + id + '">' + alleAar.map(y => '<option value="' + y + '"' + (y === verdiNa ? " selected" : "") + '>' + y + '</option>').join("") + '</select>';
+      html += '<div class="vekst-tittel" style="margin-top:4px">Topplister</div><div class="aarlinje" id="aarLinje">' +
+        alleAar.map(y => '<button data-y="' + y + '" class="' + (S.listeModus === "aar" && y === a ? "on" : "") + '">' + y + '</button>').join("") +
+        '<button data-y="periode" class="periode' + (S.listeModus === "periode" ? " on" : "") + '">Flere år</button></div>';
+      html += '<div class="periodevalg" id="periodeValg" style="display:' + (S.listeModus === "periode" ? "flex" : "none") + '">' +
+        '<span>Fra</span>' + aarValg("pFra", S.pFra) + '<span>til</span>' + aarValg("pTil", S.pTil) +
+        '<span style="margin-left:8px">Snitt over</span><div class="seg liten" id="snittValg">' +
+        '<button data-v="liste" class="' + (S.snitt === "liste" ? "on" : "") + '" title="Delt på antall år personen er på listene. Kan blåse opp tallene.">år på listene</button>' +
+        '<button data-v="periode" class="' + (S.snitt === "periode" ? "on" : "") + '" title="Delt på alle år i perioden. År utenfor listene teller som 0.">alle år i perioden</button></div></div>';
+      html += '<div class="tabs" id="listeTabs" style="display:' + (S.listeModus === "periode" ? "none" : "flex") + '">' +
         (n === "kommune" ? ["formue", "inntekt", "skatt"] : ["inntekt"]).map(l =>
           '<button data-l="' + l + '" class="' + ((n === "postnr" || l === S.liste) ? "on" : "") + '">Topp ' + (n === "kommune" ? "100" : "15") + ' ' + l + '</button>').join("") +
         '</div><div class="tabell-boks" id="liste"><div class="tomt">Laster toppliste …</div></div>';
@@ -560,6 +581,34 @@
     const tilNorge = document.getElementById("tilNorge");
     if (tilNorge) tilNorge.addEventListener("click", ev => { ev.preventDefault(); velg(NORGE, false); });
     if (kode === NORGE) return;
+    document.getElementById("aarLinje").addEventListener("click", ev => {
+      const b = ev.target.closest("button[data-y]"); if (!b) return;
+      if (b.dataset.y === "periode") {
+        S.listeModus = "periode";
+        document.querySelectorAll("#aarLinje button").forEach(x => x.classList.toggle("on", x === b));
+        document.getElementById("periodeValg").style.display = "flex";
+        document.getElementById("listeTabs").style.display = "none";
+        hentListe(kode);
+        return;
+      }
+      S.listeModus = "aar";
+      const y = Number(b.dataset.y);
+      if (y !== S.aar) {
+        S.aar = y; document.getElementById("aar").value = String(y);
+        fyllFra(); restyle(); skrivHash(); velg(kode, false);
+      } else {
+        velg(kode, false);
+      }
+    });
+    ["pFra", "pTil"].forEach(id => document.getElementById(id).addEventListener("change", ev => {
+      S[id] = Number(ev.target.value); hentListe(kode);
+    }));
+    document.getElementById("snittValg").addEventListener("click", ev => {
+      const b = ev.target.closest("button[data-v]"); if (!b || S.snitt === b.dataset.v) return;
+      S.snitt = b.dataset.v;
+      document.querySelectorAll("#snittValg button").forEach(x => x.classList.toggle("on", x === b));
+      hentListe(kode);
+    });
     document.getElementById("listeTabs").addEventListener("click", ev => {
       const b = ev.target.closest("button[data-l]"); if (!b) return;
       S.liste = b.dataset.l;
@@ -615,30 +664,63 @@
     });
   }
 
-  let listeData = null;
+  let listeData = null, periodeData = null, listeKode = null;
   async function hentListe(kode) {
-    const url = "/skatt/api/" + (S.niva === "kommune" ? "kommune/" : "postnr/") + encodeURIComponent(kode) + "?aar=" + S.aar;
+    listeKode = kode;
     const boks = document.getElementById("liste");
+    if (!boks) return;
+    boks.innerHTML = '<div class="tomt">Laster …</div>';
     try {
-      listeData = await hentJson(url);
-      settStatus("");
-      visListe();
+      if (S.listeModus === "periode") {
+        const q = new URLSearchParams({ fra: S.pFra, til: S.pTil, snitt: S.snitt, sorter: S.pSort });
+        const j = await hentJson("/skatt/api/periode/" + S.niva + "/" + encodeURIComponent(kode) + "?" + q);
+        if (listeKode !== kode) return;
+        periodeData = j; settStatus(""); visPeriode();
+      } else {
+        const url = "/skatt/api/" + (S.niva === "kommune" ? "kommune/" : "postnr/") + encodeURIComponent(kode) + "?aar=" + S.aar;
+        const j = await hentJson(url);
+        if (listeKode !== kode) return;
+        listeData = j; settStatus(""); visListe();
+      }
     } catch (e) {
-      listeData = null;
+      listeData = null; periodeData = null;
       boks.innerHTML = '<div class="tomt">' + esc(e.message) + '</div>';
     }
   }
   function visListe() {
     const boks = document.getElementById("liste");
-    if (!boks || !listeData) return;
+    if (!boks || !listeData || S.listeModus !== "aar") return;
     const l = S.niva === "postnr" ? "inntekt" : S.liste;
     const rader = (listeData.lister || {})[l] || [];
-    if (!rader.length) { boks.innerHTML = '<div class="tomt">Ingen personer på listen.</div>'; return; }
+    if (!rader.length) { boks.innerHTML = '<div class="tomt">Ingen personer på listen i ' + esc(S.aar) + '.</div>'; return; }
     const h = '<thead><tr><th>#</th><th class="v">Navn</th><th>Født</th><th>Inntekt</th><th>Formue</th><th>Skatt</th><th title="Estimert lønn/personinntekt">Est. lønn</th><th title="Estimert finansinntekt">Est. finans</th><th class="v">Profil</th></tr></thead>';
     const b = rader.map(r => '<tr><td>' + r.plass + '</td><td class="navn" data-n="' + esc(r.navn) + '" data-f="' + esc(r.fodselsaar) + '">' + esc(tittelNavn(r.navn)) + '</td><td>' + esc(r.fodselsaar || "") +
       '</td><td>' + kr(r.inntekt) + '</td><td>' + kr(r.formue) + '</td><td>' + kr(r.skatt) + '</td><td>' + kr(r.personinntekt_est) + '</td><td>' + kr(r.finansinntekt_est) +
       '</td><td class="v"><span class="profil">' + esc(PROFIL[r.profil] || r.profil || "") + '</span></td></tr>').join("");
     boks.innerHTML = '<table>' + h + '<tbody>' + b + '</tbody></table>';
+  }
+  const PERIODE_KOL = [
+    ["antall_aar", "År på lista", "Antall år personen er på minst én av listene i perioden"],
+    ["sum_inntekt", "Sum inntekt", ""], ["sum_skatt", "Sum skatt", ""],
+    ["snitt_inntekt", "Snitt inntekt", ""], ["snitt_skatt", "Snitt skatt", ""],
+    ["snitt_formue", "Snitt formue", "Snitt over årene personen er på listene"], ["maks_formue", "Høyeste formue", ""],
+    ["sum_lonn", "Sum est. lønn", "Estimert personinntekt"], ["sum_finans", "Sum est. finans", "Estimert finansinntekt"],
+  ];
+  function visPeriode() {
+    const boks = document.getElementById("liste");
+    const j = periodeData;
+    if (!boks || !j || S.listeModus !== "periode") return;
+    if (!j.personer.length) { boks.innerHTML = '<div class="tomt">Ingen personer i perioden.</div>'; return; }
+    const h = '<thead><tr><th>#</th><th class="v">Navn</th><th>Født</th>' + PERIODE_KOL.map(([k, t, tip]) =>
+      '<th data-s="' + k + '" title="' + esc(tip || "Klikk for å sortere") + '" class="' + (k === S.pSort ? "sortert" : "") + '">' + esc(t) + (k === S.pSort ? " ▾" : "") + '</th>').join("") + '</tr></thead>';
+    const b = j.personer.map(r => '<tr><td>' + r.plass + '</td><td class="navn" data-n="' + esc(r.navn) + '" data-f="' + esc(r.fodselsaar) + '">' + esc(tittelNavn(r.navn)) + '</td><td>' + esc(r.fodselsaar || "") + '</td>' +
+      PERIODE_KOL.map(([k]) => '<td>' + (k === "antall_aar" ? esc(r.antall_aar) + (r.forste_aar !== r.siste_aar ? ' <small class="tt-dim">(' + r.forste_aar + '–' + r.siste_aar + ')</small>' : "") : kr(r[k])) + '</td>').join("") + '</tr>').join("");
+    const snittTekst = j.snitt === "liste"
+      ? "Snitt er delt på antall år personen er på listene. Det kan blåse opp tallene for dem som bare er med i gode år."
+      : "Snitt er delt på alle " + j.aar_med_data + " år i perioden. År utenfor listene teller som 0, så tallene er et nedre anslag.";
+    boks.innerHTML = '<table>' + h + '<tbody>' + b + '</tbody></table>' +
+      '<div class="note" style="margin:8px">' + esc(j.fra + "–" + j.til + ": " + j.antall_personer + " personer har vært på listene. " + (j.antall_personer > j.personer.length ? "Viser de " + j.personer.length + " første. " : "") + snittTekst) + '</div>';
+    boks.querySelectorAll("th[data-s]").forEach(th => th.addEventListener("click", () => { S.pSort = th.dataset.s; hentListe(listeKode); }));
   }
   document.getElementById("sideInnhold").addEventListener("click", ev => {
     const td = ev.target.closest("td.navn"); if (td) visPerson(td.dataset.n, td.dataset.f);
