@@ -239,6 +239,8 @@
       { k: "sum_skatt", t: "Samlet skatt, topp 100", f: "kr" },
       { k: "grense_skatt", t: "Inngangsbillett skatt (plass 100)", f: "kr" },
       { k: "formuesskatt_formue", t: "Formuesskatt (est.), formuestoppen", f: "kr" },
+      { k: "utbytteskatt_fs_formue", t: "Utbytteskatt for å betale formuesskatten (est.), formuestoppen", f: "kr" },
+      { k: "fs_inkl_utbytte", t: "Formuesskatt inkl. utbytteskatt (est.), formuestoppen", f: "kr", avledet: true },
       { k: "andel_finans", t: "Andel finansinntekt (est.), inntektstoppen", f: "pct" },
       { k: "andel_kapital", t: "Andel kapitaleiere, inntektstoppen", f: "pct" },
       { k: "effektiv_skatt", t: "Effektiv skatt (median), inntektstoppen", f: "pct" },
@@ -255,6 +257,8 @@
       { k: "median_formue", t: "Medianformue, topp 15", f: "kr" },
       { k: "sum_skatt", t: "Samlet skatt, topp 15", f: "kr" },
       { k: "formuesskatt", t: "Formuesskatt (est.), topp 15", f: "kr" },
+      { k: "utbytteskatt_fs", t: "Utbytteskatt for å betale formuesskatten (est.), topp 15", f: "kr" },
+      { k: "fs_inkl_utbytte", t: "Formuesskatt inkl. utbytteskatt (est.), topp 15", f: "kr", avledet: true },
       { k: "andel_finans", t: "Andel finansinntekt (est.)", f: "pct" },
       { k: "andel_kapital", t: "Andel kapitaleiere", f: "pct" },
       { k: "effektiv_skatt", t: "Effektiv skatt (median)", f: "pct" },
@@ -361,7 +365,10 @@
     return kode + " " + (m.poststed || "") + (kom && kom.toLowerCase() !== (m.poststed || "").toLowerCase() ? " (" + kom + ")" : "");
   }
   // Mål som kan summeres over alle kommuner (brukes for «Hele Norge»).
-  const SUMMERBARE = ["sum_formue", "sum_inntekt", "sum_skatt", "formuesskatt_formue"];
+  const SUMMERBARE = ["sum_formue", "sum_inntekt", "sum_skatt", "formuesskatt_formue", "utbytteskatt_fs_formue", "fs_inkl_utbytte"];
+  // Formuesskatt og utbytteskatten som trengs for å betale den (felt per nivå).
+  const FS_FELT = { kommune: ["formuesskatt_formue", "utbytteskatt_fs_formue"], postnr: ["formuesskatt", "utbytteskatt_fs"] };
+  let UTB = { satser: {}, fs_andel_av_inntekt: 0.1 };
   const NORGE = "NORGE";
   const VISNINGER = {
     niva: "Nivå",
@@ -374,6 +381,11 @@
 
   function verdi(niva, aar, kode, maal) {
     const a = agg[niva];
+    if (maal === "fs_inkl_utbytte") {
+      const [fsF, uF] = FS_FELT[niva];
+      const fs = verdi(niva, aar, kode, fsF), u = verdi(niva, aar, kode, uF);
+      return fs == null ? null : fs + (u || 0);
+    }
     if (kode === NORGE) {
       if (niva !== "kommune" || !SUMMERBARE.includes(maal)) return null;
       const nokkel = aar + "|" + maal;
@@ -814,6 +826,15 @@
       (fra < a - 1 ? vekstTile("Snitt per år " + fra + "–" + a, s, lonnSnitt(fra, a), " %") +
                      vekstTile("Totalt " + fra + "–" + a, t, lonnTotal(fra, a), " %") : "") + '</div>';
   }
+  function fsTiles(T, n, a) {
+    const [fsF, uF] = FS_FELT[n];
+    const sats = UTB.satser[String(a)];
+    return '<div class="vekst-tittel" style="margin-top:2px">Formuesskatt ' + (n === "kommune" ? "på formuestoppen" : "for topp 15") + ', med utbytteskatten som trengs for å betale den</div>' +
+      '<div class="tiles">' + T(fsF, "Formuesskatt (est.)", "kr") + T(uF, "+ utbytteskatt for å betale den", "kr") + T("fs_inkl_utbytte", "Samlet", "kr") + '</div>' +
+      '<div class="note" style="margin:-4px 0 10px">Utbyttet som trengs er formuesskatt / (1 − t), der t er skatten på utbytte' +
+      (sats != null ? ' (' + esc(new Intl.NumberFormat("nb-NO", { maximumFractionDigits: 2 }).format(sats)) + ' % i ' + a + ')' : "") +
+      '. Gjelder dem med formuesskatt på minst ' + nf0.format(100 * UTB.fs_andel_av_inntekt) + ' % av inntekten og positiv finansinntekt, og aldri mer enn den estimerte finansinntekten.</div>';
+  }
   function lonn14Tiles(T, n, a, kode) {
     if (verdi(n, a, kode, "n_lonn14") == null) {
       return '<div class="tile" style="grid-column: 1 / -1"><div class="l">Lønn over 1,4 mill</div><div class="d">Ikke tilgjengelig her: nr. ' +
@@ -836,6 +857,7 @@
       html = '<h2>Hele Norge</h2><div class="meta">Summen av topp 100 i alle kommuner · ' + a + ' · klikk i kartet for én kommune</div>';
       html += vekstBoks(n, kode);
       html += '<div class="tiles">' + T("sum_formue", "Formue, alle topp 100", "kr") + T("sum_inntekt", "Inntekt, alle topp 100", "kr") + T("sum_skatt", "Skatt, alle topp 100", "kr") + '</div>';
+      html += fsTiles(T, n, a);
     } else if (n === "kommune") {
       html = '<h2>' + esc(navnFor(n, kode)) + '</h2>';
       html += '<div class="meta">Kommunenr. ' + esc(kode) + (m.innbyggere ? ' · ' + nf0.format(m.innbyggere) + ' innbyggere' : "") + ' · ' + a + ' · <a href="#" id="tilNorge">Vis hele Norge</a></div>';
@@ -843,7 +865,7 @@
       html += '<div class="tiles">' +
         T("sum_formue", "Formue topp 100", "kr") + T("grense_formue", "Inngang formue", "kr") + T("median_formue", "Medianformue", "kr") +
         T("sum_inntekt", "Inntekt topp 100", "kr") + T("grense_inntekt", "Inngang inntekt", "kr") + T("andel_finans", "Finansandel", "pct") +
-        lonn14Tiles(T, n, a, kode) + '</div>' + boligTiles(T, n, a, kode);
+        lonn14Tiles(T, n, a, kode) + '</div>' + fsTiles(T, n, a) + boligTiles(T, n, a, kode);
     } else {
       html = '<h2>' + esc(navnFor(n, kode)) + '</h2>';
       html += '<div class="meta">' + esc(m.poststed || "") + ' · topp 15 etter inntekt · ' + a + '</div>';
@@ -851,7 +873,7 @@
       html += '<div class="tiles">' +
         T("sum_inntekt", "Inntekt topp 15", "kr") + T("grense_inntekt", "Inngang (plass 15)", "kr") + T("median_inntekt", "Medianinntekt", "kr") +
         T("sum_formue", "Formue topp 15", "kr") + T("andel_finans", "Finansandel", "pct") + T("median_alder", "Medianalder", "aar") +
-        lonn14Tiles(T, n, a, kode) + '</div>' + boligTiles(T, n, a, kode);
+        lonn14Tiles(T, n, a, kode) + '</div>' + fsTiles(T, n, a) + boligTiles(T, n, a, kode);
     }
     html += '<div class="tabs" id="grafTabs">' + [["endring", "Årlig endring"], ["indeks", "Indeks (" + fraAar() + " = 100)"], ["niva", "Nivå"]].map(([v, t]) =>
       '<button data-g="' + v + '" class="' + (S.graf === v ? "on" : "") + '">' + esc(t) + '</button>').join("") + '</div>';
@@ -1005,9 +1027,11 @@
     const l = S.niva === "postnr" ? "inntekt" : S.liste;
     const rader = (listeData.lister || {})[l] || [];
     if (!rader.length) { boks.innerHTML = '<div class="tomt">Ingen personer på listen i ' + esc(S.aar) + '.</div>'; return; }
-    const h = '<thead><tr><th>#</th><th class="v">Navn</th><th>Født</th><th>Inntekt</th><th>Formue</th><th>Skatt</th><th title="Estimert lønn/personinntekt">Est. lønn</th><th title="Estimert finansinntekt">Est. finans</th><th class="v">Profil</th></tr></thead>';
+    const h = '<thead><tr><th>#</th><th class="v">Navn</th><th>Født</th><th>Inntekt</th><th>Formue</th><th>Skatt</th><th title="Estimert formuesskatt (inngår i skatten)">Formuesskatt</th>' +
+      '<th title="Skatt på utbyttet som trengs for å betale formuesskatten (est.)">+ utbytteskatt</th><th title="Estimert lønn/personinntekt">Est. lønn</th><th title="Estimert finansinntekt">Est. finans</th><th class="v">Profil</th></tr></thead>';
     const b = rader.map(r => '<tr><td>' + r.plass + '</td><td class="navn" data-n="' + esc(r.navn) + '" data-f="' + esc(r.fodselsaar) + '">' + esc(tittelNavn(r.navn)) + '</td><td>' + esc(r.fodselsaar || "") +
-      '</td><td>' + kr(r.inntekt) + '</td><td>' + kr(r.formue) + '</td><td>' + kr(r.skatt) + '</td><td>' + kr(r.personinntekt_est) + '</td><td>' + kr(r.finansinntekt_est) +
+      '</td><td>' + kr(r.inntekt) + '</td><td>' + kr(r.formue) + '</td><td>' + kr(r.skatt) + '</td><td>' + kr(r.formuesskatt) + '</td><td>' + (r.utbytteskatt_fs ? kr(r.utbytteskatt_fs) : "–") +
+      '</td><td>' + kr(r.personinntekt_est) + '</td><td>' + kr(r.finansinntekt_est) +
       '</td><td class="v"><span class="profil">' + esc(PROFIL[r.profil] || r.profil || "") + '</span></td></tr>').join("");
     boks.innerHTML = '<table>' + h + '<tbody>' + b + '</tbody></table>';
   }
@@ -1086,10 +1110,10 @@
       m.innerHTML = '<button class="lukk" id="lukk">Lukk</button><h2 style="margin:0">' + esc(tittelNavn(p.navn)) + '</h2>' +
         '<div class="meta" style="color:var(--text-2);margin-bottom:10px">Født ' + esc(p.fodselsaar) + ' · ' + rader.length + ' oppføringer</div>' +
         '<div class="chart-box" style="height:240px"><canvas id="personGraf"></canvas></div>' +
-        '<div class="tabell-boks" style="max-height:50vh"><table><thead><tr><th>År</th><th class="v">Sted</th><th class="v">Liste</th><th>Inntekt</th><th>Formue</th><th>Skatt</th><th>Est. lønn</th><th>Est. finans</th><th>Eff. skatt</th></tr></thead><tbody>' +
+        '<div class="tabell-boks" style="max-height:50vh"><table><thead><tr><th>År</th><th class="v">Sted</th><th class="v">Liste</th><th>Inntekt</th><th>Formue</th><th>Skatt</th><th>Formuesskatt</th><th>+ utbytteskatt</th><th>Est. lønn</th><th>Est. finans</th><th>Eff. skatt</th></tr></thead><tbody>' +
         rader.map(x => '<tr><td>' + x.aar + '</td><td class="v">' + esc(x.sted) + '</td><td class="v">' + esc(x.kilde + " " + x.plass) + '</td><td>' + kr(x.r.inntekt) + '</td><td>' + kr(x.r.formue) + '</td><td>' + kr(x.r.skatt) +
-          '</td><td>' + kr(x.r.personinntekt_est) + '</td><td>' + kr(x.r.finansinntekt_est) + '</td><td>' + (x.r.effektiv_skatt != null ? nf1.format(x.r.effektiv_skatt) + " %" : "–") + '</td></tr>').join("") +
-        '</tbody></table></div><div class="note">Liste: I = plass på inntektslisten, F = formue, S = skatt. Navnelike personer med samme fødselsår slås sammen.</div>';
+          '</td><td>' + kr(x.r.formuesskatt) + '</td><td>' + (x.r.utbytteskatt_fs ? kr(x.r.utbytteskatt_fs) : "–") + '</td><td>' + kr(x.r.personinntekt_est) + '</td><td>' + kr(x.r.finansinntekt_est) + '</td><td>' + (x.r.effektiv_skatt != null ? nf1.format(x.r.effektiv_skatt) + " %" : "–") + '</td></tr>').join("") +
+        '</tbody></table></div><div class="note">Liste: I = plass på inntektslisten, F = formue, S = skatt. Navnelike personer med samme fødselsår slås sammen. «+ utbytteskatt» er skatten på utbyttet som trengs for å betale formuesskatten (est.).</div>';
       if (persongraf) persongraf.destroy();
       persongraf = new Chart(document.getElementById("personGraf"), {
         type: "line",
@@ -1249,7 +1273,9 @@
     }).addTo(kart);
     const kode = lesHash();
     settSeg("niva", S.niva); settSeg("visning", S.visning);
-    const [, l] = await Promise.all([lastNiva("kommune"), hentJson("/skatt/api/aggregater/lonnsvekst").catch(() => null)]);
+    const [, l, u] = await Promise.all([lastNiva("kommune"), hentJson("/skatt/api/aggregater/lonnsvekst").catch(() => null),
+      hentJson("/skatt/api/utbytteskatt-satser").catch(() => null)]);
+    if (u && u.satser) UTB = u;
     if (l && l.vekst) lonn = l;
     if (S.niva !== "kommune") await lastNiva(S.niva);
     fyllKontroller();

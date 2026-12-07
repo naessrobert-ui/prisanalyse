@@ -64,6 +64,47 @@ LISTER = ("inntekt", "formue", "skatt")
 # personinntekt over LONN_GRENSE må ha alminnelig inntekt over listegrensen.
 # Margin på 100 000 kr dekker minstefradraget (92 000 kr i 2025) og litt til.
 LONN_GRENSE = 1_400_000
+
+# Utbytteskatt for å betale formuesskatten. Samme satser som analyser_utbytteuttak.py
+# i Skatt-prosjektet: effektiv skatt på utbetalt utbytte = alm. sats x oppjusteringsfaktor.
+UTBYTTE_SATS = {2012: .28, 2013: .28, 2014: .27, 2015: .27, 2016: .25, 2017: .24, 2018: .23,
+                **{a: .22 for a in range(2019, 2027)}}
+UTBYTTE_FAKTOR = {2012: 1, 2013: 1, 2014: 1, 2015: 1, 2016: 1.15, 2017: 1.24, 2018: 1.33,
+                  2019: 1.44, 2020: 1.44, 2021: 1.44, 2022: 1.6, 2023: 1.72, 2024: 1.72,
+                  2025: 1.72, 2026: 1.72}
+# Utvalg: formuesskatt på minst 10 % av inntekten og positiv finansinntekt (har tatt utbytte).
+FS_ANDEL_AV_INNTEKT = 0.10
+
+
+def utbytteskatt_sats(aar: int) -> float:
+    """Effektiv skatt på utbetalt utbytte for personer (37,84 % i 2025)."""
+    return UTBYTTE_SATS[int(aar)] * UTBYTTE_FAKTOR[int(aar)]
+
+
+def utbytteskatt_for_formuesskatt(aar, formuesskatt, finansinntekt, inntekt) -> tuple[int, int]:
+    """(utbytte, utbytteskatt) for å betale formuesskatten med utbytte.
+
+    Utbyttet som trengs er F / (1 - t), der t er effektiv utbytteskatt. Det
+    begrenses til den estimerte finansinntekten (man kan ikke ha brukt mer
+    utbytte enn man tok ut). Gjelder bare dem med formuesskatt på minst
+    FS_ANDEL_AV_INNTEKT av inntekten og positiv finansinntekt; ellers (0, 0).
+    """
+    f = float(formuesskatt or 0)
+    fin = float(finansinntekt or 0)
+    inn = float(inntekt or 0)
+    if f <= 0 or fin <= 0 or (inn > 0 and f < FS_ANDEL_AV_INNTEKT * inn):
+        return 0, 0
+    t = utbytteskatt_sats(aar)
+    utbytte = min(f / (1 - t), fin)
+    return int(round(utbytte)), int(round(utbytte * t))
+
+
+def _utbytteskatt_kolonne(df: pd.DataFrame) -> pd.Series:
+    return pd.Series(
+        [utbytteskatt_for_formuesskatt(a, f, fi, i)[1] for a, f, fi, i in
+         zip(df["aar"], df["formuesskatt"], df["finansinntekt_est"], df["inntekt"])],
+        index=df.index, dtype="int64",
+    )
 LISTE_MAKS_FOR_KOMPLETT = 1_300_000
 KAPITAL_PROFILER = {"kapitaleier", "formuesdominert"}
 
@@ -248,6 +289,9 @@ def bygg_vg(con: sqlite3.Connection, endringer, kommuner: dict[str, str]):
         rad["andel_finans"] = _andel_finans(li)
         rad["andel_kapital"] = _andel_kapital(li)
         rad["formuesskatt_formue"] = int(lf["formuesskatt"].fillna(0).sum())
+        ufs = _utbytteskatt_kolonne(lf)
+        rad["utbytteskatt_fs_formue"] = int(ufs.sum())
+        rad["n_utbytte_fs"] = int((ufs > 0).sum())
         alder = int(aar) - lf["fodselsaar"].dropna().astype(int)
         rad["median_alder_formue"] = int(alder.median()) if len(alder) else None
         rad["effektiv_skatt"] = _tall(li["effektiv_skatt"].median()) if len(li) else None
@@ -296,6 +340,8 @@ def bygg_ba(con: sqlite3.Connection):
             "median_formue": int(g["formue"].median()),
             "sum_skatt": int(g["skatt"].sum()),
             "formuesskatt": int(g["formuesskatt"].fillna(0).sum()),
+            "utbytteskatt_fs": int(_utbytteskatt_kolonne(g).sum()),
+            "n_utbytte_fs": int((_utbytteskatt_kolonne(g) > 0).sum()),
             "andel_finans": _andel_finans(g),
             "andel_kapital": _andel_kapital(g),
             "median_alder": int(alder.median()) if len(alder) else None,

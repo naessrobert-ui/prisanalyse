@@ -27,6 +27,8 @@ from pathlib import Path
 
 from flask import Blueprint, Response, abort, jsonify, render_template, request
 
+from scripts.bygg_skatt_data import utbytteskatt_for_formuesskatt, utbytteskatt_sats
+
 skatt_bp = Blueprint("skatt", __name__, url_prefix="/skatt")
 
 ROOT = Path(__file__).resolve().parent
@@ -386,6 +388,27 @@ def _utvidet_inntektsliste(kode: str, aar: int, vg_rader: list[dict]) -> tuple[l
     return personer, info
 
 
+def _legg_til_utbytteskatt(rader: list[dict], aar: int | None = None) -> None:
+    """Legger til utbytte og utbytteskatt som trengs for å betale formuesskatten
+    (est.), for dem i utvalget (se utbytteskatt_for_formuesskatt)."""
+    for r in rader:
+        a = aar if aar is not None else r.get("aar")
+        try:
+            utb, uskatt = utbytteskatt_for_formuesskatt(a, r.get("formuesskatt"), r.get("finansinntekt_est"), r.get("inntekt"))
+        except KeyError:
+            utb, uskatt = 0, 0
+        r["utbytte_fs"], r["utbytteskatt_fs"] = utb, uskatt
+
+
+@skatt_bp.route("/api/utbytteskatt-satser")
+def api_utbytteskatt_satser():
+    from scripts.bygg_skatt_data import FS_ANDEL_AV_INNTEKT, UTBYTTE_FAKTOR
+    return jsonify({
+        "satser": {str(a): round(100 * utbytteskatt_sats(a), 2) for a in sorted(UTBYTTE_FAKTOR)},
+        "fs_andel_av_inntekt": FS_ANDEL_AV_INNTEKT,
+    })
+
+
 @skatt_bp.route("/api/kommune/<kode>")
 def api_kommune(kode: str):
     if not _KODE.match(kode):
@@ -398,6 +421,7 @@ def api_kommune(kode: str):
     )
     if rader is None:
         return _status_svar(_db_status())
+    _legg_til_utbytteskatt(rader, aar)
     svar = {"kode": kode, "navn": _kommunenavn(kode), "aar": aar}
     if utvid:
         utvidet = _utvidet_inntektsliste(kode, aar, rader)
@@ -426,6 +450,7 @@ def api_postnr(pnr: str):
     )
     if rader is None:
         return _status_svar(_db_status())
+    _legg_til_utbytteskatt(rader, aar)
     return jsonify({"kode": pnr, "navn": _poststed(pnr), "aar": aar, "lister": {"inntekt": rader}})
 
 
@@ -535,6 +560,8 @@ def api_person():
         f"FROM ba WHERE navn_sok = ? AND fodselsaar = ? ORDER BY aar",
         (nokkel, fodselsaar),
     ) or []
+    _legg_til_utbytteskatt(vg_rader)
+    _legg_til_utbytteskatt(ba_rader)
     for r in vg_rader:
         r["kommunenavn"] = _kommunenavn(r["kommune"])
     for r in ba_rader:

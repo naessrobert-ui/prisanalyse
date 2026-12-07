@@ -325,3 +325,23 @@ def test_lonn_over_grense_bare_naar_lista_er_komplett():
     assert bygg._lonn_over_grense(df, komplett=False) == {"n_lonn14": None, "snitt_lonn14": None, "usikker_lonn14": None}
     r = bygg._lonn_over_grense(df, komplett=True)
     assert r["n_lonn14"] == 2 and r["snitt_lonn14"] == 1_750_000 and r["usikker_lonn14"] == 50.0
+
+
+def test_utbytteskatt_for_formuesskatt():
+    t = bygg.utbytteskatt_sats(2025)
+    assert round(t, 4) == 0.3784
+    utb, skatt = bygg.utbytteskatt_for_formuesskatt(2025, 1_000_000, 10_000_000, 5_000_000)
+    assert utb == round(1_000_000 / (1 - t)) and skatt == round(utb * t)
+    # Begrenset av finansinntekten
+    assert bygg.utbytteskatt_for_formuesskatt(2025, 1_000_000, 500_000, 5_000_000) == (500_000, round(500_000 * t))
+    # Utenfor utvalget: liten formuesskatt i forhold til inntekt, eller ingen finansinntekt
+    assert bygg.utbytteskatt_for_formuesskatt(2025, 100_000, 5_000_000, 5_000_000) == (0, 0)
+    assert bygg.utbytteskatt_for_formuesskatt(2025, 1_000_000, 0, 5_000_000) == (0, 0)
+
+
+def test_topplister_har_utbytteskatt(klient):
+    j = klient.get("/skatt/api/kommune/4601?aar=2025").get_json()
+    rad = j["lister"]["inntekt"][0]
+    assert "utbytteskatt_fs" in rad and "utbytte_fs" in rad
+    s = klient.get("/skatt/api/utbytteskatt-satser").get_json()
+    assert s["satser"]["2025"] == 37.84
