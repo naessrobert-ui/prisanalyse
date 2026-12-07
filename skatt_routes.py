@@ -201,7 +201,11 @@ def navn_sok(navn: str) -> str:
 
 @skatt_bp.route("/")
 def skatt_side():
-    return render_template("skatt.html")
+    try:
+        postnr_aar = _aggregat("postnr")["aar"]
+    except FileNotFoundError:
+        postnr_aar = []
+    return render_template("skatt.html", postnr_aar=postnr_aar)
 
 
 @skatt_bp.route("/api/aggregater/<niva>")
@@ -224,23 +228,149 @@ def api_status():
     return jsonify({"status": _db_status()})
 
 
+@lru_cache(maxsize=1)
+def _postnr_per_kommune() -> dict[str, tuple[str, ...]]:
+    """Kommunenummer -> postnumrene som hører til kommunen (fra postnummerfila)."""
+    try:
+        meta = _aggregat("postnr")["postnr"]
+    except FileNotFoundError:
+        return {}
+    ut: dict[str, list[str]] = {}
+    for pnr, m in meta.items():
+        if m.get("kommune"):
+            ut.setdefault(m["kommune"], []).append(pnr)
+    return {k: tuple(sorted(v)) for k, v in ut.items()}
+
+
+def _postnr_grense(aar: int, postnumre) -> int | None:
+    """Høyeste «plass 15»-inntekt blant postnumrene som har full topp 15.
+
+    Alle med inntekt over denne grensen er med på BA-listen for sitt postnummer.
+    """
+    try:
+        agg = _aggregat("postnr")
+    except FileNotFoundError:
+        return None
+    felt = agg["felt"]
+    i_n, i_g = felt.index("n"), felt.index("grense_inntekt")
+    per_aar = agg["data"].get(str(aar), {})
+    grenser = [
+        per_aar[p][i_g] for p in postnumre
+        if p in per_aar and per_aar[p][i_n] == 15 and per_aar[p][i_g] is not None
+    ]
+    return max(grenser) if grenser else None
+
+
+def _utvidet_inntektsliste(kode: str, aar: int, vg_rader: list[dict]) -> tuple[list[dict], dict] | None:
+    """Slår sammen VG-listene for kommunen med BA-listene for postnumrene i den.
+
+    Samme person telles én gang: først matches navn + fødselsår, deretter
+    fødselsår + inntekt + formue (tallene er like i begge kilder, mens navn kan
+    være skrevet ulikt). Rangeringen er etter inntekt.
+
+    Lista er komplett ned til den laveste av VG-grensen (plass 100) og den
+    høyeste plass 15-grensen blant postnumrene. Under det kan personer mangle:
+    de som verken er topp 100 i kommunen eller topp 15 i sitt postnummer.
+    """
+    postnumre = _postnr_per_kommune().get(kode, ())
+    ba_rader: list[dict] = []
+    if postnumre:
+        plassholdere = ",".join("?" for _ in postnumre)
+        ba_rader = _sporring(
+            f"SELECT plass, postnummer, navn_sok, {PERSON_FELT} FROM ba "
+            f"WHERE aar = ? AND postnummer IN ({plassholdere})",
+            (aar, *postnumre),
+        )
+        if ba_rader is None:
+            return None
+
+    personer: list[dict] = []
+    paa_navn: dict[tuple, dict] = {}
+    paa_tall: dict[tuple, dict] = {}
+    for r in vg_rader:
+        rad = {**r, "kilde": "VG" if r.get("p_inntekt") is not None else "VG (formue/skatt)",
+               "vg_plass": r.get("p_inntekt"), "postnummer": None, "ba_plass": None}
+        personer.append(rad)
+        paa_navn[(navn_sok(r.get("navn_sok") or r["navn"]), r["fodselsaar"])] = rad
+        paa_tall[(r["fodselsaar"], r["inntekt"], r["formue"])] = rad
+
+    nye = 0
+    for r in ba_rader:
+        treff = paa_navn.get((navn_sok(r.get("navn_sok") or r["navn"]), r["fodselsaar"])) \
+            or paa_tall.get((r["fodselsaar"], r["inntekt"], r["formue"]))
+        if treff is not None:
+            if treff["postnummer"] is None:
+                treff["postnummer"], treff["ba_plass"] = r["postnummer"], r["plass"]
+                if treff["kilde"] == "VG":
+                    treff["kilde"] = "VG + BA"
+            continue
+        nye += 1
+        rad = {k: v for k, v in r.items() if k != "plass"}
+        rad.update(kilde="BA", vg_plass=None, ba_plass=r["plass"], p_inntekt=None, p_formue=None, p_skatt=None)
+        personer.append(rad)
+        paa_navn[(navn_sok(r.get("navn_sok") or r["navn"]), r["fodselsaar"])] = rad
+
+    vg_paa_inntekt = [r for r in vg_rader if r.get("p_inntekt") is not None]
+    vg_grense = None
+    if len(vg_paa_inntekt) >= 100:
+        vg_grense = min(r["inntekt"] for r in vg_paa_inntekt)
+    ba_grense = _postnr_grense(aar, postnumre)
+    kandidater = [g for g in (vg_grense, ba_grense) if g is not None]
+    komplett_til = min(kandidater) if kandidater else None
+
+    personer.sort(key=lambda r: (-(r["inntekt"] or 0), r["vg_plass"] or 10_000))
+    avvik = 0
+    for i, r in enumerate(personer, start=1):
+        r["plass"] = i
+        r["usikker_plass"] = komplett_til is not None and (r["inntekt"] or 0) < komplett_til
+        # En BA-person over VG-grensen burde stått på VG-lista (flyttet, feil postnummer o.l.).
+        if r["kilde"] == "BA" and vg_grense is not None and r["inntekt"] >= vg_grense:
+            avvik += 1
+        r.pop("navn_sok", None)
+    for r in vg_rader:
+        r.pop("navn_sok", None)
+
+    info = {
+        "antall": len(personer),
+        "fra_vg": len(vg_rader),
+        "nye_fra_ba": nye,
+        "postnumre": len(postnumre),
+        "vg_grense": vg_grense,
+        "ba_grense": ba_grense,
+        "komplett_til": komplett_til,
+        "komplette_plasser": sum(1 for r in personer if not r["usikker_plass"]),
+        "avvik": avvik,
+    }
+    return personer, info
+
+
 @skatt_bp.route("/api/kommune/<kode>")
 def api_kommune(kode: str):
     if not _KODE.match(kode):
         abort(400)
     aar = _aar_param(2025)
+    utvid = request.args.get("utvid") == "1"
     rader = _sporring(
-        f"SELECT p_inntekt, p_formue, p_skatt, {PERSON_FELT} FROM vg WHERE aar = ? AND kommune = ?",
+        f"SELECT p_inntekt, p_formue, p_skatt, navn_sok, {PERSON_FELT} FROM vg WHERE aar = ? AND kommune = ?",
         (aar, kode),
     )
     if rader is None:
         return _status_svar(_db_status())
+    svar = {"kode": kode, "navn": _kommunenavn(kode), "aar": aar}
+    if utvid:
+        utvidet = _utvidet_inntektsliste(kode, aar, rader)
+        if utvidet is None:
+            return _status_svar(_db_status())
+        svar["utvidet"], svar["utvidet_info"] = utvidet
+    for r in rader:
+        r.pop("navn_sok", None)
     lister = {}
     for liste in ("inntekt", "formue", "skatt"):
         p = f"p_{liste}"
         paa = sorted((r for r in rader if r[p] is not None), key=lambda r: r[p])
         lister[liste] = [{"plass": r[p], **r} for r in paa]
-    return jsonify({"kode": kode, "navn": _kommunenavn(kode), "aar": aar, "lister": lister})
+    svar["lister"] = lister
+    return jsonify(svar)
 
 
 @skatt_bp.route("/api/postnr/<pnr>")

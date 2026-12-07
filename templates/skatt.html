@@ -116,6 +116,10 @@
   .modal { width: min(980px, 94vw); max-height: 88vh; overflow: auto; background: #101824; border: 1px solid var(--line); border-radius: 16px; padding: 18px; }
   .modal .lukk { float: right; background: transparent; border: 1px solid var(--line); color: var(--text); border-radius: 8px; padding: 4px 10px; cursor: pointer; }
   .note { color: var(--text-2); font-size: 12px; line-height: 1.5; margin-top: 16px; }
+  tr.usikker td { opacity: .55; }
+  tr.skille td { border-top: 2px dashed #f2c38b; }
+  .kilde { font-size: 11px; padding: 1px 6px; border-radius: 6px; border: 1px solid var(--line); color: var(--text-2); }
+  .kilde.ba { border-color: #338ced; color: #cce3fd; }
   .statuslinje { font-size: 12px; color: #f2c38b; margin-bottom: 8px; display: none; }
 </style>
 </head>
@@ -565,9 +569,12 @@
         '<span style="margin-left:8px">Snitt over</span><div class="seg liten" id="snittValg">' +
         '<button data-v="liste" class="' + (S.snitt === "liste" ? "on" : "") + '" title="Delt på antall år personen er på listene. Kan blåse opp tallene.">år på listene</button>' +
         '<button data-v="periode" class="' + (S.snitt === "periode" ? "on" : "") + '" title="Delt på alle år i perioden. År utenfor listene teller som 0.">alle år i perioden</button></div></div>';
+      if (S.liste === "utvidet" && !(n === "kommune" && harPostnrAar(a))) S.liste = "inntekt";
       html += '<div class="tabs" id="listeTabs" style="display:' + (S.listeModus === "periode" ? "none" : "flex") + '">' +
         (n === "kommune" ? ["formue", "inntekt", "skatt"] : ["inntekt"]).map(l =>
           '<button data-l="' + l + '" class="' + ((n === "postnr" || l === S.liste) ? "on" : "") + '">Topp ' + (n === "kommune" ? "100" : "15") + ' ' + l + '</button>').join("") +
+        (n === "kommune" && harPostnrAar(a) ? '<button data-l="utvidet" class="' + (S.liste === "utvidet" ? "on" : "") +
+          '" title="Topp 100 i kommunen slått sammen med topp 15 i hvert postnummer (BA)">Inntekt + postnummer</button>' : "") +
         '</div><div class="tabell-boks" id="liste"><div class="tomt">Laster toppliste …</div></div>';
     }
     document.getElementById("sideInnhold").innerHTML = html;
@@ -613,7 +620,7 @@
       const b = ev.target.closest("button[data-l]"); if (!b) return;
       S.liste = b.dataset.l;
       document.querySelectorAll("#listeTabs button").forEach(x => x.classList.toggle("on", x === b));
-      visListe();
+      if (S.liste === "utvidet" && listeData && !listeData.utvidet) hentListe(kode); else visListe();
     });
     await hentListe(kode);
   }
@@ -677,7 +684,8 @@
         if (listeKode !== kode) return;
         periodeData = j; settStatus(""); visPeriode();
       } else {
-        const url = "/skatt/api/" + (S.niva === "kommune" ? "kommune/" : "postnr/") + encodeURIComponent(kode) + "?aar=" + S.aar;
+        const utvid = S.niva === "kommune" && S.liste === "utvidet" && harPostnrAar(S.aar);
+        const url = "/skatt/api/" + (S.niva === "kommune" ? "kommune/" : "postnr/") + encodeURIComponent(kode) + "?aar=" + S.aar + (utvid ? "&utvid=1" : "");
         const j = await hentJson(url);
         if (listeKode !== kode) return;
         listeData = j; settStatus(""); visListe();
@@ -690,6 +698,10 @@
   function visListe() {
     const boks = document.getElementById("liste");
     if (!boks || !listeData || S.listeModus !== "aar") return;
+    if (S.niva === "kommune" && S.liste === "utvidet") {
+      if (listeData.utvidet) return visUtvidet(boks);
+      S.liste = "inntekt";
+    }
     const l = S.niva === "postnr" ? "inntekt" : S.liste;
     const rader = (listeData.lister || {})[l] || [];
     if (!rader.length) { boks.innerHTML = '<div class="tomt">Ingen personer på listen i ' + esc(S.aar) + '.</div>'; return; }
@@ -698,6 +710,30 @@
       '</td><td>' + kr(r.inntekt) + '</td><td>' + kr(r.formue) + '</td><td>' + kr(r.skatt) + '</td><td>' + kr(r.personinntekt_est) + '</td><td>' + kr(r.finansinntekt_est) +
       '</td><td class="v"><span class="profil">' + esc(PROFIL[r.profil] || r.profil || "") + '</span></td></tr>').join("");
     boks.innerHTML = '<table>' + h + '<tbody>' + b + '</tbody></table>';
+  }
+  const POSTNR_AAR = {{ postnr_aar | tojson }};
+  function harPostnrAar(aar) { return POSTNR_AAR.includes(Number(aar)); }
+  function visUtvidet(boks) {
+    const rader = listeData.utvidet, info = listeData.utvidet_info || {};
+    if (!rader.length) { boks.innerHTML = '<div class="tomt">Ingen personer på listene i ' + esc(S.aar) + '.</div>'; return; }
+    const h = '<thead><tr><th>#</th><th class="v">Navn</th><th>Født</th><th>Inntekt</th><th>Formue</th><th>Skatt</th>' +
+      '<th class="v" title="VG = topp 100 i kommunen, BA = topp 15 i postnummeret">Kilde</th><th class="v">Postnr.</th><th class="v">Profil</th></tr></thead>';
+    let forrigeSikker = true;
+    const b = rader.map(r => {
+      const kls = [r.usikker_plass ? "usikker" : "", r.usikker_plass && forrigeSikker ? "skille" : ""].filter(Boolean).join(" ");
+      forrigeSikker = !r.usikker_plass;
+      const plassTips = [r.vg_plass && ("VG plass " + r.vg_plass), r.ba_plass && ("BA plass " + r.ba_plass + " i " + r.postnummer)].filter(Boolean).join(", ");
+      return '<tr class="' + kls + '"><td title="' + esc(plassTips) + '">' + r.plass + '</td><td class="navn" data-n="' + esc(r.navn) + '" data-f="' + esc(r.fodselsaar) + '">' +
+        esc(tittelNavn(r.navn)) + '</td><td>' + esc(r.fodselsaar || "") + '</td><td>' + kr(r.inntekt) + '</td><td>' + kr(r.formue) + '</td><td>' + kr(r.skatt) +
+        '</td><td class="v"><span class="kilde' + (r.kilde === "BA" ? " ba" : "") + '">' + esc(r.kilde) + '</span></td><td class="v">' + esc(r.postnummer || "") +
+        '</td><td class="v"><span class="profil">' + esc(PROFIL[r.profil] || r.profil || "") + '</span></td></tr>';
+    }).join("");
+    const deler = [nf0.format(info.antall) + " personer: " + nf0.format(info.fra_vg) + " fra VG og " + nf0.format(info.nye_fra_ba) + " nye fra BA (" + nf0.format(info.postnumre) + " postnumre)."];
+    if (info.komplett_til != null) deler.push("Lista er komplett ned til " + kr(info.komplett_til) + " i inntekt (" + nf0.format(info.komplette_plasser) +
+      " plasser). Under den stiplede linjen kan personer mangle: de som verken er topp 100 i kommunen eller topp 15 i sitt postnummer, så plassene der er omtrentlige.");
+    if (info.avvik) deler.push(nf0.format(info.avvik) + " BA-personer har høyere inntekt enn VG-grensen uten å stå på VG-lista. Det skyldes trolig flytting eller ulik adresse i de to kildene.");
+    deler.push("Samme person telles én gang (navn og fødselsår, eller fødselsår, inntekt og formue). BA har bare inntektslister, så formue- og skattelistene kan ikke utvides på samme måte.");
+    boks.innerHTML = '<table>' + h + '<tbody>' + b + '</tbody></table><div class="note" style="margin:8px">' + esc(deler.join(" ")) + '</div>';
   }
   const PERIODE_KOL = [
     ["antall_aar", "År på lista", "Antall år personen er på minst én av listene i perioden"],

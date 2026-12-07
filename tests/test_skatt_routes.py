@@ -197,3 +197,39 @@ def test_lonnsvekst_endepunkt(klient):
     j = klient.get("/skatt/api/aggregater/lonnsvekst").get_json()
     assert j["vekst"]["2025"] == 4.9
     assert set(map(int, j["vekst"])) >= set(range(2013, 2026))
+
+
+def test_utvidet_kommuneliste_slaar_sammen_vg_og_ba(tmp_path, monkeypatch):
+    vg = _vg_rader()
+    ba = pd.concat([_ba_rader(), pd.DataFrame([
+        # Samme som Ola i VG, men navnet er skrevet annerledes: matches på tall.
+        {**_ba_rader().iloc[0].to_dict(), "postnummer": "5006", "navn": "Ola J. Nordmann",
+         "fodselsaar": 1955, "inntekt": 5_000_000, "formue": 900_000_000},
+        # Ny person som bare finnes på BA-lista.
+        {**_ba_rader().iloc[0].to_dict(), "postnummer": "5006", "plass": 2, "navn": "Per Hansen",
+         "fodselsaar": 1970, "inntekt": 3_000_000, "formue": 10_000_000},
+        # Annen kommune (Oslo): skal ikke tas med.
+        {**_ba_rader().iloc[0].to_dict(), "postnummer": "0150", "navn": "Anne Oslo", "fodselsaar": 1980},
+    ])], ignore_index=True)
+    db = bygg.skriv_privat_db(tmp_path, vg, ba)
+    for navn in PG_MILJO:
+        monkeypatch.delenv(navn, raising=False)
+    monkeypatch.setenv("SKATT_DB_PATH", str(db))
+    skatt_routes._db_state.clear()
+    klient = _app().test_client()
+
+    uten = klient.get("/skatt/api/kommune/4601?aar=2025").get_json()
+    assert "utvidet" not in uten
+
+    j = klient.get("/skatt/api/kommune/4601?aar=2025&utvid=1").get_json()
+    rader = j["utvidet"]
+    assert [r["navn"] for r in rader] == ["KARI NORDMANN", "OLA NORDMANN", "Per Hansen"]
+    assert [r["plass"] for r in rader] == [1, 2, 3]
+    assert [r["kilde"] for r in rader] == ["VG + BA", "VG + BA", "BA"]
+    assert rader[1]["postnummer"] == "5006"
+    assert all("navn_sok" not in r for r in rader)
+    info = j["utvidet_info"]
+    assert info["fra_vg"] == 2 and info["nye_fra_ba"] == 1 and info["antall"] == 3
+    # De vanlige listene er uendret.
+    assert [p["navn"] for p in j["lister"]["inntekt"]] == ["KARI NORDMANN", "OLA NORDMANN"]
+    skatt_routes._db_state.clear()
