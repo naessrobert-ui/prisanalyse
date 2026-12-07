@@ -236,7 +236,7 @@
   const GEO = { kommune: "/static/geo/Kommuner-S.geojson", postnr: "/static/geo/Postnummer-S.geojson" };
   const PROFIL = { "lønnstaker": "Lønnstaker", "kapitaleier": "Kapitaleier", "blandet": "Blandet", "formuesdominert": "Formuesdominert", "pensjonist": "Pensjonist" };
 
-  const S = { niva: "kommune", aar: null, maal: "sum_formue", visning: "endring", valgt: null, liste: "formue", fra: null, graf: "endring", rangSnu: false,
+  const S = { niva: "kommune", aar: null, maal: "sum_formue", visning: "endring", valgt: null, liste: "formue", fra: null, graf: "endring", rangSnu: false, toppSnu: false, folgKart: true,
     listeModus: "aar", pFra: null, pTil: null, snitt: "liste", pSort: "sum_inntekt" };
   const agg = {}, geo = {}, idx = {};
   let kart, lag = null, breaks = [], seriegraf = null, persongraf = null;
@@ -448,8 +448,10 @@
       (e != null ? '<div class="tt-dim">Fra ' + (S.aar - 1) + ': <b>' + esc(fmtVis(e, "endring")) + '</b>' + (l1 != null ? ' (lønn ' + esc(pctTekst(l1)) + ')' : "") + '</div>' : "") +
       (s != null && fraAar() < S.aar - 1 ? '<div class="tt-dim">Snitt ' + fraAar() + '–' + S.aar + ': <b>' + esc(fmtVis(s, "vekst")) + '</b>' + (ls != null ? ' (lønn ' + esc(pctTekst(ls)) + '/år)' : "") + '</div>' : "");
   }
+  let senter = {};
   function tegnKart() {
     if (lag) kart.removeLayer(lag);
+    senter = {};
     lagBreaks();
     lag = L.geoJSON(geo[S.niva], {
       style: stil,
@@ -458,6 +460,7 @@
         l.on("mouseover", () => l.setStyle({ weight: 2, color: "#e6f0ff" }));
         l.on("mouseout", () => lag.resetStyle(l));
         l.on("click", () => velg(kodeFra(f), false));
+        senter[kodeFra(f)] = l.getBounds().getCenter();
       },
     }).addTo(kart);
     tegnLegende();
@@ -466,28 +469,56 @@
   function restyle() { lagBreaks(); lag.setStyle(stil); tegnLegende(); tegnRangering(); }
   function zoomTil(kode) {
     if (!lag || kode === NORGE) return;
+    // Zoom fra et klikk skal ikke bytte ut tabellen brukeren klikket i.
+    programFlytt = Date.now();
     lag.eachLayer(l => { if (kodeFra(l.feature) === kode) kart.fitBounds(l.getBounds(), { maxZoom: S.niva === "kommune" ? 9 : 12, padding: [30, 30] }); });
   }
 
   // ---------------------------------------------------------------- rangering
+  // Er hele listen med? Ved "lavest" på summer gir ufullstendige lister (f.eks. 5 av 15) misvisende lave tall.
+  function fullListe(k) {
+    const rad = agg[S.niva].data[String(S.aar)][k], ix = idx[S.niva];
+    if (!rad) return false;
+    if (S.niva === "postnr") return rad[ix.n] === 15;
+    const nf = "n_" + S.maal.split("_")[1];
+    return ix[nf] == null || rad[ix[nf]] === 100;
+  }
+  function iUtsnitt(k, b) { const c = senter[k]; return !b || !c || b.contains(c); }
   function tegnRangering() {
     const d = maalDef();
     const endrVis = S.visning === "niva" ? "endring" : S.visning;
-    const koder = Object.keys(agg[S.niva].data[String(S.aar)] || {});
+    const alle = Object.keys(agg[S.niva].data[String(S.aar)] || {});
+    const b = S.folgKart && kart ? kart.getBounds() : null;
+    const koder = alle.filter(k => iUtsnitt(k, b));
+    const helt = koder.length === alle.length;
     const rader = koder.map(k => ({ k, v: verdi(S.niva, S.aar, k, S.maal), e: kartVerdiFor(k, endrVis) }));
-    const topp = rader.filter(r => r.v != null).sort((a, b) => b.v - a.v).slice(0, 40);
-    const endr = rader.filter(r => r.e != null).sort((a, b) => S.rangSnu ? a.e - b.e : b.e - a.e).slice(0, 40);
-    document.getElementById("rangTittelTopp").textContent = "Høyest: " + d.t + ", " + S.aar;
-    document.getElementById("rangTittelBunn").innerHTML = esc((S.rangSnu ? "Svakest: " : "Sterkest: ") + visTittel(endrVis)) +
-      ' <button class="snu" id="rangSnu">' + (S.rangSnu ? "Vis sterkest" : "Vis svakest") + '</button>';
+    const kunFulle = S.toppSnu && S.maal.startsWith("sum_");
+    const topp = rader.filter(r => r.v != null && (!kunFulle || fullListe(r.k)))
+      .sort((a, c) => S.toppSnu ? a.v - c.v : c.v - a.v).slice(0, 40);
+    const endr = rader.filter(r => r.e != null).sort((a, c) => S.rangSnu ? a.e - c.e : c.e - a.e).slice(0, 40);
+    const omraade = helt ? "" : " · " + koder.length + " av " + alle.length + " i kartutsnittet";
+    const knapp = (id, tekst) => ' <button class="snu" id="' + id + '">' + esc(tekst) + '</button>';
+    const folg = knapp("rangFolg", S.folgKart ? "Vis hele landet" : "Følg kartet");
+    document.getElementById("rangTittelTopp").innerHTML = esc((S.toppSnu ? "Lavest: " : "Høyest: ") + d.t + ", " + S.aar + omraade) +
+      knapp("toppSnu", S.toppSnu ? "Vis høyest" : "Vis lavest") + folg;
+    document.getElementById("rangTittelBunn").innerHTML = esc((S.rangSnu ? "Svakest: " : "Sterkest: ") + visTittel(endrVis) + omraade) +
+      knapp("rangSnu", S.rangSnu ? "Vis sterkest" : "Vis svakest");
     const hode = (kol) => '<thead><tr><th>#</th><th class="v">' + (S.niva === "kommune" ? "Kommune" : "Postnummer") + '</th><th>' + esc(S.aar) + '</th><th>' + esc(kol) + '</th></tr></thead>';
     const rad = (vis) => (r, i) => '<tr data-k="' + esc(r.k) + '"><td>' + (i + 1) + '</td><td class="v">' + esc(navnFor(S.niva, r.k)) + '</td><td>' + esc(fmt(r.v, d.f)) + '</td><td>' + esc(fmtVis(r.e, vis)) + '</td></tr>';
+    const tom = (t) => '<tr><td colspan="4" class="tomt">' + esc(t) + '</td></tr>';
+    const fotnote = kunFulle ? '<tr><td colspan="4" class="tt-dim" style="white-space:normal">Bare områder med full liste (' +
+      (S.niva === "postnr" ? "15" : "100") + ' personer), ellers blir summene misvisende lave.</td></tr>' : "";
     document.getElementById("rangTopp").innerHTML = hode("Fra året før") + '<tbody>' +
-      topp.map(r => ({ ...r, e: endring(S.niva, S.aar, r.k, S.maal) })).map(rad("endring")).join("") + '</tbody>';
+      (topp.length ? topp.map(r => ({ ...r, e: endring(S.niva, S.aar, r.k, S.maal) })).map(rad("endring")).join("") + fotnote : tom("Ingen områder i kartutsnittet.")) + '</tbody>';
     document.getElementById("rangEndring").innerHTML = hode(VISNINGER[endrVis]) + '<tbody>' +
-      (endr.length ? endr.map(rad(endrVis)).join("") : '<tr><td colspan="4" class="tomt">Ingen sammenligningsår for dette valget.</td></tr>') + '</tbody>';
+      (endr.length ? endr.map(rad(endrVis)).join("") : tom(koder.length ? "Ingen sammenligningsår for dette valget." : "Ingen områder i kartutsnittet.")) + '</tbody>';
     document.getElementById("rangSnu").onclick = () => { S.rangSnu = !S.rangSnu; tegnRangering(); };
+    document.getElementById("toppSnu").onclick = () => { S.toppSnu = !S.toppSnu; tegnRangering(); };
+    document.getElementById("rangFolg").onclick = () => { S.folgKart = !S.folgKart; tegnRangering(); };
   }
+  let rangTimer = null;
+  let programFlytt = 0;
+  function rangVedFlytt() { if (Date.now() - programFlytt < 1500 || !S.folgKart) return; clearTimeout(rangTimer); rangTimer = setTimeout(tegnRangering, 150); }
   ["rangTopp", "rangEndring"].forEach(id => document.getElementById(id).addEventListener("click", ev => {
     const tr = ev.target.closest("tr[data-k]"); if (tr) velg(tr.dataset.k, true);
   }));
@@ -908,6 +939,7 @@
   // ---------------------------------------------------------------- start
   async function start() {
     kart = L.map("kart", { zoomControl: true, preferCanvas: true }).setView([64.8, 13.5], 4);
+    kart.on("moveend", rangVedFlytt);
     // Nøkkelfrie OSM-fliser gjort mørke med CSS (CARTO krever nå API-nøkkel), som på /kart.
     L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
       attribution: "&copy; OpenStreetMap · Kommune- og postnummergrenser: Kartverket", maxZoom: 14,
