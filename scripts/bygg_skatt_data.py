@@ -58,16 +58,23 @@ PRIVAT_DB = "skatt_personer.sqlite"
 PRIVAT_GZ = PRIVAT_DB + ".gz"
 
 LISTER = ("inntekt", "formue", "skatt")
+
+# Lønn over en fast grense (estimert personinntekt). Tallene er bare komplette
+# der inntektslista (rangert etter alminnelig inntekt) går lavt nok: alle med
+# personinntekt over LONN_GRENSE må ha alminnelig inntekt over listegrensen.
+# Margin på 100 000 kr dekker minstefradraget (92 000 kr i 2025) og litt til.
+LONN_GRENSE = 1_400_000
+LISTE_MAKS_FOR_KOMPLETT = 1_300_000
 KAPITAL_PROFILER = {"kapitaleier", "formuesdominert"}
 
 VG_KOLONNER = (
     "aar,navn,fodselsaar,inntekt,formue,skatt,kommunenummer,kommunenavn,"
     "plass_inntekt,plass_formue,plass_skatt,formuesskatt,personinntekt_est,"
-    "finansinntekt_est,effektiv_skatt_inntekt,profil"
+    "finansinntekt_est,effektiv_skatt_inntekt,profil,lonn_palitelig"
 )
 BA_KOLONNER = (
     "aar,postnummer,plass,navn,fodselsaar,inntekt,formue,skatt,formuesskatt,"
-    "personinntekt_est,finansinntekt_est,effektiv_skatt_inntekt,profil"
+    "personinntekt_est,finansinntekt_est,effektiv_skatt_inntekt,profil,lonn_palitelig"
 )
 
 
@@ -150,6 +157,22 @@ def _andel_finans(df: pd.DataFrame) -> float | None:
     return round(100.0 * fin / (fin + arb), 1)
 
 
+def _lonn_over_grense(df: pd.DataFrame, komplett: bool) -> dict:
+    """Antall og snitt estimert lønn for personer med personinntekt over
+    LONN_GRENSE. Bare der lista er komplett; ellers None (grått i kartet)."""
+    if not komplett:
+        return {"n_lonn14": None, "snitt_lonn14": None, "usikker_lonn14": None}
+    over = df[df["personinntekt_est"].fillna(0) >= LONN_GRENSE]
+    if over.empty:
+        return {"n_lonn14": 0, "snitt_lonn14": None, "usikker_lonn14": None}
+    return {
+        "n_lonn14": int(len(over)),
+        "snitt_lonn14": int(over["personinntekt_est"].mean()),
+        # Andel der lønnsestimatet har flere mulige løsninger (typisk kapitaleiere).
+        "usikker_lonn14": round(100.0 * (over["lonn_palitelig"] == 0).mean(), 1),
+    }
+
+
 def _andel_kapital(df: pd.DataFrame) -> float | None:
     if df.empty:
         return None
@@ -202,6 +225,7 @@ def bygg_vg(con: sqlite3.Connection, endringer, kommuner: dict[str, str]):
         "finansinntekt_est": pd.to_numeric(df["finansinntekt_est"], errors="coerce").round().astype("Int64"),
         "effektiv_skatt": pd.to_numeric(df["effektiv_skatt_inntekt"], errors="coerce").astype("float32"),
         "profil": df["profil"].astype(str),
+        "lonn_palitelig": pd.to_numeric(df["lonn_palitelig"], errors="coerce").fillna(1).astype("int8"),
         "p_inntekt": df["plass_inntekt"].astype("Int16"),
         "p_formue": df["plass_formue"].astype("Int16"),
         "p_skatt": df["plass_skatt"].astype("Int16"),
@@ -227,6 +251,9 @@ def bygg_vg(con: sqlite3.Connection, endringer, kommuner: dict[str, str]):
         alder = int(aar) - lf["fodselsaar"].dropna().astype(int)
         rad["median_alder_formue"] = int(alder.median()) if len(alder) else None
         rad["effektiv_skatt"] = _tall(li["effektiv_skatt"].median()) if len(li) else None
+        komplett = rad["n_inntekt"] == 100 and rad["grense_inntekt"] is not None \
+            and rad["grense_inntekt"] <= LISTE_MAKS_FOR_KOMPLETT
+        rad.update(_lonn_over_grense(g, komplett))
         data.setdefault(str(int(aar)), {})[kode] = rad
 
     return personer, data
@@ -252,12 +279,14 @@ def bygg_ba(con: sqlite3.Connection):
         "finansinntekt_est": pd.to_numeric(df["finansinntekt_est"], errors="coerce").round().astype("Int64"),
         "effektiv_skatt": pd.to_numeric(df["effektiv_skatt_inntekt"], errors="coerce").astype("float32"),
         "profil": df["profil"].astype(str),
+        "lonn_palitelig": pd.to_numeric(df["lonn_palitelig"], errors="coerce").fillna(1).astype("int8"),
     }).sort_values(["aar", "postnummer", "plass"]).reset_index(drop=True)
 
     data: dict[str, dict[str, dict]] = {}
     for (aar, pnr), g in personer.groupby(["aar", "postnummer"], sort=True):
         grense = g.loc[g["plass"] == 15, "inntekt"]
         alder = int(aar) - g["fodselsaar"].dropna().astype(int)
+        komplett = len(g) == 15 and len(grense) and int(grense.iloc[0]) <= LISTE_MAKS_FOR_KOMPLETT
         data.setdefault(str(int(aar)), {})[pnr] = {
             "n": int(len(g)),
             "sum_inntekt": int(g["inntekt"].sum()),
@@ -271,6 +300,7 @@ def bygg_ba(con: sqlite3.Connection):
             "andel_kapital": _andel_kapital(g),
             "median_alder": int(alder.median()) if len(alder) else None,
             "effektiv_skatt": _tall(g["effektiv_skatt"].median()),
+            **_lonn_over_grense(g, bool(komplett)),
         }
     return personer, data
 

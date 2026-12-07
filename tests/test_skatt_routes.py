@@ -315,3 +315,13 @@ def test_boligaggregater_finner_postnummer_fra_koordinater():
     rad = dict(zip(d["felt"], d["postnr"]["2025"]["3580"]))
     assert rad["bolig_n"] == 5 and rad["bolig_m2"] == 70_000
     assert "3330" in d["kommune"]["2025"] and d["uten_postnr"] == 0
+
+
+def test_lonn_over_grense_bare_naar_lista_er_komplett():
+    df = pd.DataFrame({
+        "personinntekt_est": [2_000_000, 1_500_000, 900_000],
+        "lonn_palitelig": [1, 0, 1],
+    })
+    assert bygg._lonn_over_grense(df, komplett=False) == {"n_lonn14": None, "snitt_lonn14": None, "usikker_lonn14": None}
+    r = bygg._lonn_over_grense(df, komplett=True)
+    assert r["n_lonn14"] == 2 and r["snitt_lonn14"] == 1_750_000 and r["usikker_lonn14"] == 50.0
