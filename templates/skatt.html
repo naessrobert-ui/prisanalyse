@@ -118,6 +118,10 @@
   .rad2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-top: 14px; }
   @media (max-width: 1100px) { .rad2 { grid-template-columns: 1fr; } }
   .rangering tbody tr { cursor: pointer; }
+  .spred-valg { display: flex; gap: 14px; flex-wrap: wrap; align-items: center; margin-bottom: 10px; font-size: 12.5px; color: var(--text-2); }
+  .spred-valg select { margin-left: 6px; max-width: 320px; }
+  .spred-rad { display: grid; grid-template-columns: 2fr 1fr; gap: 14px; }
+  @media (max-width: 1100px) { .spred-rad { grid-template-columns: 1fr; } }
 
   .modal-bak { position: fixed; inset: 0; background: rgba(0,0,0,.6); display: none; z-index: 2000; align-items: center; justify-content: center; }
   .modal { width: min(980px, 94vw); max-height: 88vh; overflow: auto; background: #101824; border: 1px solid var(--line); border-radius: 16px; padding: 18px; }
@@ -181,6 +185,25 @@
       <h3 id="rangTittelBunn">Størst endring</h3>
       <div class="tabell-boks" style="max-height:420px"><table id="rangEndring"></table></div>
     </div>
+  </div>
+
+  <div class="card rangering" id="spredningKort">
+    <h3 id="spredTittel">Rikdom i toppen mot boligpris</h3>
+    <div class="spred-valg">
+      <label>Vannrett <select id="spredX"></select></label>
+      <label>Loddrett <select id="spredY"></select></label>
+      <span class="tt-dim" id="spredInfo"></span>
+    </div>
+    <div class="spred-rad">
+      <div class="chart-box" style="height:460px"><canvas id="spredning" aria-label="Spredningsgraf"></canvas></div>
+      <div>
+        <div class="vekst-tittel">Dyrest bolig i forhold til rikdommen</div>
+        <div class="tabell-boks" style="max-height:200px"><table id="spredOver"></table></div>
+        <div class="vekst-tittel" style="margin-top:10px">Billigst bolig i forhold til rikdommen</div>
+        <div class="tabell-boks" style="max-height:200px"><table id="spredUnder"></table></div>
+      </div>
+    </div>
+    <div class="note" style="margin-top:8px" id="spredNote"></div>
   </div>
 
   <div class="note">
@@ -251,6 +274,7 @@
   // ---------------------------------------------------------------- format
   const nf0 = new Intl.NumberFormat("nb-NO", { maximumFractionDigits: 0 });
   const nf1 = new Intl.NumberFormat("nb-NO", { maximumFractionDigits: 1, minimumFractionDigits: 1 });
+  const nf2 = new Intl.NumberFormat("nb-NO", { maximumFractionDigits: 2, minimumFractionDigits: 2 });
   function kr(v) {
     if (v == null || !isFinite(v)) return "–";
     const a = Math.abs(v);
@@ -314,7 +338,7 @@
     MAAL[niva].push(...BOLIG_MAAL);
   }
   async function lastBolig() {
-    try { bolig = await hentJson("/skatt/api/aggregater/bolig"); } catch (e) { return; }
+    try { bolig = await hentJson("/skatt/api/aggregater/bolig"); } catch (e) { bolig = false; tegnRangering(); return; }
     ["kommune", "postnr"].forEach(flettBolig);
     if (onsketMaal && MAAL[S.niva].some(m => m.k === onsketMaal)) S.maal = onsketMaal;
     fyllKontroller(); restyle(); skrivHash();
@@ -598,7 +622,127 @@
     document.getElementById("rangSnu").onclick = () => { S.rangSnu = !S.rangSnu; tegnRangering(); };
     document.getElementById("toppSnu").onclick = () => { S.toppSnu = !S.toppSnu; tegnRangering(); };
     document.getElementById("rangFolg").onclick = () => { S.folgKart = !S.folgKart; tegnRangering(); };
+    tegnSpredning(koder);
   }
+
+  // ---------------------------------------------------------------- spredningsgraf
+  // Hvert område er en prikk: rikdom i toppen (x) mot boligpris (y), begge på
+  // log-skala. Trendlinje med minste kvadraters metode på log10-verdiene; avviket
+  // fra linjen (i prosent) fargelegger prikkene og gir tabellene ved siden av.
+  let spredgraf = null;
+  const SPRED_X = {
+    kommune: ["median_formue", "sum_formue", "median_inntekt", "grense_inntekt", "formue_per_innb"],
+    postnr: ["median_formue", "sum_formue", "median_inntekt", "grense_inntekt"],
+  };
+  const SPRED_Y = ["bolig_m2", "bolig_pris", "bolig_m2_leil", "bolig_pris_ene"];
+  const KORT = {
+    median_formue: "medianformue i toppen", sum_formue: "samlet formue i toppen", median_inntekt: "medianinntekt i toppen",
+    grense_inntekt: "inngangsbilletten (inntekt)", formue_per_innb: "toppformue per innbygger",
+    bolig_m2: "kvadratmeterpris", bolig_pris: "boligpris", bolig_m2_leil: "kvm-pris for leiligheter", bolig_pris_ene: "eneboligpris",
+  };
+  const spredValg = { kommune: { x: "median_formue", y: "bolig_m2" }, postnr: { x: "median_formue", y: "bolig_m2" } };
+  function fyllSpredValg() {
+    const v = spredValg[S.niva];
+    const opt = (k, valgt) => '<option value="' + k + '"' + (k === valgt ? " selected" : "") + '>' + esc(defFor(S.niva, k).t || k) + '</option>';
+    document.getElementById("spredX").innerHTML = SPRED_X[S.niva].map(k => opt(k, v.x)).join("");
+    document.getElementById("spredY").innerHTML = SPRED_Y.map(k => opt(k, v.y)).join("");
+  }
+  ["spredX", "spredY"].forEach(id => document.getElementById(id).addEventListener("change", ev => {
+    spredValg[S.niva][id === "spredX" ? "x" : "y"] = ev.target.value; tegnRangering();
+  }));
+  function fullListeFor(k, maal) {
+    const rad = agg[S.niva].data[String(S.aar)][k], ix = idx[S.niva];
+    if (S.niva === "postnr") return rad[ix.n] === 15;
+    const del = maal.split("_")[1];
+    const nf = "n_" + (del === "per" ? "formue" : del);
+    return ix[nf] == null || rad[ix[nf]] === 100;
+  }
+  function tegnSpredning(koder) {
+    const kort = document.getElementById("spredningKort");
+    const info = document.getElementById("spredInfo"), note = document.getElementById("spredNote");
+    if (!agg[S.niva].harBolig) {
+      if (spredgraf) { spredgraf.destroy(); spredgraf = null; }
+      info.textContent = bolig === null ? "Laster boligtall …" : "Boligtallene er ikke tilgjengelige akkurat nå.";
+      ["spredOver", "spredUnder"].forEach(id => document.getElementById(id).innerHTML = "");
+      note.textContent = "";
+      return;
+    }
+    if (document.getElementById("spredX").options.length !== SPRED_X[S.niva].length || !document.getElementById("spredX").value) fyllSpredValg();
+    const { x: mx, y: my } = spredValg[S.niva];
+    const dx = defFor(S.niva, mx), dy = defFor(S.niva, my);
+    const pkt = [];
+    for (const k of koder) {
+      const xv = verdi(S.niva, S.aar, k, mx), yv = verdi(S.niva, S.aar, k, my);
+      if (!(xv > 0) || !(yv > 0) || !fullListeFor(k, mx)) continue;
+      pkt.push({ k, x: xv, y: yv, lx: Math.log10(xv), ly: Math.log10(yv) });
+    }
+    const storForbokstav = t => t.charAt(0).toUpperCase() + t.slice(1);
+    document.getElementById("spredTittel").textContent = storForbokstav(KORT[mx]) + " mot " + KORT[my] + ", " + S.aar;
+    let a = null, b = null, r2 = null;
+    // Trenden tilpasses uten den ytterste prosenten på x, så noen få postnumre med
+    // nesten null formue i toppen ikke vipper linjen. Alle prikkene vises likevel.
+    const lxs = pkt.map(p => p.lx).sort((p, q) => p - q);
+    const kv = f => lxs[Math.min(lxs.length - 1, Math.max(0, Math.round(f * (lxs.length - 1))))];
+    const tilpass = pkt.length >= 50 ? pkt.filter(p => p.lx >= kv(0.01) && p.lx <= kv(0.99)) : pkt;
+    if (tilpass.length >= 3) {
+      const n = tilpass.length, sx = tilpass.reduce((s, p) => s + p.lx, 0) / n, sy = tilpass.reduce((s, p) => s + p.ly, 0) / n;
+      let sxy = 0, sxx = 0, syy = 0;
+      tilpass.forEach(p => { sxy += (p.lx - sx) * (p.ly - sy); sxx += (p.lx - sx) ** 2; syy += (p.ly - sy) ** 2; });
+      if (sxx > 0) { b = sxy / sxx; a = sy - b * sx; r2 = syy > 0 ? (sxy * sxy) / (sxx * syy) : null; }
+    }
+    pkt.forEach(p => { p.avvik = a == null ? null : 100 * (Math.pow(10, p.ly - (a + b * p.lx)) - 1); });
+    info.textContent = pkt.length + " " + (S.niva === "kommune" ? "kommuner" : "postnumre") +
+      (r2 != null ? " · R² " + nf2.format(r2) + " · stigning " + nf2.format(b) : "") + (koder.length < Object.keys(agg[S.niva].data[String(S.aar)] || {}).length ? " · kartutsnittet" : "");
+    note.textContent = "Hver prikk er " + (S.niva === "kommune" ? "en kommune" : "et postnummer") + ". Begge aksene er logaritmiske. " +
+      "Linjen er trenden; blå prikker ligger over den (dyrere boliger enn rikdommen i toppen tilsier), oransje under. " +
+      (b != null ? "Stigningen betyr at 10 % høyere " + KORT[mx] + " i snitt henger sammen med " + nf1.format(100 * (Math.pow(1.1, b) - 1)) + " % høyere " + KORT[my] + ". " : "") +
+      "Bare områder med full toppliste og minst " + (bolig.min_n || 5) + " boliger er med. Rikdommen gjelder toppsjiktet, ikke folk flest, og boligprisen er prisantydning.";
+
+    const farge = p => p.avvik == null ? "#9fb0c3" : p.avvik >= 0 ? "rgba(51,140,237,.8)" : "rgba(231,102,36,.8)";
+    const linje = [];
+    if (a != null && pkt.length) {
+      const lo = Math.pow(10, Math.min(...tilpass.map(p => p.lx))), hi = Math.pow(10, Math.max(...tilpass.map(p => p.lx)));
+      for (let i = 0; i <= 20; i++) { const lx = Math.log10(lo) + (Math.log10(hi) - Math.log10(lo)) * i / 20; linje.push({ x: Math.pow(10, lx), y: Math.pow(10, a + b * lx) }); }
+    }
+    const ctx = document.getElementById("spredning");
+    if (spredgraf) spredgraf.destroy();
+    const aks = { ticks: { color: "#9fb0c3" }, grid: { color: "rgba(255,255,255,.06)" } };
+    spredgraf = new Chart(ctx, {
+      type: "scatter",
+      data: { datasets: [
+        { label: "Områder", data: pkt, parsing: false, pointBackgroundColor: pkt.map(farge), pointBorderColor: pkt.map(p => p.k === S.valgt ? "#ffe9a8" : "transparent"),
+          pointBorderWidth: pkt.map(p => p.k === S.valgt ? 2 : 0), pointRadius: pkt.map(p => p.k === S.valgt ? 7 : (pkt.length > 400 ? 2.5 : 3.5)), pointHoverRadius: 7 },
+        { label: "Trend", data: linje, parsing: false, type: "line", borderColor: "#cfd8e3", borderDash: [6, 4], borderWidth: 1.5, pointRadius: 0, fill: false },
+      ] },
+      options: {
+        responsive: true, maintainAspectRatio: false, animation: false,
+        plugins: {
+          legend: { display: false },
+          tooltip: { filter: c => c.datasetIndex === 0, callbacks: {
+            title: items => items.length ? navnFor(S.niva, items[0].raw.k) : "",
+            label: c => [(dx.t || mx) + ": " + fmt(c.raw.x, dx.f), (dy.t || my) + ": " + fmt(c.raw.y, dy.f),
+              c.raw.avvik == null ? "" : "Avvik fra trend: " + sign(c.raw.avvik) + nf0.format(c.raw.avvik) + " %"].filter(Boolean),
+          } },
+        },
+        onClick: (ev, el) => { const e = el.find(x => x.datasetIndex === 0); if (e) velg(pkt[e.index].k, true); },
+        onHover: (ev, el) => { ev.native.target.style.cursor = el.some(x => x.datasetIndex === 0) ? "pointer" : "default"; },
+        scales: {
+          x: { ...aks, type: "logarithmic", title: { display: true, text: dx.t || mx, color: "#9fb0c3" }, ticks: { color: "#9fb0c3", maxTicksLimit: 8, callback: v => fmt(v, dx.f) } },
+          y: { ...aks, type: "logarithmic", title: { display: true, text: dy.t || my, color: "#9fb0c3" }, ticks: { color: "#9fb0c3", maxTicksLimit: 8, callback: v => fmt(v, dy.f) } },
+        },
+      },
+    });
+    // Tabellene bruker bare områdene trenden er tilpasset på; avviket for de ytterste er en ekstrapolasjon.
+    const sortert = tilpass.filter(p => p.avvik != null).sort((p, q) => q.avvik - p.avvik);
+    const tab = liste => '<thead><tr><th class="v">' + (S.niva === "kommune" ? "Kommune" : "Postnummer") + '</th><th>' + esc(storForbokstav(KORT[my])) + '</th><th>Avvik</th></tr></thead><tbody>' +
+      (liste.length ? liste.map(p => '<tr data-k="' + esc(p.k) + '"><td class="v">' + esc(navnFor(S.niva, p.k)) + '</td><td>' + esc(fmt(p.y, dy.f)) + '</td><td>' + sign(p.avvik) + nf0.format(p.avvik) + ' %</td></tr>').join("")
+        : '<tr><td colspan="3" class="tomt">For få områder.</td></tr>') + '</tbody>';
+    document.getElementById("spredOver").innerHTML = tab(sortert.slice(0, 10));
+    document.getElementById("spredUnder").innerHTML = tab(sortert.slice(-10).reverse());
+  }
+  ["spredOver", "spredUnder"].forEach(id => document.getElementById(id).addEventListener("click", ev => {
+    const tr = ev.target.closest("tr[data-k]"); if (tr) velg(tr.dataset.k, true);
+  }));
   let rangTimer = null;
   let programFlytt = 0;
   function rangVedFlytt() { if (Date.now() - programFlytt < 1500 || !S.folgKart) return; clearTimeout(rangTimer); rangTimer = setTimeout(tegnRangering, 150); }
@@ -654,6 +798,7 @@
     S.valgt = kode;
     if (lag) lag.setStyle(stil);
     etiketterSnart();
+    if (spredgraf) tegnRangering();
     if (zoom) zoomTil(kode);
     skrivHash();
     const n = S.niva, a = S.aar, m = metaFor(n, kode);
