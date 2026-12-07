@@ -243,6 +243,9 @@
       { k: "andel_kapital", t: "Andel kapitaleiere, inntektstoppen", f: "pct" },
       { k: "effektiv_skatt", t: "Effektiv skatt (median), inntektstoppen", f: "pct" },
       { k: "median_alder_formue", t: "Medianalder, formuestoppen", f: "aar" },
+      { k: "n_lonn14", t: "Antall med lønn over 1,4 mill (est.)", f: "n", lonn14: true },
+      { k: "lonn14_per_1000", t: "Lønn over 1,4 mill per 1000 innbyggere", f: "rate", lonn14: true, avledet: true },
+      { k: "snitt_lonn14", t: "Snittlønn for dem over 1,4 mill (est.)", f: "kr", lonn14: true },
     ],
     postnr: [
       { k: "sum_inntekt", t: "Samlet inntekt, topp 15", f: "kr" },
@@ -256,6 +259,8 @@
       { k: "andel_kapital", t: "Andel kapitaleiere", f: "pct" },
       { k: "effektiv_skatt", t: "Effektiv skatt (median)", f: "pct" },
       { k: "median_alder", t: "Medianalder, topp 15", f: "aar" },
+      { k: "n_lonn14", t: "Antall med lønn over 1,4 mill (est.)", f: "n", lonn14: true },
+      { k: "snitt_lonn14", t: "Snittlønn for dem over 1,4 mill (est.)", f: "kr", lonn14: true },
     ],
   };
   // Sekvensiell skala (én blåtone), mørk -> lys på mørk bakgrunn.
@@ -289,6 +294,7 @@
     if (f === "aar") return nf0.format(v) + " år";
     if (f === "kvm") return nf0.format(Math.round(v / 1000) * 1000) + " kr/m²";
     if (f === "n") return nf0.format(v);
+    if (f === "rate") return nf1.format(v) + " ‰";
     if (f === "x") return nf1.format(v) + " ×";
     return kr(v);
   }
@@ -381,6 +387,11 @@
     }
     const rad = (a.data[String(aar)] || {})[kode];
     if (!rad) return null;
+    if (maal === "lonn14_per_1000") {
+      const inn = (a.kommuner[kode] || {}).innbyggere;
+      const nn = rad[idx[niva].n_lonn14];
+      return inn && nn != null ? 1000 * nn / inn : null;
+    }
     if (maal === "formue_per_innb") {
       const inn = (a.kommuner[kode] || {}).innbyggere;
       const s = rad[idx[niva].sum_formue];
@@ -390,7 +401,7 @@
     return i == null ? null : rad[i];
   }
   function defFor(niva, maal) { return MAAL[niva].find(m => m.k === maal) || {}; }
-  function erKr(niva, maal) { return ["kr", "kvm", "n"].includes(defFor(niva, maal).f || "kr"); }
+  function erKr(niva, maal) { return ["kr", "kvm", "n", "rate"].includes(defFor(niva, maal).f || "kr"); }
   // Endring mellom to år: prosent for kronebeløp, prosentpoeng/år for andeler og alder.
   function endringMellom(niva, kode, maal, fra, til) {
     const na = verdi(niva, til, kode, maal), fo = verdi(niva, fra, kode, maal);
@@ -491,6 +502,8 @@
     if (S.visning === "over") fork = erKr(S.niva, S.maal)
       ? "Blå = vokst raskere enn lønningene i Norge (" + pctTekst(ls) + " per år " + fraAar() + "–" + S.aar + "), oransje = saktere."
       : "Sammenligning med lønnsveksten gjelder bare kronebeløp. Velg et beløp i målmenyen.";
+    if (maalDef().lonn14) fork += " Lønn over 1,4 mill vises bare der nr. " + (S.niva === "kommune" ? "100" : "15") +
+      " på inntektslista har under 1,3 mill, slik at (nesten) alle over grensen er med. Grått: lista går ikke langt nok ned. Grensen er 1,4 mill alle år.";
     document.getElementById("forklaring").textContent = fork;
   }
   document.getElementById("legende").addEventListener("change", ev => {
@@ -515,9 +528,16 @@
     const l1 = kr_ ? lonnAar(S.aar) : null, ls = kr_ ? lonnSnitt(fraAar(), S.aar) : null;
     return '<div class="tt-navn">' + esc(navnFor(S.niva, kode)) + '</div>' +
       '<div class="tt-dim">' + esc(d.t) + ', ' + S.aar + '</div>' +
-      '<div class="tt-verdi">' + esc(fmt(v, d.f)) + '</div>' +
+      '<div class="tt-verdi">' + esc(v == null && d.lonn14 ? "Lista går ikke langt nok ned" : fmt(v, d.f)) + '</div>' +
+      (d.lonn14 && v != null ? lonn14Tekst(S.niva, S.aar, kode) : "") +
       (e != null ? '<div class="tt-dim">Fra ' + (S.aar - 1) + ': <b>' + esc(fmtVis(e, "endring")) + '</b>' + (l1 != null ? ' (lønn ' + esc(pctTekst(l1)) + ')' : "") + '</div>' : "") +
       (s != null && fraAar() < S.aar - 1 ? '<div class="tt-dim">Snitt ' + fraAar() + '–' + S.aar + ': <b>' + esc(fmtVis(s, "vekst")) + '</b>' + (ls != null ? ' (lønn ' + esc(pctTekst(ls)) + '/år)' : "") + '</div>' : "");
+  }
+  function lonn14Tekst(n, a, kode) {
+    const antall = verdi(n, a, kode, "n_lonn14"), snitt = verdi(n, a, kode, "snitt_lonn14"), usikker = verdi(n, a, kode, "usikker_lonn14");
+    if (antall == null) return "";
+    return '<div class="tt-dim">' + esc(nf0.format(antall) + " personer, snitt " + kr(snitt)) +
+      (usikker ? esc(" · " + nf0.format(usikker) + " % med usikkert lønnsestimat") : "") + '</div>';
   }
   let senter = {};
   function tegnKart() {
@@ -794,6 +814,14 @@
       (fra < a - 1 ? vekstTile("Snitt per år " + fra + "–" + a, s, lonnSnitt(fra, a), " %") +
                      vekstTile("Totalt " + fra + "–" + a, t, lonnTotal(fra, a), " %") : "") + '</div>';
   }
+  function lonn14Tiles(T, n, a, kode) {
+    if (verdi(n, a, kode, "n_lonn14") == null) {
+      return '<div class="tile" style="grid-column: 1 / -1"><div class="l">Lønn over 1,4 mill</div><div class="d">Ikke tilgjengelig her: nr. ' +
+        (n === "kommune" ? "100" : "15") + ' på inntektslista har over 1,3 mill, så ikke alle over grensen er med.</div></div>';
+    }
+    return T("n_lonn14", "Lønn over 1,4 mill", "n") + T("snitt_lonn14", "Snittlønn over 1,4 mill", "kr") +
+      (n === "kommune" ? T("lonn14_per_1000", "Over 1,4 mill per 1000 innb.", "rate") : "");
+  }
   async function velg(kode, zoom) {
     S.valgt = kode;
     if (lag) lag.setStyle(stil);
@@ -815,7 +843,7 @@
       html += '<div class="tiles">' +
         T("sum_formue", "Formue topp 100", "kr") + T("grense_formue", "Inngang formue", "kr") + T("median_formue", "Medianformue", "kr") +
         T("sum_inntekt", "Inntekt topp 100", "kr") + T("grense_inntekt", "Inngang inntekt", "kr") + T("andel_finans", "Finansandel", "pct") +
-        '</div>' + boligTiles(T, n, a, kode);
+        lonn14Tiles(T, n, a, kode) + '</div>' + boligTiles(T, n, a, kode);
     } else {
       html = '<h2>' + esc(navnFor(n, kode)) + '</h2>';
       html += '<div class="meta">' + esc(m.poststed || "") + ' · topp 15 etter inntekt · ' + a + '</div>';
@@ -823,7 +851,7 @@
       html += '<div class="tiles">' +
         T("sum_inntekt", "Inntekt topp 15", "kr") + T("grense_inntekt", "Inngang (plass 15)", "kr") + T("median_inntekt", "Medianinntekt", "kr") +
         T("sum_formue", "Formue topp 15", "kr") + T("andel_finans", "Finansandel", "pct") + T("median_alder", "Medianalder", "aar") +
-        '</div>' + boligTiles(T, n, a, kode);
+        lonn14Tiles(T, n, a, kode) + '</div>' + boligTiles(T, n, a, kode);
     }
     html += '<div class="tabs" id="grafTabs">' + [["endring", "Årlig endring"], ["indeks", "Indeks (" + fraAar() + " = 100)"], ["niva", "Nivå"]].map(([v, t]) =>
       '<button data-g="' + v + '" class="' + (S.graf === v ? "on" : "") + '">' + esc(t) + '</button>').join("") + '</div>';
