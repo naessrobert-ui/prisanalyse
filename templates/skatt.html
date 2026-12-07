@@ -189,7 +189,7 @@
     Ålesund i 2024) ligger i Ålesund for 2020–2023. Små kommuner har færre enn 100 personer på listene, og «inngangsbillett»
     vises bare der listen er full. Estimert lønn og finansinntekt er beregnet fra utlignet skatt, inntekt og formue og
     er usikre for personer med store fradrag eller gevinster. Lønnsveksten er gjennomsnittlig årslønnsvekst for alle lønnstakere
-    (SSB/TBU, påløpt årslønn); medianlønnen per heltidsekvivalent var 55 800 kr i måneden i 2025. Årstallene er inntektsår.
+    (SSB/TBU, påløpt årslønn); medianlønnen per heltidsekvivalent var 55 800 kr i måneden i 2025. Årstallene er inntektsår. Boligtallene er brukte boliger lagt ut for salg det året (prisantydning fra annonsen, ikke salgspris), samme data som /bolig. Medianer vises når det er minst 5 boliger.
   </div>
 </div>
 
@@ -263,6 +263,9 @@
     if (v == null || !isFinite(v)) return "–";
     if (f === "pct") return nf1.format(v) + " %";
     if (f === "aar") return nf0.format(v) + " år";
+    if (f === "kvm") return nf0.format(Math.round(v / 1000) * 1000) + " kr/m²";
+    if (f === "n") return nf0.format(v);
+    if (f === "x") return nf1.format(v) + " ×";
     return kr(v);
   }
   function pctEndring(v) { return v == null || !isFinite(v) ? "–" : (v > 0 ? "+" : "") + nf1.format(v) + " %"; }
@@ -283,6 +286,39 @@
       idx[niva] = {};
       a.felt.forEach((f, i) => idx[niva][f] = i);
     }
+    flettBolig(niva);
+  }
+
+  // ---------------------------------------------------------------- boligpriser
+  // Hentes i bakgrunnen (første kall leser masterfila fra S3) og flettes inn som
+  // ekstra felt i skatteaggregatene, så kart, rangering og panel virker som før.
+  let bolig = null, onsketMaal = null;
+  const BOLIG_MAAL = [
+    { k: "bolig_m2", t: "Boliger: kvadratmeterpris (median)", f: "kvm" },
+    { k: "bolig_pris", t: "Boliger: prisantydning (median)", f: "kr" },
+    { k: "bolig_m2_leil", t: "Leiligheter: kvadratmeterpris (median)", f: "kvm" },
+    { k: "bolig_pris_ene", t: "Eneboliger: prisantydning (median)", f: "kr" },
+    { k: "bolig_n", t: "Boliger lagt ut for salg (antall)", f: "n" },
+  ];
+  function flettBolig(niva) {
+    const a = agg[niva];
+    if (!bolig || !a || a.harBolig) return;
+    const start = a.felt.length;
+    bolig.felt.forEach((f, i) => { a.felt.push(f); idx[niva][f] = start + i; });
+    const tom = bolig.felt.map(() => null), bd = bolig[niva] || {};
+    for (const aar in a.data) {
+      const per = a.data[aar], b = bd[aar] || {};
+      for (const k in per) per[k] = per[k].concat(b[k] || tom);
+    }
+    a.harBolig = true;
+    MAAL[niva].push(...BOLIG_MAAL);
+  }
+  async function lastBolig() {
+    try { bolig = await hentJson("/skatt/api/aggregater/bolig"); } catch (e) { return; }
+    ["kommune", "postnr"].forEach(flettBolig);
+    if (onsketMaal && MAAL[S.niva].some(m => m.k === onsketMaal)) S.maal = onsketMaal;
+    fyllKontroller(); restyle(); skrivHash();
+    if (S.valgt) velg(S.valgt, false);
   }
   function metaFor(niva, kode) {
     const a = agg[niva];
@@ -330,7 +366,7 @@
     return i == null ? null : rad[i];
   }
   function defFor(niva, maal) { return MAAL[niva].find(m => m.k === maal) || {}; }
-  function erKr(niva, maal) { return (defFor(niva, maal).f || "kr") === "kr"; }
+  function erKr(niva, maal) { return ["kr", "kvm", "n"].includes(defFor(niva, maal).f || "kr"); }
   // Endring mellom to år: prosent for kronebeløp, prosentpoeng/år for andeler og alder.
   function endringMellom(niva, kode, maal, fra, til) {
     const na = verdi(niva, til, kode, maal), fo = verdi(niva, fra, kode, maal);
@@ -579,6 +615,18 @@
     }
     return '<div class="tile"><div class="l">' + esc(label) + '</div><div class="v">' + esc(fmt(v, f)) + '</div>' + d + '</div>';
   }
+  function boligTiles(T, n, a, kode) {
+    if (!agg[n].harBolig) return "";
+    const antall = verdi(n, a, kode, "bolig_n");
+    const tittel = '<div class="vekst-tittel" style="margin-top:4px">Brukte boliger lagt ut i ' + a + ' (prisantydning)</div>';
+    if (!antall) return tittel + '<div class="tt-dim" style="font-size:12px;margin-bottom:8px">Ingen boliger i dataene for dette året.</div>';
+    const fo = verdi(n, a, kode, "median_formue"), bp = verdi(n, a, kode, "bolig_pris");
+    return tittel + '<div class="tiles">' +
+      T("bolig_m2", "Kvm-pris, median", "kvm") + T("bolig_pris", "Pris, median", "kr") + T("bolig_n", "Antall boliger", "n") +
+      T("bolig_m2_leil", "Kvm-pris leilighet", "kvm") + T("bolig_pris_ene", "Pris enebolig", "kr") +
+      tile("Medianformue toppen / boligpris", fo != null && bp ? fo / bp : null, "x", null) + '</div>' +
+      (antall < bolig.min_n ? '<div class="tt-dim" style="font-size:12px;margin-bottom:8px">Under ' + bolig.min_n + ' boliger, så medianene vises ikke.</div>' : "");
+  }
   function vekstTile(label, v, lonnV, enhet) {
     const har = v != null && isFinite(v);
     const kl = har && lonnV != null ? (v >= lonnV ? "pos" : "neg") : "";
@@ -622,7 +670,7 @@
       html += '<div class="tiles">' +
         T("sum_formue", "Formue topp 100", "kr") + T("grense_formue", "Inngang formue", "kr") + T("median_formue", "Medianformue", "kr") +
         T("sum_inntekt", "Inntekt topp 100", "kr") + T("grense_inntekt", "Inngang inntekt", "kr") + T("andel_finans", "Finansandel", "pct") +
-        '</div>';
+        '</div>' + boligTiles(T, n, a, kode);
     } else {
       html = '<h2>' + esc(navnFor(n, kode)) + '</h2>';
       html += '<div class="meta">' + esc(m.poststed || "") + ' · topp 15 etter inntekt · ' + a + '</div>';
@@ -630,7 +678,7 @@
       html += '<div class="tiles">' +
         T("sum_inntekt", "Inntekt topp 15", "kr") + T("grense_inntekt", "Inngang (plass 15)", "kr") + T("median_inntekt", "Medianinntekt", "kr") +
         T("sum_formue", "Formue topp 15", "kr") + T("andel_finans", "Finansandel", "pct") + T("median_alder", "Medianalder", "aar") +
-        '</div>';
+        '</div>' + boligTiles(T, n, a, kode);
     }
     html += '<div class="tabs" id="grafTabs">' + [["endring", "Årlig endring"], ["indeks", "Indeks (" + fraAar() + " = 100)"], ["niva", "Nivå"]].map(([v, t]) =>
       '<button data-g="' + v + '" class="' + (S.graf === v ? "on" : "") + '">' + esc(t) + '</button>').join("") + '</div>';
@@ -1011,7 +1059,7 @@
     if (p.get("niva") === "postnr") S.niva = "postnr";
     if (p.get("aar")) S.aar = Number(p.get("aar"));
     if (p.get("fra")) S.fra = Number(p.get("fra"));
-    if (p.get("maal")) S.maal = p.get("maal");
+    if (p.get("maal")) { S.maal = p.get("maal"); onsketMaal = S.maal; }
     if (VISNINGER[p.get("visning")]) S.visning = p.get("visning");
     if (["endring", "indeks", "niva"].includes(p.get("graf"))) S.graf = p.get("graf");
     return p.get("kode");
@@ -1033,6 +1081,7 @@
     if (S.niva !== "kommune") await lastNiva(S.niva);
     fyllKontroller();
     tegnKart();
+    lastBolig();
     if (kode && (agg[S.niva].data[String(S.aar)] || {})[kode]) velg(kode, true);
     else if (S.niva === "kommune") velg(NORGE, false);
     else skrivHash();
