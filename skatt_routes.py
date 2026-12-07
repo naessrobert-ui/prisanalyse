@@ -408,6 +408,70 @@ def api_sok():
     return jsonify({"treff": treff})
 
 
+_MAKS_STEDER = 8
+
+
+def _stedsrang(sok: str, kode: str, *navn: str) -> int | None:
+    """Lavere er bedre. None = ikke treff."""
+    if sok == kode:
+        return 0
+    if sok.isdigit() and kode.startswith(sok):
+        return 1
+    beste = None
+    for n in navn:
+        n = navn_sok(n)
+        if not n:
+            continue
+        if n == sok:
+            r = 2
+        elif n.startswith(sok) or any(d.startswith(sok) for d in re.split(r"[\s\-/]+", n)):
+            r = 3
+        elif sok in n:
+            r = 4
+        else:
+            continue
+        beste = r if beste is None else min(beste, r)
+    return beste
+
+
+@skatt_bp.route("/api/steder")
+def api_steder():
+    """Søk på kommune (navn eller nummer) og postnummer (nummer eller poststed).
+
+    Bruker bare de offentlige aggregatene, så søket virker uten persondatabasen.
+    """
+    sok = navn_sok(request.args.get("q", ""))[:60]
+    if len(sok) < 2:
+        return jsonify({"kommuner": [], "postnr": []})
+    kommuner = []
+    for kode, m in _aggregat("kommune")["kommuner"].items():
+        r = _stedsrang(sok, kode, m.get("navn") or "")
+        if r is not None:
+            kommuner.append((r, -(m.get("innbyggere") or 0), kode, m))
+    kommuner.sort()
+
+    pagg = _aggregat("postnr")
+    med_data = set().union(*(set(d) for d in pagg["data"].values()))
+    postnr = []
+    for pnr, m in pagg["postnr"].items():
+        r = _stedsrang(sok, pnr, m.get("poststed") or "")
+        if r is not None:
+            postnr.append((r, pnr, m))
+    postnr.sort()
+
+    return jsonify({
+        "kommuner": [
+            {"kode": k, "navn": m.get("navn"), "innbyggere": m.get("innbyggere")}
+            for _, _, k, m in kommuner[:_MAKS_STEDER]
+        ],
+        "postnr": [
+            {"kode": p, "poststed": m.get("poststed"), "kommune": m.get("kommune"),
+             "kommunenavn": _kommunenavn(m.get("kommune")), "har_data": p in med_data}
+            for _, p, m in postnr[:_MAKS_STEDER]
+        ],
+    })
+
+
 @skatt_bp.route("/api/person")
 def api_person():
     nokkel = navn_sok(request.args.get("navn_sok", ""))
