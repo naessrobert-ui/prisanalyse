@@ -233,3 +233,24 @@ def test_utvidet_kommuneliste_slaar_sammen_vg_og_ba(tmp_path, monkeypatch):
     # De vanlige listene er uendret.
     assert [p["navn"] for p in j["lister"]["inntekt"]] == ["KARI NORDMANN", "OLA NORDMANN"]
     skatt_routes._db_state.clear()
+
+
+def test_stedssok_kommune_og_postnummer(klient):
+    j = klient.get("/skatt/api/steder?q=bergen").get_json()
+    assert j["kommuner"][0] == {"kode": "4601", "navn": "Bergen", "innbyggere": j["kommuner"][0]["innbyggere"]}
+    assert all(p["poststed"].lower() == "bergen" for p in j["postnr"])
+    assert klient.get("/skatt/api/steder?q=4601").get_json()["kommuner"][0]["navn"] == "Bergen"
+    p = klient.get("/skatt/api/steder?q=3580").get_json()["postnr"][0]
+    assert p["kode"] == "3580" and p["poststed"] == "Geilo" and p["kommunenavn"] == "Hol"
+    # Delord: «trondheim» treffer «Trondheim - Tråante».
+    assert klient.get("/skatt/api/steder?q=tråante").get_json()["kommuner"][0]["kode"] == "5001"
+    assert klient.get("/skatt/api/steder?q=x").get_json() == {"kommuner": [], "postnr": []}
+
+
+def test_stedssok_virker_uten_persondata(tmp_path, monkeypatch):
+    monkeypatch.setenv("SKATT_DB_PATH", str(tmp_path / "finnes_ikke.sqlite"))
+    monkeypatch.setattr(skatt_routes, "LOKAL_DB", tmp_path / "finnes_ikke_heller.sqlite")
+    for navn in PG_MILJO:
+        monkeypatch.delenv(navn, raising=False)
+    r = _app().test_client().get("/skatt/api/steder?q=geilo")
+    assert r.status_code == 200 and r.get_json()["postnr"][0]["kode"] == "3580"

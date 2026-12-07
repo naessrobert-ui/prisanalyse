@@ -51,6 +51,8 @@
   .sok-treff div { padding: 9px 12px; border-bottom: 1px solid var(--line); cursor: pointer; }
   .sok-treff div:hover { background: rgba(51,140,237,.15); }
   .sok-treff small { color: var(--text-2); display: block; }
+  .sok-treff .gruppe { padding: 6px 12px 4px; font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--text-2); cursor: default; background: rgba(255,255,255,.03); }
+  .sok-treff .gruppe:hover { background: rgba(255,255,255,.03); }
 
   .grid { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(440px, 1fr); gap: 14px; }
   @media (max-width: 1100px) { .grid { grid-template-columns: 1fr; } .sok { margin-left: 0; } }
@@ -64,6 +66,11 @@
   }
   .leaflet-tooltip.skatt-tt::before { display: none; }
   .tt-navn { font-weight: 700; font-size: 13.5px; }
+  .etikett { pointer-events: none !important; background: none; border: none; }
+  .etikett div { transform: translate(-50%, -50%); width: max-content; text-align: center; line-height: 1.15;
+    color: #eef4fb; font-size: 11.5px; font-weight: 700; text-shadow: 0 0 3px #0b1219, 0 0 3px #0b1219, 0 0 6px #0b1219; }
+  .etikett small { display: block; font-weight: 600; font-size: 10.5px; color: #cfe2f7; }
+  .etikett.valgt div { color: #ffe9a8; }
   .tt-verdi { font-weight: 700; color: #b6d5f8; }
   .tt-dim { color: var(--text-2); }
 
@@ -148,7 +155,7 @@
     </div>
     <span id="fraBoks" style="display:none"><select id="fra" aria-label="Fra år"></select></span>
     <div class="sok">
-      <input type="search" id="sok" placeholder="Søk etter person …" autocomplete="off">
+      <input type="search" id="sok" placeholder="Søk på kommune, postnummer eller person …" autocomplete="off">
       <div class="sok-treff" id="sokTreff"></div>
     </div>
   </div>
@@ -236,7 +243,7 @@
   const GEO = { kommune: "/static/geo/Kommuner-S.geojson", postnr: "/static/geo/Postnummer-S.geojson" };
   const PROFIL = { "lønnstaker": "Lønnstaker", "kapitaleier": "Kapitaleier", "blandet": "Blandet", "formuesdominert": "Formuesdominert", "pensjonist": "Pensjonist" };
 
-  const S = { niva: "kommune", aar: null, maal: "sum_formue", visning: "endring", valgt: null, liste: "formue", fra: null, graf: "endring", rangSnu: false, toppSnu: false, folgKart: true,
+  const S = { niva: "kommune", aar: null, maal: "sum_formue", visning: "endring", valgt: null, liste: "formue", fra: null, graf: "endring", rangSnu: false, toppSnu: false, folgKart: true, etiketter: true,
     listeModus: "aar", pFra: null, pTil: null, snitt: "liste", pSort: "sum_inntekt" };
   const agg = {}, geo = {}, idx = {};
   let kart, lag = null, breaks = [], seriegraf = null, persongraf = null;
@@ -415,7 +422,8 @@
     document.getElementById("legende").innerHTML =
       '<span>' + esc(maalDef().t + ", " + visTittel(S.visning)) + '</span>' +
       '<div class="skala">' + skala.map((c, i) => '<div class="boks"><span style="background:' + c + '"></span><small>' + esc(tekst[i]) + '</small></div>').join("") + '</div>' +
-      '<span><span style="display:inline-block;width:14px;height:10px;background:' + MANGLER + ';border-radius:2px;vertical-align:middle"></span> ingen data</span>';
+      '<span><span style="display:inline-block;width:14px;height:10px;background:' + MANGLER + ';border-radius:2px;vertical-align:middle"></span> ingen data</span>' +
+      '<label style="margin-left:auto;cursor:pointer"><input type="checkbox" id="visEtiketter"' + (S.etiketter ? " checked" : "") + '> Navn og tall på kartet</label>';
     let fork = "Sju like store grupper (kvantiler): mørk = lavest, lys = høyest.";
     const ls = lonnSnitt(fraAar(), S.aar), l1 = lonnAar(S.aar);
     if (S.visning === "endring") fork = "Endring fra " + (S.aar - 1) + ". Grå = liten endring." + (erKr(S.niva, S.maal) && l1 != null ? " Lønnsveksten i Norge var " + pctTekst(l1) + " i " + S.aar + "." : "");
@@ -425,6 +433,9 @@
       : "Sammenligning med lønnsveksten gjelder bare kronebeløp. Velg et beløp i målmenyen.";
     document.getElementById("forklaring").textContent = fork;
   }
+  document.getElementById("legende").addEventListener("change", ev => {
+    if (ev.target.id === "visEtiketter") { S.etiketter = ev.target.checked; tegnEtiketter(); }
+  });
   function pctTekst(v) { return v == null ? "–" : sign(v) + nf1.format(v) + " %"; }
 
   // ---------------------------------------------------------------- kart
@@ -465,14 +476,50 @@
     }).addTo(kart);
     tegnLegende();
     tegnRangering();
+    etiketterSnart();
   }
-  function restyle() { lagBreaks(); lag.setStyle(stil); tegnLegende(); tegnRangering(); }
+  function restyle() { lagBreaks(); lag.setStyle(stil); tegnLegende(); tegnRangering(); etiketterSnart(); }
   function zoomTil(kode) {
     if (!lag || kode === NORGE) return;
     // Zoom fra et klikk skal ikke bytte ut tabellen brukeren klikket i.
     programFlytt = Date.now();
     lag.eachLayer(l => { if (kodeFra(l.feature) === kode) kart.fitBounds(l.getBounds(), { maxZoom: S.niva === "kommune" ? 9 : 12, padding: [30, 30] }); });
   }
+
+  // ---------------------------------------------------------------- etiketter på kartet
+  // Navn og verdi (det kartet farger etter) vises når det er plass. De største
+  // stedene får plass først; etiketter som ville overlappet hoppes over.
+  let etiketter = null, etikettTimer = null;
+  const ETIKETT_ZOOM = { kommune: 4, postnr: 10 };
+  function tegnEtiketter() {
+    if (!kart) return;
+    if (!etiketter) etiketter = L.layerGroup().addTo(kart);
+    etiketter.clearLayers();
+    if (!S.etiketter || kart.getZoom() < ETIKETT_ZOOM[S.niva]) return;
+    const b = kart.getBounds().pad(-0.02), z = kart.getZoom();
+    const vekt = k => S.niva === "kommune" ? (metaFor("kommune", k).innbyggere || 0) : (verdi("postnr", S.aar, k, "sum_inntekt") || 0);
+    const kandidater = Object.keys(senter).filter(k => b.contains(senter[k])).sort((a, c) => (c === S.valgt) - (a === S.valgt) || vekt(c) - vekt(a));
+    const plassert = [], maks = 120;
+    const visVerdi = z >= (S.niva === "kommune" ? 6 : 10);
+    for (const k of kandidater) {
+      if (plassert.length >= maks) break;
+      const navn = S.niva === "kommune" ? kortNavn(metaFor("kommune", k).navn || k) : k + " " + (metaFor("postnr", k).poststed || "");
+      const v = kartVerdi(k);
+      const vis = visVerdi && v != null;
+      const bredde = Math.max(navn.length * 6.6, vis ? 60 : 0) + 8, hoyde = vis ? 30 : 17;
+      const pt = kart.latLngToContainerPoint(senter[k]);
+      const boks = [pt.x - bredde / 2, pt.y - hoyde / 2, pt.x + bredde / 2, pt.y + hoyde / 2];
+      if (plassert.some(o => boks[0] < o[2] && boks[2] > o[0] && boks[1] < o[3] && boks[3] > o[1])) continue;
+      plassert.push(boks);
+      const html = '<div>' + esc(navn) + (vis ? '<small>' + esc(fmtVis(v, S.visning)) + '</small>' : "") + '</div>';
+      L.marker(senter[k], { icon: L.divIcon({ className: "etikett" + (k === S.valgt ? " valgt" : ""), html, iconSize: [0, 0] }),
+        interactive: false, keyboard: false }).addTo(etiketter);
+    }
+  }
+  // Tospråklige kommunenavn: kartet viser den norske formen (hele navnet står i verktøytipset).
+  const SAMISK_FORST = new Set(["Aarborte", "Hábmer", "Rosse", "Snåase", "Raarvihke", "Dielddanuorri", "Loabák", "Gáivuotna", "Kárášjohka", "Guovdageaidnu", "Deatnu", "Unjárga"]);
+  function kortNavn(navn) { const d = navn.split(" - "); return SAMISK_FORST.has(d[0]) && d[1] ? d[1] : d[0]; }
+  function etiketterSnart() { clearTimeout(etikettTimer); etikettTimer = setTimeout(tegnEtiketter, 120); }
 
   // ---------------------------------------------------------------- rangering
   // Er hele listen med? Ved "lavest" på summer gir ufullstendige lister (f.eks. 5 av 15) misvisende lave tall.
@@ -558,6 +605,7 @@
   async function velg(kode, zoom) {
     S.valgt = kode;
     if (lag) lag.setStyle(stil);
+    etiketterSnart();
     if (zoom) zoomTil(kode);
     skrivHash();
     const n = S.niva, a = S.aar, m = metaFor(n, kode);
@@ -845,25 +893,58 @@
 
   let sokTimer = null;
   const sokInput = document.getElementById("sok"), sokTreff = document.getElementById("sokTreff");
+  let sokNr = 0;
   sokInput.addEventListener("input", () => {
     clearTimeout(sokTimer);
     const q = sokInput.value.trim();
-    if (q.length < 3) { sokTreff.style.display = "none"; return; }
+    if (q.length < 2) { sokTreff.style.display = "none"; return; }
     sokTimer = setTimeout(async () => {
-      try {
-        const j = await hentJson("/skatt/api/sok?q=" + encodeURIComponent(q));
-        sokTreff.innerHTML = j.treff.length ? j.treff.map(t =>
-          '<div data-n="' + esc(t.navn) + '" data-f="' + esc(t.fodselsaar) + '">' + esc(tittelNavn(t.navn)) + ' (' + esc(t.fodselsaar || "?") + ')' +
-          '<small>' + esc([t.kommunenavn, t.postnummer ? t.postnummer + " " + (t.poststed || "") : null].filter(Boolean).join(" · ")) +
-          ' · ' + t.forste_aar + (t.siste_aar !== t.forste_aar ? "–" + t.siste_aar : "") + '</small></div>').join("")
-          : '<div class="tomt" style="cursor:default">Ingen treff</div>';
-      } catch (e) { sokTreff.innerHTML = '<div class="tomt" style="cursor:default">' + esc(e.message) + '</div>'; }
+      const nr = ++sokNr;
+      const steder = hentJson("/skatt/api/steder?q=" + encodeURIComponent(q)).catch(() => ({ kommuner: [], postnr: [] }));
+      const personer = q.length >= 3 && !/^\d+$/.test(q)
+        ? hentJson("/skatt/api/sok?q=" + encodeURIComponent(q)).then(j => j.treff, e => ({ feil: e.message }))
+        : Promise.resolve([]);
+      const [st, pe] = await Promise.all([steder, personer]);
+      if (nr !== sokNr) return;
+      let html = "";
+      if (st.kommuner.length) html += '<div class="gruppe">Kommuner</div>' + st.kommuner.map(k =>
+        '<div data-niva="kommune" data-k="' + esc(k.kode) + '">' + esc(k.navn) + '<small>Kommunenr. ' + esc(k.kode) +
+        (k.innbyggere ? ' · ' + nf0.format(k.innbyggere) + ' innbyggere' : "") + '</small></div>').join("");
+      if (st.postnr.length) html += '<div class="gruppe">Postnumre</div>' + st.postnr.map(p =>
+        '<div data-niva="postnr" data-k="' + esc(p.kode) + '">' + esc(p.kode + " " + (p.poststed || "")) +
+        '<small>' + esc(p.kommunenavn || "") + '</small></div>').join("");
+      if (pe.feil) html += '<div class="gruppe">Personer</div><div class="tomt" style="cursor:default">' + esc(pe.feil) + '</div>';
+      else if (pe.length) html += '<div class="gruppe">Personer</div>' + pe.map(t =>
+        '<div data-n="' + esc(t.navn) + '" data-f="' + esc(t.fodselsaar) + '">' + esc(tittelNavn(t.navn)) + ' (' + esc(t.fodselsaar || "?") + ')' +
+        '<small>' + esc([t.kommunenavn, t.postnummer ? t.postnummer + " " + (t.poststed || "") : null].filter(Boolean).join(" · ")) +
+        ' · ' + t.forste_aar + (t.siste_aar !== t.forste_aar ? "–" + t.siste_aar : "") + '</small></div>').join("");
+      sokTreff.innerHTML = html || '<div class="tomt" style="cursor:default">Ingen treff</div>';
       sokTreff.style.display = "block";
-    }, 250);
+    }, 200);
   });
+  async function gaaTilSted(niva, kode) {
+    if (S.niva !== niva) {
+      S.niva = niva; settSeg("niva", niva);
+      await byttNiva();
+    }
+    if (!agg[niva].data[String(S.aar)] || !(kode in agg[niva].data[String(S.aar)])) {
+      const aarMed = agg[niva].aar.filter(y => kode in (agg[niva].data[String(y)] || {}));
+      if (aarMed.length) { S.aar = aarMed[aarMed.length - 1]; fyllKontroller(); restyle(); }
+    }
+    kart.once("moveend", () => { if (S.folgKart) setTimeout(tegnRangering, 0); });
+    await velg(kode, true);
+    skrivHash();
+  }
   sokTreff.addEventListener("click", ev => {
+    const sted = ev.target.closest("div[data-niva]");
+    if (sted) { sokTreff.style.display = "none"; sokInput.value = ""; gaaTilSted(sted.dataset.niva, sted.dataset.k); return; }
     const d = ev.target.closest("div[data-n]"); if (!d) return;
     sokTreff.style.display = "none"; visPerson(d.dataset.n, d.dataset.f);
+  });
+  sokInput.addEventListener("keydown", ev => {
+    if (ev.key !== "Enter") return;
+    const forste = sokTreff.querySelector("div[data-niva], div[data-n]");
+    if (forste && sokTreff.style.display === "block") forste.click();
   });
   document.addEventListener("click", ev => { if (!ev.target.closest(".sok")) sokTreff.style.display = "none"; });
 
@@ -940,6 +1021,7 @@
   async function start() {
     kart = L.map("kart", { zoomControl: true, preferCanvas: true }).setView([64.8, 13.5], 4);
     kart.on("moveend", rangVedFlytt);
+    kart.on("moveend", etiketterSnart);
     // Nøkkelfrie OSM-fliser gjort mørke med CSS (CARTO krever nå API-nøkkel), som på /kart.
     L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
       attribution: "&copy; OpenStreetMap · Kommune- og postnummergrenser: Kartverket", maxZoom: 14,
