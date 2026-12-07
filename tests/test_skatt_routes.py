@@ -301,3 +301,17 @@ def test_bolig_endepunkt(klient, monkeypatch):
     skatt_routes._bolig_cache.clear()
     r = klient.get("/skatt/api/aggregater/bolig")
     assert r.status_code == 503
+
+
+def test_boligaggregater_finner_postnummer_fra_koordinater():
+    import skatt_bolig
+
+    df = pd.DataFrame([{
+        "finnkode": f"k{i}", "address": "Skiveien 1, Geilo", "kommune_nr": None, "boligtype": "Leilighet",
+        "ny_brukt": "Brukt", "totalpris": 5_000_000, "m2_pris": 70_000, "publisert_dato": "2025-06-01",
+        "latitude": 60.4862, "longitude": 8.2252,
+    } for i in range(5)])
+    d = skatt_bolig.bygg(df, {"3580": "3330"}, {"3330"})
+    rad = dict(zip(d["felt"], d["postnr"]["2025"]["3580"]))
+    assert rad["bolig_n"] == 5 and rad["bolig_m2"] == 70_000
+    assert "3330" in d["kommune"]["2025"] and d["uten_postnr"] == 0
