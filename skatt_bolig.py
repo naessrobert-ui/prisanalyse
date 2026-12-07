@@ -13,11 +13,16 @@ Utvalg:
     priser, og ville dominert enkelte postnumre.
   * Prisen er prisantydning/totalpris fra annonsen, ikke salgspris.
   * Medianer vises bare når det er minst MIN_N boliger; antallet vises alltid.
+  * Postnummer hentes fra adressen når den har et. Ellers (og det er det vanlige
+    i masterfila) slås koordinatene opp i postnummerflatene fra Kartverket.
 """
 
 from __future__ import annotations
 
+import json
 import re
+from functools import lru_cache
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -29,6 +34,55 @@ FELT = (
     "bolig_n_ene", "bolig_pris_ene",
 )
 _POSTNR = re.compile(r"\b(\d{4})\b")
+POSTNR_GEOJSON = Path(__file__).resolve().parent / "static" / "geo" / "Postnummer-S.geojson"
+# Punkter rett utenfor en (forenklet) flate, f.eks. på kysten, knyttes til nærmeste
+# flate innenfor denne avstanden (grader, ca. 1 km).
+MAKS_AVSTAND_GRADER = 0.01
+
+
+@lru_cache(maxsize=2)
+def _postnr_flater(sti: str):
+    """(STRtree, postnumre) fra GeoJSON med postnummerflater."""
+    import shapely
+    from shapely.geometry import shape
+
+    geo = json.loads(Path(sti).read_text(encoding="utf-8"))
+    flater, koder = [], []
+    for f in geo.get("features", []):
+        try:
+            g = shape(f["geometry"])
+        except Exception:  # noqa: BLE001 - hopp over ødelagte flater
+            continue
+        if not g.is_empty:
+            flater.append(g)
+            koder.append(f["properties"]["postnummer"])
+    return shapely.STRtree(flater), np.array(koder, dtype=object)
+
+
+def postnummer_fra_koordinater(lat: pd.Series, lon: pd.Series, geojson: Path | str = POSTNR_GEOJSON) -> pd.Series:
+    """Slår opp postnummer for punkter (WGS84). Gir NaN der ingen flate treffer."""
+    ut = pd.Series(np.nan, index=lat.index, dtype=object)
+    if not Path(geojson).exists():
+        return ut
+    import shapely
+
+    la = pd.to_numeric(lat, errors="coerce").to_numpy(dtype=float)
+    lo = pd.to_numeric(lon, errors="coerce").to_numpy(dtype=float)
+    gyldig = np.isfinite(la) & np.isfinite(lo) & (la > 57) & (la < 72) & (lo > 4) & (lo < 32)
+    if not gyldig.any():
+        return ut
+    tre, koder = _postnr_flater(str(geojson))
+    pos = np.flatnonzero(gyldig)
+    punkter = shapely.points(lo[pos], la[pos])
+    resultat = np.full(len(pos), None, dtype=object)
+    p_idx, f_idx = tre.query(punkter, predicate="within")
+    resultat[p_idx] = koder[f_idx]
+    mangler = np.flatnonzero(pd.isna(resultat))
+    if len(mangler):
+        p2, f2 = tre.query_nearest(punkter[mangler], max_distance=MAKS_AVSTAND_GRADER)
+        resultat[mangler[p2]] = koder[f2]
+    ut.iloc[pos] = resultat
+    return ut
 
 
 def postnummer_fra_adresse(adresse: pd.Series) -> pd.Series:
@@ -76,6 +130,10 @@ def forbered(df: pd.DataFrame, pnr_til_kommune: dict[str, str], kommuner: set[st
     d.loc[(d["m2_pris"] < 5_000) | (d["m2_pris"] > 300_000), "m2_pris"] = np.nan
 
     d["postnr"] = postnummer_fra_adresse(d.get("address", pd.Series("", index=d.index)))
+    if "latitude" in d.columns and "longitude" in d.columns:
+        mangler = d["postnr"].isna()
+        if mangler.any():
+            d.loc[mangler, "postnr"] = postnummer_fra_koordinater(d.loc[mangler, "latitude"], d.loc[mangler, "longitude"])
     # Kommune: helst via postnummeret (dagens inndeling), ellers kommune_nr fra annonsen.
     fra_pnr = d["postnr"].map(pnr_til_kommune)
     knr = d.get("kommune_nr", pd.Series(pd.NA, index=d.index))
@@ -135,4 +193,5 @@ def bygg(df: pd.DataFrame, pnr_til_kommune: dict[str, str], kommuner: set[str]) 
         "kommune": _aggreger(d, "kommune"),
         "antall_annonser": int(len(d)),
         "uten_postnr": int(d["postnr"].isna().sum()),
+        "uten_kommune": int(d["kommune"].isna().sum()),
     }
