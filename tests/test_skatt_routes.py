@@ -254,3 +254,50 @@ def test_stedssok_virker_uten_persondata(tmp_path, monkeypatch):
         monkeypatch.delenv(navn, raising=False)
     r = _app().test_client().get("/skatt/api/steder?q=geilo")
     assert r.status_code == 200 and r.get_json()["postnr"][0]["kode"] == "3580"
+
+
+def _bolig_master() -> pd.DataFrame:
+    rader = []
+    for i in range(6):  # 6 leiligheter i 5003 Bergen i 2025
+        rader.append({"finnkode": f"a{i}", "address": f"Gate {i}, 5003 Bergen", "kommune_nr": "4601",
+                      "boligtype": "Leilighet", "ny_brukt": "Brukt", "totalpris": 4_000_000 + i * 100_000,
+                      "m2_pris": 60_000 + i * 1_000, "publisert_dato": "2025-03-01"})
+    rader.append({**rader[0], "finnkode": "a0"})  # duplikat
+    rader.append({**rader[0], "finnkode": "ny1", "ny_brukt": "Nybygg"})  # nybygg holdes utenfor
+    rader.append({"finnkode": "e1", "address": "Vei 1, 3580 Geilo", "kommune_nr": "3330", "boligtype": "Enebolig",
+                  "ny_brukt": "Brukt", "totalpris": 9_000_000, "m2_pris": 50_000, "publisert_dato": "2025-05-01"})
+    rader.append({"finnkode": "u1", "address": "Uten postnummer", "kommune_nr": "4601", "boligtype": "Rekkehus",
+                  "ny_brukt": "Brukt", "totalpris": 5_000_000, "m2_pris": 40_000, "publisert_dato": "2024-02-01"})
+    return pd.DataFrame(rader)
+
+
+def test_boligaggregater_per_postnr_og_kommune():
+    import skatt_bolig
+
+    pnr = {"5003": "4601", "3580": "3330"}
+    d = skatt_bolig.bygg(_bolig_master(), pnr, {"4601", "3330"})
+    f = d["felt"]
+    berg = dict(zip(f, d["postnr"]["2025"]["5003"]))
+    assert berg["bolig_n"] == 6 and berg["bolig_n_leil"] == 6
+    assert berg["bolig_m2"] == 62_500 and berg["bolig_pris"] == 4_250_000
+    geilo = dict(zip(f, d["postnr"]["2025"]["3580"]))
+    assert geilo["bolig_n"] == 1 and geilo["bolig_m2"] is None  # under MIN_N
+    # Kommune: via postnummer, og kommune_nr når adressen mangler postnummer.
+    assert dict(zip(f, d["kommune"]["2025"]["4601"]))["bolig_n"] == 6
+    assert dict(zip(f, d["kommune"]["2024"]["4601"]))["bolig_n"] == 1
+    assert d["uten_postnr"] == 1
+    assert skatt_bolig.postnummer_fra_adresse(pd.Series(["Gate 1, 5003 Bergen", "1234 Sted", None])).tolist()[:2] == ["5003", "1234"]
+
+
+def test_bolig_endepunkt(klient, monkeypatch):
+    monkeypatch.setattr(skatt_routes, "_bolig_master_df", _bolig_master)
+    skatt_routes._bolig_cache.clear()
+    j = klient.get("/skatt/api/aggregater/bolig").get_json()
+    assert "5003" in j["postnr"]["2025"] and "4601" in j["kommune"]["2025"]
+
+    def feiler():
+        raise RuntimeError("ingen S3")
+    monkeypatch.setattr(skatt_routes, "_bolig_master_df", feiler)
+    skatt_routes._bolig_cache.clear()
+    r = klient.get("/skatt/api/aggregater/bolig")
+    assert r.status_code == 503

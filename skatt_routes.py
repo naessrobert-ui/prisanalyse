@@ -208,6 +208,48 @@ def skatt_side():
     return render_template("skatt.html", postnr_aar=postnr_aar)
 
 
+# ---------------------------------------------------------------------------
+# Boligpriser per postnummer/kommune (fra /bolig sin masterfil)
+# ---------------------------------------------------------------------------
+
+_bolig_cache: dict = {}
+
+
+def _bolig_master_df():
+    """Samme normaliserte masterfil som /bolig bruker (cachet der, lest fra S3)."""
+    from bolig_historikk_service import CFG, load_normalized_master_cached
+
+    return load_normalized_master_cached(CFG.s3_bucket, CFG.master_key)
+
+
+def _bolig_aggregater() -> dict:
+    import skatt_bolig
+
+    df = _bolig_master_df()
+    nokkel = (id(df), 0 if df is None else len(df))
+    with _db_lock:
+        if _bolig_cache.get("nokkel") == nokkel:
+            return _bolig_cache["data"]
+    pnr_til_kommune = {
+        p: m["kommune"] for p, m in _aggregat("postnr")["postnr"].items() if m.get("kommune")
+    }
+    data = skatt_bolig.bygg(df, pnr_til_kommune, set(_aggregat("kommune")["kommuner"]))
+    with _db_lock:
+        _bolig_cache.update(nokkel=nokkel, data=data)
+    return data
+
+
+@skatt_bp.route("/api/aggregater/bolig")
+def api_bolig_aggregater():
+    try:
+        data = _bolig_aggregater()
+    except Exception as exc:  # noqa: BLE001 - boligdata er valgfritt på denne siden
+        return jsonify({"status": "feil", "melding": f"Boligdata utilgjengelig: {type(exc).__name__}"}), 503
+    resp = jsonify(data)
+    resp.headers["Cache-Control"] = "private, max-age=3600"
+    return resp
+
+
 @skatt_bp.route("/api/aggregater/<niva>")
 def api_aggregater(niva: str):
     if niva not in AGGREGAT_FILER:
