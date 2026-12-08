@@ -169,7 +169,7 @@ footer{display:flex;justify-content:center;gap:.6rem;padding:1rem 1.25rem 1.1rem
 .icons .rec{color:var(--danger)}
 .rec-dialog{max-width:640px;width:92%;border:1px solid #ccd8d7;border-radius:18px;padding:24px;color:var(--ink);background:var(--bg)}.rec-dialog::backdrop{background:#102d2c88}.rec-dialog h2{margin:0 0 .4rem}
 .rec-files{list-style:none;padding:0;margin:14px 0;display:flex;flex-direction:column;gap:8px}.rec-files li{display:flex;align-items:center;gap:10px;justify-content:space-between;background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:10px 12px}.rec-files li span{min-width:0;font-size:13px}.rec-files li small{display:block;color:var(--muted);font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.notice{max-width:60ch;margin:0 auto .5rem;padding:.6rem .9rem;border-radius:10px;background:var(--surface);border:1px solid var(--line);font-size:.9rem}
+.notice{max-width:60ch;margin:0 auto .5rem;padding:.6rem .9rem;border-radius:10px;background:var(--surface);border:1px solid var(--line);font-size:.9rem;white-space:pre-line;line-height:1.5}
 
 .johnny-option{display:flex;gap:10px;align-items:flex-start;font-size:12px;font-weight:500;margin:20px 0 5px;cursor:pointer}.johnny-option input{margin:3px 0 0;width:17px;height:17px;accent-color:var(--accent);flex:none}.johnny-option strong{display:block;font-weight:650}.johnny-option small{display:block;color:var(--muted);font-size:11px;line-height:1.6;margin-top:4px}.johnny-actions{display:flex;gap:6px;flex-wrap:wrap;margin-top:12px}.johnny-actions button{font-size:12px}.johnny-status{font-size:12px;color:var(--accent);font-weight:600}.johnny-panel p{font-size:12px;margin:7px 0;color:var(--muted)}.johnny-panel .johnny-error{color:#a23e38}.johnny-answer a{color:var(--accent);text-decoration:underline}.johnny-panel input{margin:0}.johnny-live{background:var(--chip);padding:7px 10px;border-radius:9px;font-size:12px}.johnny-recording{color:#a23e38!important;font-weight:700}.johnny-source{font-size:11px;display:block;margin:5px 0}.johnny-consent{display:flex;gap:6px;flex-wrap:wrap}.johnny-head{font-size:12px;color:var(--accent)}
 .schedule-row{display:grid;grid-template-columns:1fr 1fr;gap:12px}.schedule-row>div{min-width:0}#scheduleFields textarea{min-height:100px;resize:vertical}.plan-dialog{max-width:680px;width:92%;border:1px solid #ccd8d7;border-radius:18px;padding:25px;color:var(--ink);background:var(--bg)}.plan-dialog::backdrop{background:#102d2c88}.plan-dialog .field{margin:10px 0}.plan-dialog .sbtn{margin:4px 0}.plan-list-item{display:block;width:100%;text-align:left}.plan-dialog pre{white-space:pre-wrap;font:inherit;max-height:230px;overflow:auto}.plan-private{margin-top:20px}.plan-private summary{cursor:pointer}#myPlans{font-size:12px}#planStatus{font-size:13px}#planCancelled{color:#a53636;font-weight:600}@media(max-width:480px){.schedule-row{grid-template-columns:1fr}.site-nav .nav-note{display:none}}
@@ -338,8 +338,71 @@ footer{display:flex;justify-content:center;gap:.6rem;padding:1rem 1.25rem 1.1rem
   function notice(t){ const n=$("notice"); if(!t){n.classList.add("hidden");return;} n.textContent=t; n.classList.remove("hidden"); }
   function mediaErr(e){ const n=(e&&e.name)||"ukjent"; return n==="NotAllowedError"?"tilgang ble avslått":n==="NotFoundError"?"fant ingen enhet":n==="NotReadableError"?"enheten brukes av et annet program, for eksempel Teams":n==="NoMediaDevices"?"nettleseren gir ikke mikrofontilgang her – åpne lenken i Chrome eller Safari, ikke inne i en app":n; }
   async function getMic(){
+    if(!window.isSecureContext&&location.hostname!=="localhost"&&location.hostname!=="127.0.0.1") throw Object.assign(new Error("Insecure"),{name:"Insecure"});
     if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia) throw Object.assign(new Error("NoMediaDevices"),{name:"NoMediaDevices"});
-    return navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true}});
+    try{ return await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true}}); }
+    catch(e){ if(e&&(e.name==="OverconstrainedError"||e.name==="TypeError")) return navigator.mediaDevices.getUserMedia({audio:true}); throw e; }
+  }
+  // Hvilken enhet/nettleser/app er dette? Brukes bare til å gi riktige steg i feilmeldinger.
+  function clientInfo(){
+    const ua=navigator.userAgent||"";
+    const ios=/iPhone|iPad|iPod/.test(ua)||(/Macintosh/.test(ua)&&navigator.maxTouchPoints>1);
+    const android=/Android/.test(ua);
+    const mac=!ios&&/Macintosh|Mac OS X/.test(ua), win=/Windows/.test(ua);
+    const app=/FBAN|FBAV|FB_IAB|Messenger/.test(ua)?"Facebook/Messenger":/Instagram/.test(ua)?"Instagram":/LinkedInApp/.test(ua)?"LinkedIn":/Snapchat/.test(ua)?"Snapchat":/\bLine\//.test(ua)?"LINE":/GSA\//.test(ua)?"Google-appen":/Teams\//.test(ua)?"Teams":"";
+    const browser=/EdgiOS|EdgA|Edg\//.test(ua)?"Edge":/FxiOS|Firefox\//.test(ua)?"Firefox":/CriOS|Chrome\//.test(ua)?"Chrome":/SamsungBrowser/.test(ua)?"Samsung Internett":/Safari\//.test(ua)?"Safari":"nettleseren";
+    return {ios,android,mac,win,app,browser,mobile:ios||android,device:ios?(/iPad/.test(ua)||navigator.maxTouchPoints>1&&/Macintosh/.test(ua)?"iPad":"iPhone"):android?"Android-telefonen":mac?"Mac":win?"Windows":"maskinen"};
+  }
+  async function micPermState(){ try{ return (await navigator.permissions.query({name:"microphone"})).state; }catch(e){ return ""; } }
+  // Forklaring med konkrete steg når mikrofonen ikke kobles til.
+  async function micHelp(e){
+    const n=(e&&e.name)||"ukjent", c=clientInfo(), b=c.browser, steps=[];
+    let why;
+    if(n==="Insecure"){
+      why="Siden er ikke åpnet med en sikker adresse (https), og da gir ingen nettlesere tilgang til mikrofonen.";
+      steps.push("Åpne møtet via https://møtes.no i stedet.");
+    }else if(n==="NoMediaDevices"){
+      why=c.app?"Lenken er åpnet inne i "+c.app+", som ikke gir nettsider tilgang til mikrofonen.":"Denne nettleseren eller appen gir ikke nettsider tilgang til mikrofonen.";
+      steps.push(c.ios?"Trykk på ⋯ eller del-ikonet og velg «Åpne i Safari» (eller Chrome).":c.android?"Trykk på ⋮ og velg «Åpne i Chrome» (eller en annen nettleser).":"Åpne lenken i Chrome, Edge, Safari eller Firefox.");
+      steps.push("Gå inn i møtet igjen der.");
+    }else if(n==="NotAllowedError"||n==="PermissionDeniedError"||n==="SecurityError"){
+      const st=await micPermState();
+      why=c.app?"Mikrofonen er blokkert. Lenken ser ut til å være åpnet inne i "+c.app+", som ofte blokkerer mikrofon.":"Mikrofonen er blokkert, enten av "+b+" for møtes.no eller av innstillingene på "+c.device+".";
+      if(c.app) steps.push("Åpne lenken i "+(c.ios?"Safari eller Chrome":"Chrome")+" i stedet (⋯ → «Åpne i nettleser»).");
+      if(c.ios){
+        if(b==="Safari"){
+          steps.push("Trykk på sideikonet til venstre i adressefeltet (aA/☰) → Nettstedsinnstillinger → Mikrofon → «Tillat» eller «Spør».");
+          steps.push("Hvis det ikke finnes: Innstillinger på "+c.device+" → Apper → Safari → Mikrofon → «Spør» eller «Tillat».");
+        }else{
+          steps.push("I "+b+": trykk på ikonet til venstre for nettadressen (eller «Endre» i banneret øverst) og slå på mikrofon for møtes.no.");
+          steps.push("Sjekk også Innstillinger på "+c.device+" → Apper → "+b+" → slå på «Mikrofon».");
+        }
+      }else if(c.android){
+        steps.push("Trykk på ikonet til venstre for nettadressen → Tillatelser → Mikrofon → «Tillat».");
+        steps.push("Hvis det ikke hjelper: Innstillinger på telefonen → Apper → "+b+" → Tillatelser → Mikrofon → «Tillat».");
+      }else{
+        if(st!=="granted") steps.push("Klikk på ikonet til venstre for nettadressen (hengelås eller innstillinger) → Mikrofon → «Tillat».");
+        if(c.mac&&st!=="denied") steps.push("På Mac: Systeminnstillinger → Personvern og sikkerhet → Mikrofon → slå på "+b+". Start "+b+" på nytt etterpå.");
+        if(c.win&&st!=="denied") steps.push("På Windows: Innstillinger → Personvern og sikkerhet → Mikrofon → slå på «Mikrofontilgang» og «La skrivebordsapper bruke mikrofonen».");
+        if(st==="granted"&&!c.mac&&!c.win) steps.push("Sjekk at operativsystemet gir "+b+" tilgang til mikrofonen.");
+        steps.push("Jobb-PC: IT-avdelingen kan ha sperret mikrofonen i nettleseren. Bruk eventuelt mobilen i stedet.");
+      }
+      steps.push("Last inn siden på nytt hvis du endret en innstilling.");
+    }else if(n==="NotFoundError"||n==="DevicesNotFoundError"){
+      why="Fant ingen mikrofon på "+c.device+".";
+      steps.push(c.mobile?"Koble fra og til igjen eventuelle Bluetooth-ørepropper eller headset.":"Koble til et headset eller en mikrofon, eller sjekk at den innebygde mikrofonen ikke er slått av.");
+      if(!c.mobile) steps.push("Sjekk at riktig mikrofon er valgt som lydinngang i lydinnstillingene på "+c.device+".");
+    }else if(n==="NotReadableError"||n==="TrackStartError"||n==="AbortError"){
+      why="Mikrofonen er opptatt eller kunne ikke startes.";
+      steps.push(c.mobile?"Avslutt en eventuell telefonsamtale eller FaceTime, og lukk apper som Teams, Zoom eller Messenger.":"Lukk Teams, Zoom, Skype eller andre faner og programmer som bruker mikrofonen.");
+      if(!c.mobile) steps.push("Hjelper ikke det: koble headsetet fra og til igjen, eller start "+b+" på nytt.");
+    }else{
+      why="Mikrofonen kunne ikke startes ("+n+").";
+      steps.push("Last inn siden på nytt.");
+      steps.push("Prøv en annen nettleser, for eksempel "+(c.ios?"Safari":"Chrome")+".");
+    }
+    steps.push("Trykk på mikrofonknappen nederst for å prøve igjen.");
+    return why+"\n\nSlik fikser du det:\n"+steps.map((t,i)=>(i+1)+". "+t).join("\n");
   }
 
   const S = {
@@ -530,7 +593,7 @@ footer{display:flex;justify-content:center;gap:.6rem;padding:1rem 1.25rem 1.1rem
     $("landNote").textContent="Kobler til …";
     try{S.actx=new (window.AudioContext||window.webkitAudioContext)();}catch(e){S.actx=null;}
     try{S.mic=await getMic();}
-    catch(e){S.mic=null;notice("Fikk ikke tilgang til mikrofonen ("+mediaErr(e)+"), så du er med som lytter. Trykk på mikrofonknappen for å prøve igjen.");}
+    catch(e){S.mic=null;notice("Mikrofonen ble ikke koblet til – du er med som lytter.\n"+await micHelp(e));}
     if(S.mic) addMeter("me",S.mic);
     $("roomName").textContent=room;
     await loadIce(); connect();
@@ -930,7 +993,7 @@ footer{display:flex;justify-content:center;gap:.6rem;padding:1rem 1.25rem 1.1rem
     if(!S.mic){
       if(S.micAsking) return; S.micAsking=true;
       try{ S.mic=await getMic(); }
-      catch(e){ notice("Fikk ikke tilgang til mikrofonen ("+mediaErr(e)+"). Tillat mikrofon via hengelåsen i adressefeltet og prøv igjen."); return; }
+      catch(e){ notice("Mikrofonen ble fortsatt ikke koblet til.\n"+await micHelp(e)); return; }
       finally{ S.micAsking=false; }
       addMeter("me",S.mic); replaceAll("aT",trackOf(S.mic,"audio")); S.muted=false; notice(""); minuteSync(); sendState(); render(); return;
     }
