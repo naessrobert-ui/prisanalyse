@@ -336,7 +336,11 @@ footer{display:flex;justify-content:center;gap:.6rem;padding:1rem 1.25rem 1.1rem
   const initials = n => { const p=(n||"?").trim().split(/\s+/); return ((p[0]||"?")[0]+(p.length>1?p[p.length-1][0]:"")).toUpperCase(); };
   const cleanRoom = s => String(s||"").toLowerCase().replace(/æ/g,"ae").replace(/ø/g,"o").replace(/å/g,"a").replace(/[^a-z0-9-]+/g,"-").replace(/^-+|-+$/g,"").slice(0,32);
   function notice(t){ const n=$("notice"); if(!t){n.classList.add("hidden");return;} n.textContent=t; n.classList.remove("hidden"); }
-  function mediaErr(e){ const n=(e&&e.name)||"ukjent"; return n==="NotAllowedError"?"tilgang ble avslått":n==="NotFoundError"?"fant ingen enhet":n==="NotReadableError"?"enheten brukes av et annet program, for eksempel Teams":n; }
+  function mediaErr(e){ const n=(e&&e.name)||"ukjent"; return n==="NotAllowedError"?"tilgang ble avslått":n==="NotFoundError"?"fant ingen enhet":n==="NotReadableError"?"enheten brukes av et annet program, for eksempel Teams":n==="NoMediaDevices"?"nettleseren gir ikke mikrofontilgang her – åpne lenken i Chrome eller Safari, ikke inne i en app":n; }
+  async function getMic(){
+    if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia) throw Object.assign(new Error("NoMediaDevices"),{name:"NoMediaDevices"});
+    return navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true}});
+  }
 
   const S = {
     room:"", name:"", kode:"", ws:null, myId:null, peers:new Map(), conns:new Map(), leaving:false, retry:0, pingTimer:null,
@@ -525,8 +529,8 @@ footer{display:flex;justify-content:center;gap:.6rem;padding:1rem 1.25rem 1.1rem
     history.replaceState(null,"","#"+room+(S.inv?"?inv="+S.inv:""));
     $("landNote").textContent="Kobler til …";
     try{S.actx=new (window.AudioContext||window.webkitAudioContext)();}catch(e){S.actx=null;}
-    try{S.mic=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true}});}
-    catch(e){S.mic=null;notice("Fikk ikke tilgang til mikrofonen ("+mediaErr(e)+"), så du er med som lytter.");}
+    try{S.mic=await getMic();}
+    catch(e){S.mic=null;notice("Fikk ikke tilgang til mikrofonen ("+mediaErr(e)+"), så du er med som lytter. Trykk på mikrofonknappen for å prøve igjen.");}
     if(S.mic) addMeter("me",S.mic);
     $("roomName").textContent=room;
     await loadIce(); connect();
@@ -922,7 +926,15 @@ footer{display:flex;justify-content:center;gap:.6rem;padding:1rem 1.25rem 1.1rem
   window.addEventListener("beforeunload",e=>{ if(REC.rec||REC.files){ e.preventDefault(); e.returnValue=""; } });
 
   // ---------- controls ----------
-  $("micBtn").onclick=()=>{ if(!S.mic) return; S.muted=!S.muted;if(S.muted&&J.recorder){J.discard=true;J.recorder.stop();} S.mic.getAudioTracks().forEach(t=>t.enabled=!S.muted); sendState(); render(); };
+  $("micBtn").onclick=async()=>{
+    if(!S.mic){
+      if(S.micAsking) return; S.micAsking=true;
+      try{ S.mic=await getMic(); }
+      catch(e){ notice("Fikk ikke tilgang til mikrofonen ("+mediaErr(e)+"). Tillat mikrofon via hengelåsen i adressefeltet og prøv igjen."); return; }
+      finally{ S.micAsking=false; }
+      addMeter("me",S.mic); replaceAll("aT",trackOf(S.mic,"audio")); S.muted=false; notice(""); minuteSync(); sendState(); render(); return;
+    }
+    S.muted=!S.muted;if(S.muted&&J.recorder){J.discard=true;J.recorder.stop();} S.mic.getAudioTracks().forEach(t=>t.enabled=!S.muted); sendState(); render(); };
   $("camBtn").onclick=async()=>{
     if(S.cam){ stopCam(); return; }
     try{ S.cam=await navigator.mediaDevices.getUserMedia({video:{width:{max:960},height:{max:960},frameRate:{ideal:15,max:24}}}); }
@@ -1054,8 +1066,8 @@ footer{display:flex;justify-content:center;gap:.6rem;padding:1rem 1.25rem 1.1rem
     const n=S.peers.size+1;
     if(S.myId && S.ws && S.ws.readyState===1) $("status").textContent = n===1?"Bare du i møtet":n+" i møtet";
     renderYvonne();
-    const mb=$("micBtn"); mb.disabled=!S.mic; mb.className="btn "+(S.muted||!S.mic?"off":"");
-    btnLabel(mb,S.muted||!S.mic?ICON.micOff:ICON.mic,S.mic?(S.muted?"Slå på mikrofon":"Demp mikrofon"):"Ingen mikrofon");
+    const mb=$("micBtn"); mb.disabled=false; mb.className="btn "+(S.muted||!S.mic?"off":"");
+    btnLabel(mb,S.muted||!S.mic?ICON.micOff:ICON.mic,S.mic?(S.muted?"Slå på mikrofon":"Demp mikrofon"):"Slå på mikrofon (gi tilgang)");
     const cb=$("camBtn"); cb.className="btn "+(S.cam?"on":""); btnLabel(cb,S.cam?ICON.cam:ICON.camOff,S.cam?"Slå av kamera":"Slå på kamera");
     recRender();
     const sb=$("shareBtn"); sb.className="btn "+(S.screen?"on":"")+(canShare?"":" hidden"); btnLabel(sb,ICON.screen,S.screen?"Stopp deling":"Del skjerm");
