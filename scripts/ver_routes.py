@@ -53,6 +53,7 @@ from snow_increase import (
     snødybde_spenn,
 )
 from scripts import sno_hoyde
+from scripts import gull_kurser
 
 # Legg snow_increase.py i scripts/-mappen (eller samme mappe som ver_routes.py)
 
@@ -165,6 +166,17 @@ _GULL_DIR = Path(__file__).resolve().parent.parent / "static" / "gull"
 def gull_smelteverdi():
     resp = send_from_directory(_GULL_DIR, "index.html", max_age=300)
     resp.headers["X-Robots-Tag"] = "noindex"
+    return resp
+
+
+@ver.get("/api/gull-kurser")
+def gull_kurser_api():
+    """Gullpris (USD/oz) og USD/NOK, hentet og mellomlagret på serveren."""
+    kurser = gull_kurser.hent_kurser()
+    status = 200 if (kurser["gull"] or kurser["valuta"]) else 503
+    resp = jsonify(kurser)
+    resp.status_code = status
+    resp.headers["Cache-Control"] = "public, max-age=60"
     return resp
 
 

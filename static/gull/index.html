@@ -35,6 +35,7 @@ h1{font-size:clamp(32px,5vw,48px);margin:0;font-weight:800}
 .rate input{font:600 22px/1.2 "Instrument Sans",sans-serif;border:0;background:transparent;color:var(--ink);width:100%;padding:2px 0;font-variant-numeric:tabular-nums}
 .rate input:focus{outline:2px solid var(--gold);outline-offset:2px;border-radius:4px}
 .rate .src{font-size:13px;color:var(--mut)}
+.chk{display:inline-block;font-size:13px;color:var(--goldd);margin-top:2px;padding:4px 0}
 .status{display:flex;flex-wrap:wrap;gap:10px;align-items:center;font-size:14px;color:var(--mut)}
 .dot{width:9px;height:9px;border-radius:50%;background:var(--mut);display:inline-block}
 .dot.ok{background:#2e9d5b}.dot.warn{background:#d9822b}
@@ -53,8 +54,8 @@ button:focus-visible{outline:3px solid var(--gold);outline-offset:2px}
 </header>
 
 <div class="rates">
-  <div class="rate"><label for="xau">Gullpris, USD per troy unse</label><input id="xau" inputmode="decimal" value="3770"><div class="src" id="xauSrc">Reserve: spot 10.12.2026</div></div>
-  <div class="rate"><label for="fx">USD/NOK</label><input id="fx" inputmode="decimal" value="9.8093"><div class="src" id="fxSrc">Reserve: ECB 10.12.2026</div></div>
+  <div class="rate"><label for="xau">Gullpris, USD per troy unse</label><input id="xau" inputmode="decimal" value="3770"><div class="src" id="xauSrc">Reserve: spot 10.12.2026</div><a class="chk" href="https://goldprice.org/" target="_blank" rel="noopener">Sjekk selv på goldprice.org</a></div>
+  <div class="rate"><label for="fx">USD/NOK</label><input id="fx" inputmode="decimal" value="9.8093"><div class="src" id="fxSrc">Reserve: ECB 10.12.2026</div><a class="chk" href="https://e24.no/bors/valuta/4615927/USDNOK" target="_blank" rel="noopener">Sjekk selv på E24</a></div>
   <div class="rate"><label>Gullpris, NOK per gram (24 k rent)</label><div class="num" style="font:600 22px/1.2 'Instrument Sans',system-ui,sans-serif;padding:2px 0" id="nokg">–</div><div class="src">1 troy unse = 31,1035 g</div></div>
 </div>
 </div>
@@ -304,14 +305,29 @@ $("add").addEventListener("click",()=>{const r=calc();if(!r)return;items.push({n
 async function get(url,pick){const c=new AbortController();const t=setTimeout(()=>c.abort(),7000);
   try{const r=await fetch(url,{signal:c.signal});if(!r.ok)throw 0;const v=pick(await r.json());if(!(v>0))throw 0;return v}finally{clearTimeout(t)}}
 async function first(list){for(const [u,p,n] of list){try{return [await get(u,p),n]}catch(e){}}return null}
+const fmtDato=d=>{const m=/^(\d{4})-(\d{2})-(\d{2})/.exec(d||"");return m?`${m[3]}.${m[2]}.${m[1]}`:""};
+async function fraServer(){
+  if(location.protocol==="file:")return null;
+  const c=new AbortController();const t=setTimeout(()=>c.abort(),9000);
+  try{const r=await fetch("/ver/api/gull-kurser",{signal:c.signal,headers:{Accept:"application/json"}});
+    if(!r.ok)return null;const j=await r.json();
+    const g=j.gull&&j.gull.usd_per_oz>0?[j.gull.usd_per_oz,j.gull.kilde+(j.gull.foreldet?" (siste kjente)":"")]:null;
+    const f=j.valuta&&j.valuta.usdnok>0?[j.valuta.usdnok,j.valuta.kilde+(j.valuta.dato?", kurs "+fmtDato(j.valuta.dato):"")+(j.valuta.foreldet?" (siste kjente)":"")]:null;
+    return {g,f};
+  }catch(e){return null}finally{clearTimeout(t)}
+}
 async function load(){
   $("dot").className="dot";$("stat").textContent="Henter kurser …";
-  const [gold,fx]=await Promise.all([
-    first([["https://api.gold-api.com/price/XAU",j=>j.price,"gold-api.com"],["https://data-asg.goldprice.org/dbXRates/USD",j=>j.items[0].xauPrice,"goldprice.org"]]),
-    first([["https://api.frankfurter.dev/v1/latest?from=USD&to=NOK",j=>j.rates.NOK,"ECB via Frankfurter"],["https://open.er-api.com/v6/latest/USD",j=>j.rates.NOK,"open.er-api.com"]])]);
+  const srv=await fraServer();
+  let gold=srv&&srv.g,fx=srv&&srv.f;
+  // Reserve: spør kildene direkte fra nettleseren (f.eks. når filen åpnes lokalt).
+  const [g2,f2]=await Promise.all([
+    gold?null:first([["https://api.gold-api.com/price/XAU",j=>j.price,"gold-api.com"],["https://data-asg.goldprice.org/dbXRates/USD",j=>j.items[0].xauPrice,"goldprice.org"]]),
+    fx?null:first([["https://api.frankfurter.dev/v1/latest?from=USD&to=NOK",j=>j.rates.NOK,"ECB via Frankfurter"],["https://open.er-api.com/v6/latest/USD",j=>j.rates.NOK,"open.er-api.com"]])]);
+  gold=gold||g2;fx=fx||f2;
   const now=new Date().toLocaleTimeString("nb-NO",{hour:"2-digit",minute:"2-digit"});
-  if(gold){$("xau").value=gold[0].toFixed(2);$("xauSrc").textContent="Live: "+gold[1]+" kl. "+now}
-  if(fx){$("fx").value=fx[0].toFixed(4);$("fxSrc").textContent="Live: "+fx[1]+" kl. "+now}
+  if(gold){$("xau").value=gold[0].toFixed(2);$("xauSrc").textContent="Live: "+gold[1]+", hentet kl. "+now}
+  if(fx){$("fx").value=fx[0].toFixed(4);$("fxSrc").textContent="Live: "+fx[1]}
   const ok=gold&&fx;$("dot").className="dot "+(ok?"ok":"warn");
   $("stat").textContent=ok?"Kurser oppdatert "+now:(gold||fx?"Delvis oppdatert – sjekk feltene":"Fikk ikke hentet kurser – bruker reserveverdier, kan endres manuelt");
   calc();renderList();
