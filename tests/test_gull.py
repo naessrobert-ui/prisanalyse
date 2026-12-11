@@ -38,7 +38,8 @@ NB = {
 
 
 @pytest.fixture(autouse=True)
-def _tom_cache():
+def _tom_cache(monkeypatch):
+    monkeypatch.delenv("OXR_APP_ID", raising=False)
     gk.tom_cache()
     yield
     gk.tom_cache()
@@ -104,3 +105,25 @@ def test_api_svarer_503_nar_ingenting_finnes(monkeypatch):
     _kilder(monkeypatch, {})
     r = _client().get("/ver/api/gull-kurser", headers={"Host": "blirdetfint.no"})
     assert r.status_code == 503
+
+
+def test_open_exchange_rates_brukes_nar_nokkel_finnes(monkeypatch):
+    monkeypatch.setenv("OXR_APP_ID", "hemmelig")
+    oxr = gk.OXR_URL.format(app_id="hemmelig")
+    _kilder(monkeypatch, {oxr: {"timestamp": 1796979600, "rates": {"NOK": 9.9412}}, gk.NORGES_BANK_URL: NB})
+    v = gk.hent_kurser()["valuta"]
+    assert v["usdnok"] == 9.9412 and v["kilde"] == "Open Exchange Rates"
+    assert v["tid"].startswith("2026-12-11")
+
+
+def test_uten_oxr_nokkel_brukes_norges_bank(monkeypatch):
+    monkeypatch.delenv("OXR_APP_ID", raising=False)
+    kall = _kilder(monkeypatch, {gk.NORGES_BANK_URL: NB})
+    assert gk.hent_kurser()["valuta"]["kilde"] == "Norges Bank"
+    assert not any("openexchangerates" in u for u in kall)
+
+
+def test_oxr_nede_faller_tilbake_til_norges_bank(monkeypatch):
+    monkeypatch.setenv("OXR_APP_ID", "hemmelig")
+    _kilder(monkeypatch, {gk.NORGES_BANK_URL: NB})
+    assert gk.hent_kurser()["valuta"]["kilde"] == "Norges Bank"
