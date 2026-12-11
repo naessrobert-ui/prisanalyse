@@ -1068,6 +1068,79 @@ def api_snovarsel():
         return jsonify({"error": str(e)}), 500
 
 
+_VISIT_KVAMSKOGEN_ORIGINER = {
+    "https://visitkvamskogen.no", "https://www.visitkvamskogen.no",
+    "https://visitkvamskogen.onrender.com", "http://localhost:5173",
+}
+_SNODYBDE_KVAM_TTL = 1800.0
+_snodybde_kvam_cache: dict[str, Any] = {}
+_snodybde_kvam_lock = threading.Lock()
+
+
+def _kort_snodybde_kvamskogen() -> dict[str, Any]:
+    data = _hent_prognose_data("Kvamskogen", lang=False)
+    if data.get("error"):
+        raise RuntimeError(data["error"])
+    modell = data.get("modell") or {}
+    start = modell.get("startdybde") or {}
+    sammendrag = data.get("sammendrag") or {}
+    saata = None
+    try:
+        sn = sno_hoyde.senorge_snødybde(data["lat"], data["lon"], 800)
+        if sn is not None:
+            saata = round(float(sn["sd_cm"]))
+    except Exception:
+        traceback.print_exc()
+    return {
+        "hentet": data.get("hentet"),
+        "moh": data.get("moh"),
+        "frost_id": data.get("frost_id"),
+        "malt_cm": start.get("stasjon_cm"),
+        "start_cm": sammendrag.get("start_snødybde_cm"),
+        "start_tekst": start.get("tekst"),
+        "neste_dogn_cm": sammendrag.get("snø_neste_døgn_cm"),
+        "saata_cm": saata,
+        "dager": [
+            {
+                "dato": d.get("dato"),
+                "snodybde_cm": d.get("snødybde_slutt_cm"),
+                "ny_sno_mm": d.get("total_ny_snø_mm"),
+                "smelting_mm": d.get("total_smelting_mm"),
+            }
+            for d in (data.get("daglig") or [])[:10]
+        ],
+    }
+
+
+@ver.get("/api/snodybde/kvamskogen")
+def api_snodybde_kvamskogen():
+    """Kort snødybde-oppsummering for snøkortet på visitkvamskogen.no/vaer.
+
+    Hele snøvarselet er tungt (Frost, Yr og simulering), så svaret caches en halvtime.
+    """
+    now_ts = time.time()
+    with _snodybde_kvam_lock:
+        treff = _snodybde_kvam_cache.get("svar")
+    if treff and now_ts < treff[0]:
+        response = jsonify(treff[1])
+    else:
+        try:
+            payload = _json_safe(_kort_snodybde_kvamskogen())
+            with _snodybde_kvam_lock:
+                _snodybde_kvam_cache["svar"] = (now_ts + _SNODYBDE_KVAM_TTL, payload)
+            response = jsonify(payload)
+        except Exception as e:
+            traceback.print_exc()
+            response = jsonify({"error": str(e)})
+            response.status_code = 502
+    origin = request.headers.get("Origin")
+    if origin in _VISIT_KVAMSKOGEN_ORIGINER:
+        response.headers["Access-Control-Allow-Origin"] = origin
+        response.headers.add("Vary", "Origin")
+    response.headers["Cache-Control"] = "public, max-age=600"
+    return response
+
+
 @ver.get("/varsel-kvamskogen")
 def varsel_kvamskogen():
     resp = Response(_VARSEL_HTML, mimetype="text/html; charset=utf-8")
