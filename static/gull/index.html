@@ -1,0 +1,363 @@
+<!DOCTYPE html>
+<html lang="no">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Smelteverdi gull</title>
+<meta name="robots" content="noindex">
+<meta name="claude:search" content="Kalkulator for smelteverdi av gullsmykker. Henter gullpris i dollar og kursen USD/NOK, og regner ut gullverdien i kroner ut fra karat og vekt i gram. Flere smykker kan legges i en liste med sum.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Sofia+Sans+Condensed:wght@700;800&family=Instrument+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE: rolig, presist verktøy – som en gullsmeds vekt og prisskilt
+   IDEA: gullbarren / stemplet i smykket
+   PICTURE: stort, levende resultat på et gullfelt ved siden av inputene
+   COLOUR and TYPE: hvitt, nesten-svart, ett mettet gullfelt; Sofia Sans Condensed + Instrument Sans
+   LAYOUT: kurser øverst, kalkulator i to kolonner, liste under */
+:root{color-scheme:light dark;--bg:light-dark(#fff,#111012);--ink:light-dark(#141210,#f2efe8);--mut:light-dark(#6b655c,#a8a196);--line:light-dark(#e6e1d8,#2b2925);--gold:light-dark(#d9a520,#c8961a);--goldd:light-dark(#8a6408,#f0c24a);--field:light-dark(#f7f5f1,#1b1a1c)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Instrument Sans",system-ui,sans-serif;overflow-x:clip}
+h1,h2,.big{font-family:"Sofia Sans Condensed","Arial Narrow",sans-serif;line-height:1.05;text-wrap:balance}
+.wrap{max-width:1100px;margin:0 auto;padding:clamp(20px,4vw,48px) max(4vw,16px)}
+.num{font-variant-numeric:tabular-nums;white-space:nowrap}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+header{display:flex;flex-wrap:wrap;gap:12px 24px;align-items:end;justify-content:space-between;margin-bottom:20px}
+h1{font-size:clamp(32px,5vw,48px);margin:0;font-weight:800}
+.sub{color:var(--mut);margin:4px 0 0}
+.rates{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:1px;background:var(--line);border:1px solid var(--line);border-radius:10px;overflow:hidden;margin-bottom:24px}
+.rate{background:var(--bg);padding:14px 16px}
+.rate label{display:block;font-size:13px;color:var(--mut)}
+.rate input{font:600 22px/1.2 "Instrument Sans",sans-serif;border:0;background:transparent;color:var(--ink);width:100%;padding:2px 0;font-variant-numeric:tabular-nums}
+.rate input:focus{outline:2px solid var(--gold);outline-offset:2px;border-radius:4px}
+.rate .src{font-size:13px;color:var(--mut)}
+.status{display:flex;flex-wrap:wrap;gap:10px;align-items:center;font-size:14px;color:var(--mut)}
+.dot{width:9px;height:9px;border-radius:50%;background:var(--mut);display:inline-block}
+.dot.ok{background:#2e9d5b}.dot.warn{background:#d9822b}
+button{font:600 15px/1 "Instrument Sans",sans-serif;min-height:44px;padding:0 18px;border-radius:8px;border:1px solid var(--ink);background:var(--ink);color:var(--bg);cursor:pointer}
+button.ghost{background:transparent;color:var(--ink);border-color:var(--line)}
+button:focus-visible{outline:3px solid var(--gold);outline-offset:2px}
+@media(max-width:600px){.rates{grid-template-columns:1fr}}
+</style>
+<div class="wrap" style="padding-bottom:0">
+<header>
+  <div>
+    <h1>Smelteverdi for gullsmykker</h1>
+    <p class="sub">Gullinnholdet i kroner, regnet fra spotpris, valutakurs, karat og vekt.</p>
+  </div>
+  <div class="status"><span class="dot" id="dot"></span><span id="stat">Henter kurser …</span><button class="ghost" id="refresh">Oppdater kurser</button><button id="helpBtn">Slik gjør du</button></div>
+</header>
+
+<div class="rates">
+  <div class="rate"><label for="xau">Gullpris, USD per troy unse</label><input id="xau" inputmode="decimal" value="3770"><div class="src" id="xauSrc">Reserve: spot 10.12.2026</div></div>
+  <div class="rate"><label for="fx">USD/NOK</label><input id="fx" inputmode="decimal" value="9.8093"><div class="src" id="fxSrc">Reserve: ECB 10.12.2026</div></div>
+  <div class="rate"><label>Gullpris, NOK per gram (24 k rent)</label><div class="num" style="font:600 22px/1.2 'Instrument Sans',system-ui,sans-serif;padding:2px 0" id="nokg">–</div><div class="src">1 troy unse = 31,1035 g</div></div>
+</div>
+</div>
+
+<style>
+.calc{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.1fr);gap:20px;align-items:stretch}
+.inputs{display:grid;gap:18px;align-content:start}
+.fld>label{display:block;font-weight:600;margin-bottom:6px}
+.chips{display:flex;flex-wrap:wrap;gap:8px}
+.chip{min-height:44px;padding:6px 12px;border-radius:8px;border:1px solid var(--line);background:var(--field);color:var(--ink);font:500 15px/1.15 "Instrument Sans",system-ui,sans-serif;cursor:pointer;text-align:left}
+.chip small{display:block;color:var(--mut);font-size:13px}
+.chip[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.chip[aria-pressed=true] small{color:inherit;opacity:.75}
+.in{display:flex;align-items:center;border:1px solid var(--line);border-radius:8px;background:var(--field)}
+.in input{flex:1;font:600 20px "Instrument Sans",system-ui,sans-serif;border:0;background:transparent;color:var(--ink);padding:10px 12px;min-height:48px;font-variant-numeric:tabular-nums}
+.in span{padding:0 12px;color:var(--mut)}
+.in:focus-within{outline:2px solid var(--gold)}
+.hint{font-size:13px;color:var(--mut);margin-top:4px}
+.res{background:var(--gold);color:#16120a;border-radius:14px;padding:clamp(20px,3vw,32px);display:flex;flex-direction:column;justify-content:space-between;gap:20px;position:relative;overflow:hidden}
+.res svg{position:absolute;right:-30px;bottom:-24px;width:220px;opacity:.22;pointer-events:none}
+.res .lab{font-weight:600}
+.big{font-size:clamp(44px,8vw,76px);font-weight:800;margin:4px 0}
+.break{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 18px;font-size:15px;position:relative}
+.break b{display:block;font-size:19px}
+.pay{position:relative;border-top:1px solid rgba(22,18,10,.25);padding-top:14px}
+.pay input{width:100%;accent-color:#16120a}
+.res button{background:#16120a;color:var(--gold);border-color:#16120a;position:relative;align-self:start}
+@media(max-width:760px){.calc{grid-template-columns:1fr}}
+</style>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs><clipPath id="lens"><circle cx="168" cy="66" r="33"/></clipPath></defs>
+  <symbol id="il-stamp" viewBox="0 0 240 160">
+    <ellipse cx="92" cy="92" rx="56" ry="44" fill="none" class="gs" stroke-width="17"/>
+    <ellipse cx="92" cy="92" rx="56" ry="44" fill="none" stroke="#fff" stroke-opacity=".45" stroke-width="2" stroke-dasharray="60 300"/>
+    <text x="92" y="128" text-anchor="middle" font-size="9" font-weight="700" class="kf">585</text>
+    <circle cx="168" cy="66" r="33" class="ff"/>
+    <g clip-path="url(#lens)"><rect x="120" y="40" width="100" height="52" class="gf"/><text x="168" y="77" text-anchor="middle" font-size="30" font-weight="800" class="kf" font-family="Sofia Sans Condensed,sans-serif">585</text></g>
+    <circle cx="168" cy="66" r="33" fill="none" class="ks" stroke-width="6"/>
+    <line x1="192" y1="90" x2="224" y2="124" class="ks" stroke-width="11" stroke-linecap="round"/>
+  </symbol>
+  <symbol id="il-scale" viewBox="0 0 240 160">
+    <rect x="30" y="104" width="180" height="42" rx="10" class="kf"/>
+    <rect x="82" y="116" width="76" height="20" rx="4" fill="#cfe8c9"/>
+    <text x="120" y="131" text-anchor="middle" font-size="13" font-weight="700" fill="#1d3b1a" font-family="monospace">12,40 g</text>
+    <rect x="44" y="90" width="152" height="12" rx="6" class="mf"/>
+    <g class="gs" fill="none" stroke-width="5">
+      <ellipse cx="70" cy="80" rx="9" ry="6"/><ellipse cx="86" cy="76" rx="9" ry="6"/><ellipse cx="102" cy="74" rx="9" ry="6"/><ellipse cx="118" cy="73" rx="9" ry="6"/><ellipse cx="134" cy="74" rx="9" ry="6"/><ellipse cx="150" cy="77" rx="9" ry="6"/><ellipse cx="166" cy="81" rx="9" ry="6"/>
+    </g>
+    <path d="M118 79 l-10 14 h20 z" class="gf"/>
+  </symbol>
+  <symbol id="il-purity" viewBox="0 0 240 160">
+    <g font-size="12" font-weight="600" text-anchor="middle" class="kf">
+      <rect x="28" y="20" width="36" height="110" rx="5" class="mf"/><rect x="28" y="88.75" width="36" height="41.25" rx="5" class="gf"/><text x="46" y="148">9 k</text>
+      <rect x="82" y="20" width="36" height="110" rx="5" class="mf"/><rect x="82" y="65.65" width="36" height="64.35" rx="5" class="gf"/><text x="100" y="148">14 k</text>
+      <rect x="136" y="20" width="36" height="110" rx="5" class="mf"/><rect x="136" y="47.5" width="36" height="82.5" rx="5" class="gf"/><text x="154" y="148">18 k</text>
+      <rect x="190" y="20" width="36" height="110" rx="5" class="mf"/><rect x="190" y="20.1" width="36" height="109.9" rx="5" class="gf"/><text x="208" y="148">24 k</text>
+    </g>
+  </symbol>
+  <symbol id="il-result" viewBox="0 0 240 160">
+    <path d="M18 120 L38 64 H98 L118 120 Z" class="gf"/><path d="M38 64 H98 L92 76 H44 Z" fill="#fff" opacity=".45"/>
+    <rect x="132" y="56" width="92" height="20" rx="4" class="gf"/><text x="132" y="50" font-size="12" font-weight="600" class="kf">Smelteverdi</text>
+    <rect x="132" y="104" width="70" height="20" rx="4" class="kf"/><text x="132" y="98" font-size="12" font-weight="600" class="kf">Tilbud</text>
+    <line x1="224" y1="98" x2="224" y2="128" class="ks" stroke-width="2" stroke-dasharray="3 3"/>
+  </symbol>
+  <symbol id="il-warn" viewBox="0 0 240 160">
+    <ellipse cx="90" cy="98" rx="46" ry="36" fill="none" class="gs" stroke-width="12"/>
+    <path d="M90 34 l20 16 -20 26 -20 -26 z" fill="#9fd3f0" stroke="#3a7ca5" stroke-width="2"/>
+    <rect x="150" y="40" width="70" height="40" rx="8" class="ff ks" stroke-width="3"/>
+    <text x="185" y="68" text-anchor="middle" font-size="20" font-weight="800" class="kf">GP</text>
+    <line x1="146" y1="96" x2="224" y2="24" stroke="#c8372d" stroke-width="6" stroke-linecap="round"/>
+    <text x="185" y="122" text-anchor="middle" font-size="20" font-weight="800" class="kf">925</text>
+    <line x1="160" y1="128" x2="210" y2="104" stroke="#c8372d" stroke-width="5" stroke-linecap="round"/>
+  </symbol>
+</svg>
+
+<style>
+.gf{fill:var(--gold)}.gs{stroke:var(--gold)}.kf{fill:var(--ink)}.ks{stroke:var(--ink)}.ff{fill:var(--bg)}.mf{fill:var(--line)}
+.guide{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-bottom:24px}
+.gcard{display:flex;gap:10px;align-items:center;text-align:left;background:var(--field);color:var(--ink);border:1px solid var(--line);border-radius:10px;padding:10px 12px;min-height:72px;font:500 15px/1.25 "Instrument Sans",sans-serif;cursor:pointer}
+.gcard svg{width:64px;height:44px;flex:none}
+.gcard b{display:block;font-size:13px;color:var(--mut);font-weight:600}
+.gcard:hover{border-color:var(--gold)}
+.q{min-height:26px;width:26px;padding:0;border-radius:50%;font-size:14px;background:var(--gold);color:#16120a;border:0;vertical-align:1px;margin-left:4px}
+.note{border-radius:8px;padding:10px 12px;margin-bottom:10px;font-size:15px;background:var(--field);border-left:4px solid var(--gold)}
+.note.bad{border-left-color:#c8372d}
+dialog{border:0;border-radius:16px;padding:0;width:min(720px,94vw);background:var(--bg);color:var(--ink);box-shadow:0 20px 60px rgba(0,0,0,.35)}
+dialog::backdrop{background:rgba(10,8,4,.55)}
+.dh{display:flex;justify-content:space-between;align-items:center;padding:14px 18px;border-bottom:1px solid var(--line)}
+.dh h2{margin:0;font-size:26px}
+.steps{display:flex;overflow-x:auto;scroll-snap-type:x mandatory;scrollbar-width:none}
+.steps::-webkit-scrollbar{display:none}
+.step{flex:0 0 100%;scroll-snap-align:start;padding:18px 22px;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.1fr);gap:20px;align-items:center}
+.step svg{width:100%;height:auto;background:var(--field);border-radius:12px}
+.step h3{font:800 28px/1.05 "Sofia Sans Condensed",sans-serif;margin:0 0 8px}
+.step p,.step li{margin:0 0 8px;font-size:16px}
+.step ul{padding-left:18px;margin:0}
+.step .n{color:var(--goldd);font-weight:700;font-size:14px}
+.df{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:12px 18px;border-top:1px solid var(--line)}
+.dots{display:flex;gap:6px}
+.dots button{width:12px;height:12px;min-height:0;padding:0;border-radius:50%;border:0;background:var(--line)}
+.dots button[aria-current=true]{background:var(--gold)}
+@media(max-width:860px){.guide{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:600px){.step{grid-template-columns:1fr;padding:14px 16px}.step svg{max-height:150px}.guide{grid-template-columns:1fr}}
+</style>
+<div class="wrap" style="padding-top:0;padding-bottom:0">
+  <div class="guide" id="guide">
+    <button class="gcard" data-step="0"><svg><use href="#il-stamp"/></svg><span><b>Trinn 1</b>Finn stempelet</span></button>
+    <button class="gcard" data-step="1"><svg><use href="#il-scale"/></svg><span><b>Trinn 2</b>Vei smykket</span></button>
+    <button class="gcard" data-step="2"><svg><use href="#il-purity"/></svg><span><b>Trinn 3</b>Hva betyr karat?</span></button>
+    <button class="gcard" data-step="4"><svg><use href="#il-warn"/></svg><span><b>Viktig</b>Fallgruver</span></button>
+  </div>
+</div>
+
+<dialog id="help" aria-labelledby="hTitle">
+  <div class="dh"><h2 id="hTitle">Slik finner du smelteverdien</h2><button class="ghost" id="hClose" aria-label="Lukk">Lukk</button></div>
+  <div class="steps" id="steps" tabindex="0">
+    <section class="step"><svg><use href="#il-stamp"/></svg><div><div class="n">Trinn 1 av 5</div><h3>Finn stempelet</h3>
+      <p>Gullsmykker har et lite tall eller merke som viser hvor mye gull de inneholder.</p>
+      <ul><li><b>Ring:</b> på innsiden av ringskinnen</li><li><b>Kjede:</b> på låsen eller den lille platen ved låsen</li><li><b>Anheng og øredobber:</b> på baksiden eller på stiften</li></ul>
+      <p>Tallet er lite. Bruk lupe, eller ta et bilde med mobilen og zoom inn. Skriv tallet i stempelfeltet, så velges riktig karat.</p></div></section>
+    <section class="step"><svg><use href="#il-scale"/></svg><div><div class="n">Trinn 2 av 5</div><h3>Vei smykket</h3>
+      <p>Bruk en digital vekt som viser tideler av gram, for eksempel en kjøkkenvekt eller brevvekt.</p>
+      <ul><li>Sett en liten skål på vekten og trykk null (tara)</li><li>Legg smykket i skålen og les av gram</li><li>Vei flere smykker hver for seg hvis de har ulik karat</li></ul>
+      <p>En vanlig kjøkkenvekt med hele gram blir unøyaktig for små smykker.</p></div></section>
+    <section class="step"><svg><use href="#il-purity"/></svg><div><div class="n">Trinn 3 av 5</div><h3>Karat er gullandelen</h3>
+      <p>Smykkegull er en blanding av gull og andre metaller som sølv og kobber. Det gjør det sterkere. Bare gullet har smelteverdi.</p>
+      <ul><li><b>375 / 9 k</b> – 37,5 % gull</li><li><b>585 / 14 k</b> – 58,5 % gull, vanligst i Norge</li><li><b>750 / 18 k</b> – 75 % gull</li><li><b>999 / 24 k</b> – tilnærmet rent gull</li></ul></div></section>
+    <section class="step"><svg><use href="#il-result"/></svg><div><div class="n">Trinn 4 av 5</div><h3>Les resultatet</h3>
+      <p><b>Smelteverdien</b> er hva gullet i smykket er verdt til dagens gullpris, regnet om til kroner.</p>
+      <p>Den som kjøper gullet ditt, må dekke smelting, raffinering og egen fortjeneste. Derfor får du som regel tilbud under smelteverdi. Bruk glidebryteren for å se hva en gitt prosent betyr, og sammenlign flere tilbud.</p>
+      <p>Gamle eller designede smykker kan være verdt mer enn smelteverdien som brukt smykke.</p></div></section>
+    <section class="step"><svg><use href="#il-warn"/></svg><div><div class="n">Trinn 5 av 5</div><h3>Fallgruver</h3>
+      <ul><li><b>Forgylt er ikke gull:</b> GP, GF, HGE, RGP, Doublé og «gold filled» betyr et tynt gullbelegg. Smelteverdien er nesten null.</li>
+      <li><b>925, 830 og 800 er sølv</b>, ikke gull.</li>
+      <li><b>Steiner teller ikke.</b> De øker vekten uten å øke gullverdien. Trekk fra omtrentlig steinvekt.</li>
+      <li><b>Uten stempel?</b> Få smykket testet hos en gullsmed før du selger.</li></ul></div></section>
+  </div>
+  <div class="df"><button class="ghost" id="hPrev">Forrige</button><div class="dots" id="dots"></div><button id="hNext">Neste</button></div>
+</dialog>
+
+<div class="wrap" style="padding-top:0">
+<div class="calc">
+  <div class="inputs">
+    <div class="fld">
+      <label id="kLab">Karat / stempel <button class="q" data-step="0" aria-label="Hjelp: finn stempelet">?</button></label>
+      <div class="in" style="margin-bottom:10px"><input id="stamp" style="font-size:16px;font-weight:500" placeholder="Skriv stempelet du ser, f.eks. 585 eller 18K" autocomplete="off"></div>
+      <div class="note" id="stampMsg" hidden></div>
+      <div class="chips" id="chips" role="group" aria-labelledby="kLab"></div>
+      <div class="hint">Stempelet i smykket (f.eks. 585) angir promille gull. Beregningen bruker stempelverdien.</div>
+    </div>
+    <div class="fld">
+      <label for="g">Vekt <button class="q" data-step="1" aria-label="Hjelp: slik veier du">?</button></label>
+      <div class="in"><input id="g" inputmode="decimal" value="10"><span>gram</span></div>
+      <div class="hint">Veie uten steiner om mulig – steiner har ingen smelteverdi.</div>
+    </div>
+    <div class="fld">
+      <label for="name">Navn på smykket (valgfritt)</label>
+      <div class="in"><input id="name" style="font-size:16px;font-weight:500" placeholder="F.eks. halskjede"></div>
+    </div>
+  </div>
+
+  <div class="res" aria-live="polite">
+    <svg viewBox="0 0 200 120" aria-hidden="true"><path d="M30 100 L55 30 H145 L170 100 Z" fill="#16120a"/><path d="M55 30 H145 L135 45 H65 Z" fill="#fff" opacity=".5"/></svg>
+    <div>
+      <div class="lab">Smelteverdi</div>
+      <div class="big num" id="val">–</div>
+      <div id="desc" style="position:relative">–</div>
+    </div>
+    <div class="break">
+      <div>Rent gull<b class="num" id="pure">–</b></div>
+      <div>Pris per gram smykke<b class="num" id="perg">–</b></div>
+      <div>Verdi i USD<b class="num" id="usd">–</b></div>
+      <div>Finhet<b class="num" id="fin">–</b></div>
+    </div>
+    <div class="pay">
+      <label for="pct" style="font-weight:600">Mulig innløsningspris ved <span id="pctv">85</span> % av smelteverdi: <span class="num" id="payv">–</span></label>
+      <input type="range" id="pct" min="50" max="100" step="1" value="85">
+      <div style="font-size:13px">Oppkjøpere betaler vanligvis under smelteverdi. Justér prosenten etter tilbudet du får.</div>
+    </div>
+    <button id="add">Legg til i listen</button>
+  </div>
+</div>
+</div>
+
+<style>
+.list h2{font-size:28px;margin:0 0 10px}
+table{width:100%;border-collapse:collapse}
+th,td{padding:10px 8px;border-bottom:1px solid var(--line);text-align:left}
+th{font-size:13px;color:var(--mut);font-weight:600}
+td.r,th.r{text-align:right}
+tfoot td{font-weight:700;border-bottom:0;font-size:18px}
+.x{min-height:36px;padding:0 10px;background:transparent;color:var(--mut);border:1px solid var(--line);font-size:13px}
+.empty{color:var(--mut);padding:14px 0}
+@media(max-width:600px){table{font-size:14px}.stack thead{display:none}.stack tbody tr{display:grid;padding-block:10px;border-bottom:1px solid var(--line)}.stack tbody td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack tbody td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;color:var(--mut)}.stack tfoot td{padding-inline:0}}
+</style>
+<div class="wrap list" style="padding-top:8px">
+  <h2>Smykkeliste</h2>
+  <div id="list"></div>
+  <p class="hint" style="margin-top:18px">Smelteverdi = vekt × finhet × (USD per unse ÷ 31,1035) × USD/NOK. Verdien gjelder kun gullinnholdet, ikke håndverk, merke eller steiner. Kursene oppdateres automatisk når siden åpnes; feltene kan også overstyres manuelt.</p>
+</div>
+
+<script>
+{
+const OZ=31.1034768;
+const K=[["8 k","333",333],["9 k","375",375],["10 k","417",417],["14 k","585",585],["18 k","750",750],["20 k","833",833],["21 k","875",875],["22 k","916",916],["24 k","999",999]];
+const $=id=>document.getElementById(id);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const nf=(v,d=0)=>v.toLocaleString("nb-NO",{minimumFractionDigits:d,maximumFractionDigits:d});
+const num=s=>parseFloat(String(s).replace(/\s/g,"").replace(",","."));
+let kar=3, items=[];
+try{items=JSON.parse(localStorage.getItem("smv-items")||"[]");kar=+(localStorage.getItem("smv-k")??3)}catch(e){}
+
+$("chips").innerHTML=K.map((k,i)=>`<button class="chip" data-i="${i}" aria-pressed="${i===kar}">${k[0]}<small>${k[1]}</small></button>`).join("");
+$("chips").addEventListener("click",e=>{const b=e.target.closest(".chip");if(!b)return;kar=+b.dataset.i;
+  document.querySelectorAll(".chip").forEach(c=>c.setAttribute("aria-pressed",c===b));try{localStorage.setItem("smv-k",kar)}catch(e){}calc()});
+
+function calc(){
+  const xau=num($("xau").value),fx=num($("fx").value),g=num($("g").value),f=K[kar][2]/1000;
+  const nokg=xau/OZ*fx;
+  $("nokg").textContent=isFinite(nokg)?nf(nokg,2)+" kr":"–";
+  if(!(isFinite(nokg)&&g>0)){["val","pure","perg","usd","payv"].forEach(i=>$(i).textContent="–");$("desc").textContent="Legg inn vekt og kurser";return null}
+  const pure=g*f,v=pure*nokg,p=+$("pct").value;
+  $("val").textContent=nf(v)+" kr";
+  $("desc").textContent=`${nf(g,2)} g ${K[kar][0]} (${K[kar][1]})`;
+  $("pure").textContent=nf(pure,2)+" g";
+  $("perg").textContent=nf(nokg*f,2)+" kr";
+  $("usd").textContent="$ "+nf(pure/OZ*xau,0);
+  $("fin").textContent=nf(f*100,1)+" %";
+  $("pctv").textContent=p;$("payv").textContent=nf(v*p/100)+" kr";
+  return {g,f,lbl:K[kar][0]+" ("+K[kar][1]+")",pure};
+}
+function renderList(){
+  const xau=num($("xau").value),fx=num($("fx").value),nokg=xau/OZ*fx;
+  if(!items.length){$("list").innerHTML='<p class="empty">Ingen smykker lagt til ennå. Regn ut et smykke og trykk «Legg til i listen» for å summere flere.</p>';return}
+  let tg=0,tv=0;
+  const rows=items.map((it,i)=>{const v=it.g*it.f*nokg;tg+=it.g;tv+=v;
+    return `<tr><td>${esc(it.name||"Smykke "+(i+1))}</td><td>${esc(it.lbl)}</td><td class="r num">${nf(it.g,2)} g</td><td class="r num">${nf(v)} kr</td><td class="r"><button class="x" data-del="${i}">Fjern</button></td></tr>`}).join("");
+  $("list").innerHTML=`<table class="stack"><thead><tr><th>Smykke</th><th>Karat</th><th class="r">Vekt</th><th class="r">Smelteverdi</th><th></th></tr></thead><tbody>${rows}</tbody>
+  <tfoot><tr><td colspan="2">Sum</td><td class="r num">${nf(tg,2)} g</td><td class="r num">${nf(tv)} kr</td><td class="r"><button class="x" id="clr">Tøm</button></td></tr></tfoot></table>`;
+  document.querySelectorAll(".stack tbody td").forEach(c=>{c.dataset.l=["Smykke","Karat","Vekt","Verdi",""][c.cellIndex]});
+}
+const save=()=>{try{localStorage.setItem("smv-items",JSON.stringify(items))}catch(e){}};
+$("list").addEventListener("click",e=>{const d=e.target.dataset.del;if(d!==undefined){items.splice(+d,1);save();renderList()}if(e.target.id==="clr"){items=[];save();renderList()}});
+$("add").addEventListener("click",()=>{const r=calc();if(!r)return;items.push({name:$("name").value.trim(),g:r.g,f:r.f,lbl:r.lbl});$("name").value="";save();renderList()});
+["xau","fx","g","pct"].forEach(id=>$(id).addEventListener("input",()=>{calc();renderList()}));
+
+async function get(url,pick){const c=new AbortController();const t=setTimeout(()=>c.abort(),7000);
+  try{const r=await fetch(url,{signal:c.signal});if(!r.ok)throw 0;const v=pick(await r.json());if(!(v>0))throw 0;return v}finally{clearTimeout(t)}}
+async function first(list){for(const [u,p,n] of list){try{return [await get(u,p),n]}catch(e){}}return null}
+async function load(){
+  $("dot").className="dot";$("stat").textContent="Henter kurser …";
+  const [gold,fx]=await Promise.all([
+    first([["https://api.gold-api.com/price/XAU",j=>j.price,"gold-api.com"],["https://data-asg.goldprice.org/dbXRates/USD",j=>j.items[0].xauPrice,"goldprice.org"]]),
+    first([["https://api.frankfurter.dev/v1/latest?from=USD&to=NOK",j=>j.rates.NOK,"ECB via Frankfurter"],["https://open.er-api.com/v6/latest/USD",j=>j.rates.NOK,"open.er-api.com"]])]);
+  const now=new Date().toLocaleTimeString("nb-NO",{hour:"2-digit",minute:"2-digit"});
+  if(gold){$("xau").value=gold[0].toFixed(2);$("xauSrc").textContent="Live: "+gold[1]+" kl. "+now}
+  if(fx){$("fx").value=fx[0].toFixed(4);$("fxSrc").textContent="Live: "+fx[1]+" kl. "+now}
+  const ok=gold&&fx;$("dot").className="dot "+(ok?"ok":"warn");
+  $("stat").textContent=ok?"Kurser oppdatert "+now:(gold||fx?"Delvis oppdatert – sjekk feltene":"Fikk ikke hentet kurser – bruker reserveverdier, kan endres manuelt");
+  calc();renderList();
+}
+function pickK(i){kar=i;document.querySelectorAll(".chip").forEach((c,j)=>c.setAttribute("aria-pressed",j===i));try{localStorage.setItem("smv-k",kar)}catch(e){}calc()}
+function stamp(){
+  const raw=$("stamp").value,s=raw.toUpperCase().replace(/\s+/g,""),m=$("stampMsg");
+  const say=(t,bad)=>{m.hidden=!t;m.textContent=t;m.className="note"+(bad?" bad":"")};
+  if(!s)return say("");
+  if(/GP|GF|HGE|HGP|RGP|RGF|DOUBL|PLATED|FILLED|VERMEIL|FORGYLT/.test(s))return say("Dette stempelet betyr forgylt – bare et tynt gullbelegg. Smelteverdien er nesten null.",true);
+  if(/STERLING|STER|^925$|^830$|^800$|925S|830S/.test(s))return say("Dette er et sølvstempel, ikke gull. Kalkulatoren gjelder bare gull.",true);
+  if(/PT|PLAT|PD|PALL|^950$/.test(s))return say("Dette ser ut som platina eller palladium. Kalkulatoren gjelder bare gull.",true);
+  let km=s.match(/(\d{1,2})(K|KT|CT|KARAT)/);
+  if(km){const i=K.findIndex(k=>parseInt(k[0])===+km[1]);if(i>=0){pickK(i);return say(`${km[1]} karat valgt (${K[i][1]} – ${nf(K[i][2]/10,1)} % gull).`)}return say("Ukjent karat. Velg nærmeste verdi under, eller spør en gullsmed.",true)}
+  let mm=s.match(/(\d{3,4})/);
+  if(mm){let v=+mm[1];if(v===1000||v===990||v===9999)v=999;
+    const map={583:585,416:417,917:916,958:916};v=map[v]||v;
+    const i=K.findIndex(k=>k[2]===v);
+    if(i>=0){pickK(i);return say(`${K[i][0]} valgt – stempel ${K[i][1]} betyr ${nf(K[i][2]/10,1)} % gull.`)}
+    return say("Fant ikke dette stempelet i listen. Sjekk tallet med lupe, eller velg nærmeste karat under.",true)}
+  say("Skriv tallet eller karaten du ser i stempelet, for eksempel 585 eller 14K.");
+}
+$("stamp").addEventListener("input",stamp);
+
+const dlg=$("help"),steps=$("steps"),N=steps.children.length;
+$("dots").innerHTML=Array.from({length:N},(_,i)=>`<button aria-label="Trinn ${i+1}" data-i="${i}"></button>`).join("");
+const cur=()=>Math.round(steps.scrollLeft/Math.max(1,steps.clientWidth));
+const go=i=>{i=Math.max(0,Math.min(N-1,i));steps.scrollTo({left:i*steps.clientWidth,behavior:matchMedia("(prefers-reduced-motion:reduce)").matches?"auto":"smooth"})};
+function mark(){const c=cur();document.querySelectorAll("#dots button").forEach((b,i)=>b.setAttribute("aria-current",i===c));
+  $("hPrev").disabled=c===0;$("hNext").textContent=c===N-1?"Ferdig":"Neste"}
+steps.addEventListener("scroll",()=>requestAnimationFrame(mark));
+function openHelp(i){if(dlg.showModal)dlg.showModal();else dlg.setAttribute("open","");requestAnimationFrame(()=>{steps.scrollLeft=i*steps.clientWidth;mark()})}
+const closeHelp=()=>{dlg.close?dlg.close():dlg.removeAttribute("open")};
+document.addEventListener("click",e=>{const b=e.target.closest("[data-step]");if(b){e.preventDefault();openHelp(+b.dataset.step)}});
+$("helpBtn").addEventListener("click",()=>openHelp(0));
+$("hClose").addEventListener("click",closeHelp);
+$("hPrev").addEventListener("click",()=>go(cur()-1));
+$("hNext").addEventListener("click",()=>cur()===N-1?closeHelp():go(cur()+1));
+$("dots").addEventListener("click",e=>{if(e.target.dataset.i)go(+e.target.dataset.i)});
+dlg.addEventListener("keydown",e=>{if(e.key==="ArrowRight"){e.preventDefault();go(cur()+1)}if(e.key==="ArrowLeft"){e.preventDefault();go(cur()-1)}});
+dlg.addEventListener("click",e=>{if(e.target===dlg)closeHelp()});
+try{if(!localStorage.getItem("smv-seen")){localStorage.setItem("smv-seen","1");setTimeout(()=>openHelp(0),600)}}catch(e){}
+
+$("refresh").addEventListener("click",load);
+calc();renderList();load();
+}
+</script>
+</body>
+</html>

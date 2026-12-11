@@ -15,7 +15,7 @@ from typing import Any, Dict, Optional, Tuple
 
 import pandas as pd
 import requests
-from flask import Blueprint, request, render_template, Response, jsonify, redirect, url_for
+from flask import Blueprint, request, render_template, Response, jsonify, redirect, url_for, send_from_directory
 from mapbox_vector_tile import decode as mvt_decode
 from metno_locationforecast import Place
 
@@ -151,6 +151,21 @@ class _CacheEntry:
 
 
 _STATS_CACHE: Dict[tuple, _CacheEntry] = {}
+
+
+# =========================
+# GULL – smeltekalkulator (blirdetfint.no/gull)
+# =========================
+# Midlertidig: én statisk side som henter gullpris og USD/NOK i nettleseren.
+# Den har noindex og havner derfor ikke i sitemap eller søk.
+_GULL_DIR = Path(__file__).resolve().parent.parent / "static" / "gull"
+
+
+@ver.get("/gull")
+def gull_smelteverdi():
+    resp = send_from_directory(_GULL_DIR, "index.html", max_age=300)
+    resp.headers["X-Robots-Tag"] = "noindex"
+    return resp
 
 
 # =========================
