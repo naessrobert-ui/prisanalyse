@@ -7,19 +7,25 @@ mellomlagres, så kildene får ett kall per TTL uansett trafikk.
 
 Kilder, i prioritert rekkefølge:
   gull:   gold-api.com, goldprice.org
-  valuta: Norges Bank (offisiell dagskurs), Frankfurter (ECB)
+  valuta: Open Exchange Rates (timekurs, krever OXR_APP_ID),
+          Norges Bank (offisiell dagskurs), Frankfurter (ECB)
+
+Open Exchange Rates sin gratisplan gir 1 000 kall i måneden. Med én
+henting i timen per prosess blir det rundt 744 i en måned med 31 dager.
 """
 
 from __future__ import annotations
 
+import os
 import threading
 import time
+from datetime import datetime, timezone
 from typing import Any, Callable, Optional
 
 import requests
 
 GULL_TTL = 300        # gullprisen endrer seg gjennom dagen
-VALUTA_TTL = 3600     # Norges Bank publiserer én kurs per virkedag
+VALUTA_TTL = 3600     # timekurs fra Open Exchange Rates; Norges Bank er dagskurs
 
 _TIMEOUT = 6
 _HEADERS = {"User-Agent": "blirdetfint.no smeltekalkulator", "Accept": "application/json"}
@@ -28,6 +34,7 @@ NORGES_BANK_URL = (
     "https://data.norges-bank.no/api/data/EXR/B.USD.NOK.SP"
     "?format=sdmx-json&lastNObservations=1&locale=no"
 )
+OXR_URL = "https://openexchangerates.org/api/latest.json?app_id={app_id}&symbols=NOK"
 FRANKFURTER_URL = "https://api.frankfurter.dev/v1/latest?from=USD&to=NOK"
 GOLD_API_URL = "https://api.gold-api.com/price/XAU"
 GOLDPRICE_URL = "https://data-asg.goldprice.org/dbXRates/USD"
@@ -70,6 +77,22 @@ def _goldprice() -> Optional[dict]:
 
 
 # -- valuta ---------------------------------------------------------------
+def _oxr() -> Optional[dict]:
+    app_id = (os.environ.get("OXR_APP_ID") or "").strip()
+    if not app_id:
+        return None
+    j = hent_json(OXR_URL.format(app_id=app_id))
+    kurs = _tall((j.get("rates") or {}).get("NOK"), 3, 30)
+    if kurs is None:
+        return None
+    tid = None
+    try:
+        tid = datetime.fromtimestamp(int(j["timestamp"]), tz=timezone.utc).isoformat()
+    except (KeyError, TypeError, ValueError, OverflowError, OSError):
+        pass
+    return {"usdnok": kurs, "kilde": "Open Exchange Rates", "dato": tid[:10] if tid else None, "tid": tid}
+
+
 def _norges_bank() -> Optional[dict]:
     """SDMX-JSON: dataSets[0].series -> observations, dato i structure."""
     j = hent_json(NORGES_BANK_URL)
@@ -129,7 +152,7 @@ def _mellomlagret(navn: str, ttl: int, kilder: list[Callable[[], Optional[dict]]
 def hent_kurser() -> dict:
     return {
         "gull": _mellomlagret("gull", GULL_TTL, [_gold_api, _goldprice]),
-        "valuta": _mellomlagret("valuta", VALUTA_TTL, [_norges_bank, _frankfurter]),
+        "valuta": _mellomlagret("valuta", VALUTA_TTL, [_oxr, _norges_bank, _frankfurter]),
     }
 
 
