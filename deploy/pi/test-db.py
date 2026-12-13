@@ -30,9 +30,9 @@ def test():
     with psycopg.connect(dsn) as conn:
         assert conn.execute("SHOW transaction_read_only").fetchone()[0] == "on"
         row = conn.execute("""
-            SELECT r.orgnr, r.accounting_year, r.revenue, r.fetched_at
+            SELECT r.orgnr, r.regnskapsaar, r.sum_driftsinntekter, r.fetched_at
             FROM regnskap_siste r JOIN entity e ON e.orgnr = r.orgnr
-            WHERE r.fetched_at IS NOT NULL AND r.accounting_year IS NOT NULL
+            WHERE r.fetched_at IS NOT NULL AND r.regnskapsaar IS NOT NULL
             ORDER BY r.fetched_at DESC LIMIT 1
         """).fetchone()
     if not row or not str(row[0]).isdigit():
