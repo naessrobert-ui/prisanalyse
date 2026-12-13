@@ -50,8 +50,8 @@ small{color:#4a667f;font-size:12px}
 <div id="map"></div>
 <aside>
 <div class="line"><h2 id="title">Mest nedbør</h2><button id="reset">Vis hele kartet</button></div>
-<p>Større og mørkere sirkler betyr mer nedbør. Zoom inn for å se flere tall i mm.</p>
-<input type="search" id="search" aria-label="Søk etter stasjon" placeholder="Søk etter stasjon">
+<p>Større og mørkere sirkler betyr mer nedbør. Listen følger kartet når du zoomer eller flytter det.</p>
+<input type="search" id="search" aria-label="Søk etter stasjon" placeholder="Søk i kartutsnittet">
 <div class="line"><strong id="total"></strong><strong>mm</strong></div>
 <div id="list"></div>
 <button id="more" hidden>Vis flere</button>
@@ -65,12 +65,12 @@ const map=L.map('map',{preferCanvas:true,zoomSnap:0.25}).fitBounds([[57.7,4.5],[
 L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'}).addTo(map);
 const layer=L.layerGroup().addTo(map);
 const labels=L.DomUtil.create('div','',map.getContainer());labels.id='labels';
-const fmt=n=>n.toLocaleString('nb-NO',{maximumFractionDigits:1});
-let rows=[],shown=[],limit=50,version=0,peak=1,frame=0,loaded=0,failed=[],goal=0;
+const fmt=n=>n.toLocaleString('nb-NO',{maximumFractionDigits:n>10?0:1});
+let rows=[],ranked=[],shown=[],limit=50,version=0,peak=1,frame=0,loaded=0,failed=[],goal=0;
 const cache=new Map(),selected=new Map();
 let abort;
 function reset(){
-  if(shown.length)map.fitBounds(shown.map(s=>[s.lat,s.lon]),{padding:[28,28],maxZoom:10,animate:false});
+  if(ranked.length)map.fitBounds(ranked.map(s=>[s.lat,s.lon]),{padding:[28,28],maxZoom:10,animate:false});
   else map.fitBounds([[57.7,4.5],[71.3,31.2]]);
 }
 function numbers(){
@@ -86,7 +86,12 @@ function numbers(){
     tag.style.left=p.x+'px';tag.style.top=p.y+'px';tag.textContent=fmt(s.value);
   }
 }
-map.on('movestart zoomstart',()=>labels.replaceChildren());map.on('moveend zoomend resize',numbers);
+map.on('movestart zoomstart',()=>labels.replaceChildren());
+map.on('moveend',()=>{
+  limit=50;
+  $('list').scrollTop=0;
+  updateViewport();
+});
 function popup(s){
   const box=document.createElement('div'),name=document.createElement('strong');
   name.textContent=s.name;box.append(name);
@@ -125,21 +130,36 @@ function list(){
     const value=document.createElement('b');value.textContent=fmt(s.value)+(s.count<s.expected?'*':'');
     row.append(c,b,value);root.append(row);
   }
+  if(!shown.length&&ranked.length)root.textContent='Ingen treff her. Zoom ut eller velg «Vis hele kartet».';
   $('more').hidden=shown.length<=limit;
-  $('total').textContent=shown.length+' stasjoner';
+  $('total').textContent=shown.length+(shown.length===1?' stasjon':' stasjoner')+' i kartutsnittet';
 }
 function draw(fit=false){
   const asc=$('rank').value==='min',q=$('search').value.toLowerCase().trim();
   $('title').textContent=asc?'Minst nedbør':'Mest nedbør';
   const unique=new Map(rows.map(s=>[s.baseId,s]));
-  shown=[...unique.values()].filter(s=>s.name.toLowerCase().includes(q)).sort((a,b)=>(asc?1:-1)*(a.value-b.value)||a.name.localeCompare(b.name,'nb')).slice(0,Number($('top').value)||undefined);
-  peak=shown.reduce((v,s)=>Math.max(v,s.value),0)||1;
+  ranked=[...unique.values()].filter(s=>s.name.toLowerCase().includes(q)).sort((a,b)=>(asc?1:-1)*(a.value-b.value)||a.name.localeCompare(b.name,'nb'));
   layer.clearLayers();
+  for(const s of ranked) s.marker=null;
+  if(fit)reset();
+  updateViewport();
+}
+function updateViewport(){
+  const bounds=map.getBounds();
+  const previous=shown;
+  shown=ranked.filter(s=>bounds.contains([s.lat,s.lon])).slice(0,Number($('top').value)||undefined);
+  const visible=new Set(shown);
+  for(const s of previous){
+    if(!visible.has(s)&&s.marker)layer.removeLayer(s.marker);
+  }
+  peak=shown.reduce((v,s)=>Math.max(v,s.value),0)||1;
   for(const s of shown){
     const f=s.value/peak;
-    s.marker=L.circleMarker([s.lat,s.lon],{radius:s.value?18*Math.sqrt(f):3,color:'#1d5386',weight:1,fillOpacity:.83,fillColor:s.value?'hsl(207,85%,'+(92-55*Math.sqrt(f))+'%)':'white'}).bindPopup(()=>popup(s)).addTo(layer);
+    const style={radius:s.value?18*Math.sqrt(f):3,color:'#1d5386',weight:1,fillOpacity:.83,fillColor:s.value?'hsl(207,85%,'+(92-55*Math.sqrt(f))+'%)':'white'};
+    if(!s.marker)s.marker=L.circleMarker([s.lat,s.lon],style).bindPopup(()=>popup(s));
+    else s.marker.setStyle(style).setRadius(style.radius);
+    if(!layer.hasLayer(s.marker))s.marker.addTo(layer);
   }
-  if(fit)reset();
   numbers();list();updateCurve();
 }
 function progress(){
@@ -147,12 +167,12 @@ function progress(){
   if(failed.length)$('status').textContent+=' · Mangler '+failed.join(', ');
   if(loaded===goal&&rows.length)$('status').textContent+=' · Tettliggende tall vises etter valgt rekkefølge.';
 }
-async function load(){
+async function load(fit=false){
   const ticket=++version;
   if(abort)abort.abort();abort=new AbortController();
   const queue=$('county').value==='ALL'?[...counties]:[$('county').value];
   const mode=$('mode').value,date=$('dateLabel').hidden?'':$('date').value;
-  rows=[];goal=queue.length;loaded=0;failed=[];limit=50;$('search').value='';draw(true);progress();
+  rows=[];goal=queue.length;loaded=0;failed=[];limit=50;$('search').value='';draw(fit);progress();
   async function worker(){
     while(queue.length&&ticket===version){
       const county=queue.shift(),key=new URLSearchParams({county,mode,date}).toString();
@@ -170,16 +190,16 @@ async function load(){
         for(const s of hit.data)rows.push({...s,name:s.name||s.baseId});
       }catch(e){if(ticket!==version)return;failed.push(county)}
       loaded++;progress();
-      cancelAnimationFrame(frame);frame=requestAnimationFrame(()=>draw(goal===1));
+      cancelAnimationFrame(frame);frame=requestAnimationFrame(()=>draw(fit&&goal===1));
     }
   }
   await Promise.all([worker(),worker(),worker()]);
 }
-$('reset').onclick=reset;
+$('reset').onclick=()=>{$('search').value='';limit=50;draw(true)};
 $('more').onclick=()=>{limit+=50;list()};
 $('controls').onsubmit=e=>{e.preventDefault();cache.clear();load()};
 $('mode').onchange=()=>{$('dateLabel').hidden=!['day','mtd','ytd'].includes($('mode').value);load()};
-$('county').onchange=load;$('date').onchange=()=>{if($('date').validity.valid)load()};
+$('county').onchange=()=>load(true);$('date').onchange=()=>{if($('date').validity.valid)load()};
 $('rank').onchange=$('top').onchange=()=>{limit=50;draw()};
 $('search').oninput=()=>{limit=50;draw()};
 load();
