@@ -85,6 +85,66 @@ def arkiv(df, dag):
     return ut, fasit, fakta
 
 
+def nyheter(sider):
+    """Velg ulike vinkler på varsel, observasjoner og ukesutsikter."""
+    saker = []
+    brukt = set()
+    for k in ("neste", "sist", "uke"):
+        if k not in sider:
+            continue
+        p, _, tekst, tid = sider[k]
+        frem = k != "sist"
+        def verdi(felt):
+            return (p.get(felt) or {}).get("v", 0)
+        valg = []
+        if verdi("vind") >= 30:
+            valg.append("vind")
+        if verdi("vaat") >= (100 if k == "uke" else 40):
+            valg.append("vaat")
+        if k == "neste" and p.get("varm") and p.get("kald") and verdi("varm")-verdi("kald") >= 15:
+            valg.append("kald")
+        valg += {"neste": ["sol", "varm", "vaat"], "sist": ["vaat", "vind", "kald"],
+                 "uke": ["sol", "sno", "varm"]}[k] + list(FELT)
+        kandidater = [i for i in valg if p.get(i) and (i in ("varm", "kald") or verdi(i)>0)]
+        if not kandidater:
+            continue
+        felt = next((i for i in kandidater if i not in brukt), kandidater[0])
+        brukt.add(felt)
+        x = p[felt]
+        sted = x["sted"]
+        navn, enhet = FELT[felt]
+        if x.get("nysno"):
+            navn = "Mest nysnø"
+        v = tall(x["v"])
+        verb = "kan få" if frem else "fikk"
+        title = {
+            "varm": f"Varmest i {sted} med {v} grader",
+            "kald": f"Ned i {v} grader i {sted}",
+            "vind": f"Vindkast på {v} m/s i {sted}",
+            "vaat": f"{sted} {verb} {v} mm nedbør",
+            "sol": f"{sted} {verb} {v} timer med sol",
+            "sno": f"{sted} kan få {v} cm nysnø" if frem else f"{v} cm snø på bakken i {sted}",
+        }[felt]
+        rader = [(sted, x["v"])] + [(t[0], t[1]) for t in x.get("topp", [])]
+        intro = p.get("lead", "")
+        if felt == "kald" and k == "neste" and p.get("varm") and verdi("varm")-verdi("kald") >= 15:
+            title = f"{tall(verdi('varm')-verdi('kald'))} graders forskjell mellom {sted} og {p['varm']['sted']}"
+            intro = (f"Mens temperaturen kan synke til {v} grader i {sted}, "
+                     f"kan den nå {tall(verdi('varm'))} grader i {p['varm']['sted']} de neste 24 timene.")
+            tekst = " ".join(tekst.split(". ")[2:]) or p.get("lead", "")
+        elif len(rader) > 1:
+            intro = (f"{sted} ligger øverst på listen for «{navn.lower()}». "
+                     f"På neste plass følger {rader[1][0]} med {tall(rader[1][1])} {enhet}.")
+        if felt=="sol" and frem:
+            tekst = "Soltimene er beregnet fra varslet skydekke. " + tekst
+        dato = p.get("datoer", {}).get(felt, "")
+        saker.append(dict(id="sak-"+k, type=felt, period=k, title=title, intro=intro,
+                          label=PERIODER[k], time=tid, heading=navn+" "+dato,
+                          text=tekst, rows=rader, unit=enhet, note=p.get("lead",""),
+                          source="Yr" if frem else "Frost"))
+    return saker
+
+
 def vis():
     from scripts import klima_norge, historikk
     naa = datetime.now(OSLO)
@@ -108,7 +168,7 @@ def vis():
         if alder > dict(neste=4, uke=6, sist=12, mnd=24, aar=48)[k]*3600:
             continue
         sider[k] = (p, *sak(k, p), datetime.fromtimestamp(ts, OSLO).strftime("%d.%m kl. %H.%M"))
-    svar = make_response(render_template("ver/vaeravis.html", sider=sider, felt=FELT,
+    svar = make_response(render_template("ver/vaeravis.html", sider=sider, saker=nyheter(sider), felt=FELT,
         perioder=PERIODER, tall=tall, dag=dag, igaar=dag-timedelta(days=1),
         maal=dag+timedelta(days=1 if naa.hour < 21 else 2), fasit=fasit,
         historie=historiske, fakta=fakta, avvik=data.get("uvanlig", []) if "mnd" in sider else []))
