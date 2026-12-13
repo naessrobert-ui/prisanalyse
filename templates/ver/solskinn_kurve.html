@@ -1,0 +1,207 @@
+<!doctype html>
+<html lang="nb">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Akkumulerte soltimer i Norge</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f3f6fa;color:#152e45;font:15px/1.45 system-ui,sans-serif}
+main{max-width:1150px;margin:24px auto;padding:0 16px}
+a{color:#195485;text-decoration:none;font-weight:600}
+article{margin-top:14px;background:white;border-radius:20px;padding:clamp(14px,3vw,32px);box-shadow:0 12px 40px #1439530c}
+h1{font-size:clamp(23px,4vw,34px);letter-spacing:-.04em;margin:0}
+p{margin:5px 0 16px;color:#50657a}
+form,#keys,#choices{display:flex;gap:10px;flex-wrap:wrap;align-items:end}
+label{font-size:13px;font-weight:600}
+input,button,summary{font:inherit;color:inherit;cursor:pointer}
+input[type=date],button,summary{display:block;background:#fff;border:1px solid #c7d3df;border-radius:10px;padding:9px 12px;font-size:14px;height:42px}
+button,summary{font-weight:600}
+button:hover,summary:hover{background:#edf4fa}
+button[type=submit]{background:#154a76;color:white;border:0;padding-inline:21px}
+details{margin:14px 0}
+summary{display:inline-block;background:#f3f7fb;border:none}
+#choices{padding:12px 0;max-height:220px;overflow:auto}
+#choices label{display:flex;align-items:center;gap:4px;width:240px}
+#keys{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));margin:12px 0}
+.key{background:#f6f8fb;border-top:4px solid var(--ink);padding:10px;border-radius:8px;font-size:13px;overflow-wrap:anywhere}
+.key b{display:block;font-size:21px;font-variant-numeric:tabular-nums;color:var(--ink)}
+small{color:#50657a;font-size:13px}
+#chart{display:block;width:100%;height:clamp(310px,44vh,510px);touch-action:pan-y}
+#status{font-weight:650;margin-top:12px}
+#cursor{font-size:14px;color:#395873;min-height:23px}
+[hidden]{display:none!important}
+@media(max-width:540px){main{padding:0 6px;margin:12px auto}#keys{grid-template-columns:1fr 1fr;gap:6px}form label{width:calc(50% - 5px)}input[type=date]{width:100%;min-width:0;padding:6px}.key{font-size:12px}.key b{font-size:18px}}
+</style>
+</head>
+<body>
+<main>
+<a href="solskinn">← Til solkartet</a>
+<article>
+<h1>Akkumulerte soltimer</h1>
+<p>Sammenlign hvor mange timer solen har skint fra og med første dag i perioden.</p>
+<form id="dates">
+<label>Fra og med<input type="date" id="start" value="{{ start }}" max="{{ today }}" required></label>
+<label>Til og med<input type="date" id="end" value="{{ today }}" max="{{ today }}" required></label>
+<button type="submit">Vis periode</button>
+<button type="button" id="year">Hittil i år</button>
+</form>
+<div id="status" role="status"></div>
+<section hidden id="result">
+<details id="picker"><summary>Velg stasjoner ▾</summary><div id="choices"></div></details>
+<div id="keys"></div>
+<div id="cursor"></div>
+<svg id="chart" role="img" aria-label="Akkumulerte soltimer per stasjon" tabindex="0"></svg>
+<small>Flytt pekeren, trykk på diagrammet eller bruk piltastene for å se en dato. Brudd i linjen viser dager uten måling. Summen omfatter bare målte døgn og kan avvike fra kartets månedssummer. Dagens målinger er foreløpige. Kilde MET Norge / Frost.</small>
+</section>
+</article>
+</main>
+<script>
+const el=id=>document.getElementById(id);
+const day=86400000, iso=t=>new Date(t).toISOString().slice(0,10);
+const fmt=t=>new Date(t).toLocaleDateString('nb-NO',{timeZone:'UTC'});
+const hours=n=>n.toLocaleString('nb-NO',{maximumFractionDigits:1})+' t';
+const colors=['#1262b6','#ba5305','#007960','#8143ae','#be315c','#536576'];
+let series=[],dates=[],selected=[],version=0,inspect=null;
+const cache=new Map();
+async function load(){
+  const start=Date.parse(el('start').value),end=Date.parse(el('end').value);
+  const ticket=++version;
+  el('result').hidden=true;
+  if(!(start<=end)){el('status').textContent='Sluttdato må være på eller etter startdato.';return}
+  const all=new Map();
+  for(let y=new Date(start).getUTCFullYear();y<=new Date(end).getUTCFullYear();y++){
+    el('status').textContent='Henter døgnmålinger for '+y+' …';
+    try{
+      if(!cache.has(y)){
+        const response=await fetch('solskinn-dogn/'+y);
+        if(!response.ok) throw Error();
+        cache.set(y,await response.json());
+      }
+      if(ticket!==version)return;
+      for(const row of cache.get(y)){
+        if(!all.has(row.id))all.set(row.id,{id:row.id,name:row.name,days:{}});
+        Object.assign(all.get(row.id).days,row.days);
+      }
+    }catch(e){
+      if(ticket===version)el('status').textContent='Kunne ikke hente målinger for '+y+'. Prøv igjen.';
+      return;
+    }
+  }
+  dates=Array.from({length:1+(end-start)/day},(_,i)=>iso(start+i*day));
+  series=[];
+  for(const row of all.values()){
+    let total=0,count=0;
+    row.values=dates.map(d=>{
+      if(row.days[d]==null)return null;
+      count++;
+      return total+=row.days[d];
+    });
+    if(count)series.push({...row,total,count});
+  }
+  if(!series.length){el('status').textContent='Ingen døgnmålinger i perioden. Velg andre datoer.';return}
+  series.sort((a,b)=>b.count-a.count||a.name.localeCompare(b.name,'nb'));
+  selected=selected.filter(id=>series.some(s=>s.id===id));
+  if(!selected.length){
+    for(const pattern of [/BERGEN.*FLORIDA|FLORIDA|FLESLAND/i,/BLINDERN|OSLO/i,/SOLA\b|STAVANGER/i,/KJEVIK|KRISTIANSAND/i]){
+      const matches=series.filter(s=>pattern.test(s.name)&&!selected.includes(s.id));
+      const row=matches.find(s=>/FLORIDA/i.test(s.name))||matches[0];
+      if(row)selected.push(row.id);
+    }
+    const trondheim=series.find(s=>/TRONDHEIM/i.test(s.name));
+    if(selected.length<4&&trondheim&&!selected.includes(trondheim.id))selected.push(trondheim.id);
+    for(const row of series)if(selected.length<4&&!selected.includes(row.id))selected.push(row.id);
+  }
+  series.sort((a,b)=>a.name.localeCompare(b.name,'nb'));
+  el('status').textContent=fmt(start)+' – '+fmt(end)+' · '+dates.length+' døgn';
+  el('choices').replaceChildren();
+  for(const row of series){
+    const label=document.createElement('label'),box=document.createElement('input');
+    box.type='checkbox';box.value=row.id;box.checked=selected.includes(row.id);
+    box.onchange=()=>{
+      selected=box.checked?[...selected,row.id]:selected.filter(id=>id!==row.id);
+      render();
+    };
+    label.append(box,row.name);el('choices').append(label);
+  }
+  el('result').hidden=false;
+  render();
+}
+function render(){
+  if(el('result').hidden)return;
+  document.querySelectorAll('#choices input').forEach(box=>{
+    box.disabled=box.checked?selected.length===1:selected.length>=colors.length;
+  });
+  document.querySelector('summary').textContent='Velg stasjoner ('+selected.length+' av 6) ▾';
+  const rows=selected.map(id=>series.find(s=>s.id===id));
+  const svg=el('chart'),w=svg.clientWidth,h=svg.clientHeight,n=dates.length;
+  const left=52,right=w-18,bottom=h-35,top=26;
+  const peak=Math.max(1,...rows.map(s=>s.total));
+  const base=10**Math.floor(Math.log10(peak/5));
+  const step=[1,2,2.5,5,10].find(k=>k*base>=peak/5)*base;
+  const ceiling=Math.ceil(peak/step)*step;
+  const x=i=>n===1?(left+right)/2:left+i*(right-left)/(n-1);
+  const y=v=>bottom-(bottom-top)*v/ceiling;
+  svg.replaceChildren();el('keys').replaceChildren();
+  function add(type,props,text=''){
+    const node=document.createElementNS(svg.namespaceURI,type);
+    for(const [key,value] of Object.entries(props))node.setAttribute(key,value);
+    node.textContent=text;svg.append(node);return node;
+  }
+  const tick={fill:'#50657a','font-size':12};
+  for(let j=0;j<=Math.round(ceiling/step);j++){
+    const v=j*step;
+    add('line',{x1:left,x2:right,y1:y(v),y2:y(v),stroke:'#dee7ee'});
+    add('text',{...tick,x:left-7,y:y(v)+4,'text-anchor':'end'},v.toLocaleString('nb-NO'));
+  }
+  add('text',{...tick,x:4,y:12},'Timer');
+  const ticks=Math.min(n,Math.max(2,Math.floor((right-left)/78)));
+  for(let j=0;j<ticks;j++){
+    const i=ticks===1?0:Math.round(j*(n-1)/(ticks-1));
+    add('text',{...tick,x:x(i),y:h-10,'text-anchor':j===ticks-1?'end':'middle'},fmt(dates[i]).split('.').slice(0,2).join('.')+(n>366?'.'+dates[i].slice(2,4):''));
+  }
+  const marks=rows.map((s,k)=>{
+    const card=document.createElement('div'),value=document.createElement('b'),note=document.createElement('small');
+    card.className='key';card.style.setProperty('--ink',colors[k]);
+    note.textContent=s.count+' av '+n+' døgn målt';
+    card.append(s.name,value,note);el('keys').append(card);
+    let path='';
+    s.values.forEach((v,i)=>{
+      if(v==null)return;
+      path+=(s.values[i-1]==null?'M':'L')+x(i).toFixed(2)+' '+y(v).toFixed(2);
+      if(s.values[i-1]==null||s.values[i+1]==null)add('circle',{cx:x(i),cy:y(v),r:3,fill:colors[k]});
+    });
+    add('path',{d:path,stroke:colors[k],fill:'none','stroke-width':2.6,'stroke-linejoin':'round'});
+    return {value,dot:add('circle',{r:5,fill:colors[k],stroke:'white','stroke-width':2})};
+  });
+  const guide=add('line',{y1:top,y2:bottom,stroke:'#597084','stroke-dasharray':'3 4'});
+  function show(i){
+    inspect=i;
+    el('cursor').textContent=i==null?'Sum for hele perioden':'Sum til og med '+fmt(dates[i]);
+    guide.style.display=i==null?'none':'';
+    guide.setAttribute('x1',x(i));guide.setAttribute('x2',x(i));
+    marks.forEach(({value,dot},k)=>{
+      const v=i==null?rows[k].total:rows[k].values[i];
+      value.textContent=v==null?'Ikke målt':hours(v);
+      dot.style.display=i==null||v==null?'none':'';
+      dot.setAttribute('cx',x(i));dot.setAttribute('cy',y(v));
+    });
+  }
+  show(null);
+  svg.onpointermove=svg.onpointerdown=e=>show(Math.max(0,Math.min(n-1,Math.round((e.clientX-svg.getBoundingClientRect().left-left)*(n-1)/(right-left)))));
+  svg.onpointerleave=e=>{if(e.pointerType==='mouse')show(null)};
+  svg.onkeydown=e=>{
+    if(e.key==='Escape')show(null);
+    if(['ArrowLeft','ArrowRight'].includes(e.key)){
+      e.preventDefault();show(Math.max(0,Math.min(n-1,(inspect??(n-1))+(e.key==='ArrowLeft'?-1:1))));
+    }
+  };
+  el('keys').onclick=()=>show(null);
+}
+el('dates').onsubmit=e=>{e.preventDefault();load()};
+el('year').onclick=()=>{el('dates').reset();load()};
+window.addEventListener('resize',render);
+load();
+</script>
+</body>
+</html>

@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import math
+from functools import lru_cache
+from flask import current_app
 import os
 import json
 import time
@@ -1841,9 +1843,54 @@ def nedbor_kart() -> Response:
 # =========================
 # SOLSKINN
 # =========================
+@ver.route("/solskinn-kurve")
+def solskinn_kurve():
+    today = datetime.now(OSLO).date()
+    return render_template("ver/solskinn_kurve.html", today=today.isoformat(),
+                           start=today.replace(month=1, day=1).isoformat())
+
+
+@lru_cache(maxsize=16)
+def _sun_daily(year, cache_slot):
+    from sunshine_map import ELEMENT_SUN_DAILY, _env_auth, fetch_observations_interval
+
+    stations = load_station_db()
+    stations = stations.loc[stations["has_sun"] == True].dropna(subset=["baseId"])
+    names = {str(row.baseId): str(row.name) if pd.notna(row.name) else str(row.baseId)
+             for row in stations.itertuples()}
+    with requests.Session() as session:
+        df = fetch_observations_interval(
+            session, auth=_env_auth(), sources=list(names),
+            referencetime=f"{year:04d}-01-01/{year + 1:04d}-01-01",
+            elements=ELEMENT_SUN_DAILY, timeout=15, batch_size=25, limit=10000,
+        )
+    if df.empty:
+        return []
+    df = df.loc[df["value"].between(0, 24) &
+                (df["referenceTime"].dt.year == year)].copy()
+    df["station"] = df["sourceId"].str.split(":").str[0]
+    df["date"] = df["referenceTime"].dt.strftime("%Y-%m-%d")
+    # One observation per site and day, even with parallel sensor series.
+    df = df.sort_values(["qualityCode", "sourceId"]).drop_duplicates(["station", "date"])
+    return [{"id": sid, "name": names.get(sid, sid),
+             "days": dict(zip(group["date"], group["value"].astype(float)))}
+            for sid, group in df.groupby("station")]
+
+
+@ver.route("/solskinn-dogn/<int:year>")
+def solskinn_dogn(year):
+    if not 1 <= year <= datetime.now(OSLO).year:
+        return jsonify(error="Ugyldig år"), 400
+    try:
+        return jsonify(_sun_daily(year, int(time.time() // 1800)))
+    except (requests.RequestException, RuntimeError):
+        current_app.logger.exception("Kunne ikke hente soltimer for %s", year)
+        return jsonify(error="Kunne ikke hente soltimer fra Frost."), 502
+
+
 @ver.route("/solskinn")
 def solskinn_index() -> str:
-    today_str = _date.today().isoformat()
+    today_str = datetime.now(OSLO).date().isoformat()
     return f"""<!doctype html>
 <html lang="no"><head><meta charset="utf-8"/><title>Solskinn i Norge</title>
 <meta name="viewport" content="width=device-width,initial-scale=1"/>
@@ -1860,12 +1907,15 @@ body{{margin:0;font-family:system-ui,sans-serif;background:#f5f7fb;}}
 </style></head><body>
 <div class="page">
   <div class="card">
-    <h1>Solskinn i Norge</h1>
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:10px">
+      <h1>Solskinn i Norge</h1>
+      <a href="solskinn-kurve" style="background:#fff1ca;color:#733e03;border-radius:12px;padding:10px 16px;text-decoration:none;font-weight:650">☀ Akkumulerte soltimer ↗</a>
+    </div>
     <p style="margin:0;color:#475569;">Velg en stasjon i listen for å zoome inn på kartet.</p>
     <form id="controls-form" class="controls">
       <label for="date-input">Dato:</label><input type="date" id="date-input" value="{today_str}" max="{today_str}">
       <label for="mode-select">Periode:</label>
-      <select id="mode-select"><option value="last24h" selected>Siste 24 timer</option><option value="day">Kalenderdøgn</option><option value="mtd">Hittil i måneden</option><option value="ytd">Hittil i året</option><option disabled>── Prognose (Yr) ──</option><option value="next24h">Neste 24 timer</option><option value="next48h">Neste 48 timer</option><option value="next7d">Neste 7 dager</option></select>
+      <select id="mode-select"><option value="last24h" selected>I går</option><option value="day">Kalenderdøgn</option><option value="mtd">Hittil i måneden</option><option value="ytd">Hittil i året</option><option disabled>── Prognose (Yr) ──</option><option value="next24h">Neste 24 timer</option><option value="next48h">Neste 48 timer</option><option value="next7d">Neste 7 dager</option></select>
       <button type="submit">Oppdater</button><span role="status" id="status"></span>
     </form>
   </div>

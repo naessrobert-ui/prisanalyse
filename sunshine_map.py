@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+from zoneinfo import ZoneInfo
 from html import escape
 import math
 import os
@@ -540,12 +541,13 @@ def make_map(
 
         # Draw large circles first. A hollow ring denotes a measured zero.
         fraction = hours / peak if peak else 0
+        yellow = f"#ff{round(248 - 18 * fraction):02x}{round(218 * (1 - fraction**3)):02x}"
         marker = folium.CircleMarker(
             location=[float(r["lat"]), float(r["lon"])],
             radius=20 * math.sqrt(fraction) if hours else 4,
             color="#92400e" if hours else "#475569", weight=1.5,
-            fill=True, fill_color="#ffb517" if hours else "#fff",
-            fill_opacity=0.78 if hours else 0.95,
+            fill=True, fill_color=yellow if hours else "#fff",
+            fill_opacity=0.97 if hours else 0.95,
             tooltip=folium.Tooltip(html, sticky=True),
             popup=folium.Popup(html, max_width=360),
         ).add_to(layer_for_markers)
@@ -566,6 +568,10 @@ def make_map(
             background:white;color:#142d45;font:14px system-ui,sans-serif;margin:0}
       .folium-map {position:relative!important;width:100%!important;height:100%!important;grid-area:1/1;min-width:0;min-height:0}
       aside {grid-area:1/2;display:flex;flex-direction:column;padding:18px;gap:10px;min-height:0}
+      .sun-numbers {position:absolute;inset:0;pointer-events:none;z-index:550;overflow:hidden}
+      .sun-numbers span {position:absolute;transform:translate(-50%,-50%);color:#251e00;font:700 12px/17px system-ui;z-index:1}
+      .sun-numbers .outside {background:#fffffff2;padding:0 3px;border-radius:4px;box-shadow:0 1px 3px #0002}
+      .sun-numbers i {position:absolute;transform-origin:left;height:1px;background:#635827}
       aside header {display:flex;align-items:center;justify-content:space-between}
       aside strong {font-size:19px}
       aside p {margin:0;color:#52647a;font-size:13px;line-height:1.45}
@@ -588,7 +594,9 @@ def make_map(
     """ + f"""
     <aside>
       <header><strong>Flest soltimer</strong><button type="button" id="reset">Vis hele kartet</button></header>
-      <p>Sirkelarealet viser antall soltimer. Hvit ring betyr null. Skalaen går fra 0 til {format_hours(peak)} t.</p>
+      {f'<b>{title}</b>' if mode == 'last24h' else ''}
+      <label><input type="checkbox" id="numbers" checked> Vis timer på kartet</label>
+      <p>Større og gulere sirkler betyr flere soltimer. Hvit ring betyr null. Tall fra 100 t er avrundet på kartet.</p>
       <div class="ranking">
         <table aria-label="Stasjoner etter antall soltimer">
           <thead><tr><th>#</th><th>Stasjon</th><th>Timer</th></tr></thead>
@@ -606,6 +614,45 @@ def make_map(
       const markers = [{','.join(markers)}];
       const buttons = Array.from(document.querySelectorAll('aside [data-index]'));
       const more = document.getElementById('more');
+      const numbers = L.DomUtil.create('div','sun-numbers',map.getContainer());
+      const toggle = document.getElementById('numbers');
+      function placeNumbers() {{
+        numbers.replaceChildren();
+        if (!toggle.checked || !map.hasLayer({points_layer.get_name()})) return;
+        const size = map.getSize();
+        const occupied = [];
+        const positions = markers.map(m=>map.latLngToContainerPoint(m.getLatLng()));
+        positions.forEach(({{x,y}},i)=>{{
+          if(x<0||x>size.x||y<0||y>size.y)return;
+          const value=buttons[i].closest('tr').lastElementChild.textContent;
+          const text=parseFloat(value.replace(/\\s/g,'').replace(',','.'))>=100
+            ? Math.round(Number(value.replace(/\\s/g,'').replace(',','.'))).toString() : value;
+          const w=4+text.length*3.6, r=markers[i].getRadius();
+          const offsets=r>=w-2?[[0,0]]:[];
+          for (const d of [r+4,r+22,r+40]) {{
+            offsets.push([w+d,0],[-w-d,0],[0,-10-d],[0,10+d],[w+d,-14],[-w-d,14],[-w-d,-14],[w+d,14]);
+          }}
+          const offset=offsets.find(([a,b])=>{{
+            const cx=x+a,cy=y+b;
+            return cx>=w && cx<=size.x-w && cy>=10 && cy<size.y-16 &&
+              !occupied.some(p=>Math.abs(cx-p.x)<p.w+w && Math.abs(cy-p.y)<21) &&
+              (!(a||b)||!positions.some(p=>Math.abs(cx-p.x)<w+2 && Math.abs(cy-p.y)<11));
+          }});
+          if(!offset)return;
+          const [a,b]=offset;
+          occupied.push({{x:x+a,y:y+b,w}});
+          if(a||b){{
+            const line=L.DomUtil.create('i','',numbers);
+            line.style.cssText='left:'+x+'px;top:'+y+'px;width:'+Math.hypot(a,b)+'px;transform:rotate('+Math.atan2(b,a)+'rad)';
+          }}
+          const tag=L.DomUtil.create('span',a||b?'outside':'',numbers);
+          tag.style.left=x+a+'px';tag.style.top=y+b+'px';tag.textContent=text;
+        }});
+      }}
+      toggle.onchange=placeNumbers;
+      map.on('movestart zoomstart',()=>numbers.replaceChildren());
+      map.on('moveend zoomend resize overlayadd overlayremove',placeNumbers);
+      placeNumbers();
       function expand(all) {{
         if (!more) return;
         buttons.slice({int(top_n)}).forEach(b => b.closest('tr').hidden = !all);
@@ -744,10 +791,11 @@ def build_sunshine_map_html(
     # Velg element for observasjoner + referencetime per modus
     if mode == "last24h":
         elements_obs = ELEMENT_SUN_DAILY
-        now = datetime.now(timezone.utc)
-        start_dt = now - timedelta(days=2)  # rom for siste verdi
-        referencetime = f"{start_dt.isoformat()}/{now.isoformat()}"
-        title = "Solskinn siste døgn"
+        # P1D is a daily total. Today's provisional zero is not a rolling 24h measurement.
+        end = datetime.now(ZoneInfo("Europe/Oslo")).date()
+        day = end - timedelta(days=1)
+        referencetime = f"{day.isoformat()}/{end.isoformat()}"
+        title = f"I går · {day:%d.%m.%Y}"
         sum_count_col = "n_obs"
 
     elif mode == "day":
@@ -815,6 +863,8 @@ def build_sunshine_map_html(
             qualities=qualities,
         )
 
+    if mode in ("last24h", "day") and not obs.empty:
+        obs = obs.loc[obs["referenceTime"].dt.date == day].copy()
     if obs.empty:
         return make_info_map(
             title="Ingen data i perioden",
@@ -842,9 +892,6 @@ def build_sunshine_map_html(
             date_str=day_str if mode != "last24h" else "",
         )
 
-    if mode == "last24h":
-        updated = datetime.now(timezone.utc).strftime("%H:%M UTC")
-        title = f"{title}<br><small>Oppdatert ca. {updated}</small>"
 
     return make_map(
         merged,
