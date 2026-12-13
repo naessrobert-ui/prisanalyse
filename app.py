@@ -390,6 +390,8 @@ def create_app() -> Flask:
     # "Norge i tall" på /ver/klima: rekordene for hele landet hentes i
     # bakgrunnen (målinger hver halvtime, varsel hver time).
     start_klima_norge_warmup()
+    from scripts.snow_grid import register as register_snow_grid
+    register_snow_grid(app)
 
     # Lange serier (Bergen siden 1861): nye dager og temperatur bakover fra Frost.
     start_historikk_warmup()
