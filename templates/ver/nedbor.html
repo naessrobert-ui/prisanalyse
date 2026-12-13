@@ -29,10 +29,12 @@ aside{padding:16px;display:flex;flex-direction:column;min-height:0;gap:10px}
 i{background:#2186cb}
 small{color:#4a667f;font-size:12px}
 #labels{position:absolute;inset:0;pointer-events:none;z-index:540;overflow:hidden}
-#labels span{position:absolute;transform:translate(-50%,-50%);font:700 12px system-ui;color:#102f50;text-shadow:0 0 3px white,0 0 3px white;background:#ffffffdf;border-radius:5px;padding:1px 3px}
+#labels span{position:absolute;transform:translate(-50%,-50%);font:700 12px system-ui;color:#102f50;box-shadow:0 0 0 1px #fff,0 1px 4px #14365155;white-space:nowrap;border-radius:5px;padding:1px 3px}
 #chosen{display:flex;flex-wrap:wrap;gap:4px}#chosen button{font-size:11px;padding:5px}
 [hidden]{display:none!important}
 @media(max-width:780px){main{padding:0 6px;margin:6px auto}header{padding:12px;margin-bottom:8px}h1{font-size:21px}section{grid-template-columns:100%;grid-template-rows:54vh 580px;height:auto}form label{max-width:100%}select{font-size:13px}aside{padding:12px}#map{height:54vh}}
+#scale{display:flex;flex-wrap:wrap;align-items:center;gap:5px;margin:8px 0;font-size:12px}
+#scale span{border-radius:5px;padding:3px 9px;font-weight:700;box-shadow:inset 0 0 0 1px #17324c26}
 </style></head>
 <body><main>
 <header><div class="top"><h1>Nedbør i Norge</h1><a id="curve" href="nedbor-kurve">Akkumulert nedbør ↗</a></div>
@@ -44,13 +46,14 @@ small{color:#4a667f;font-size:12px}
 <label>Stasjoner<select id="top"><option value="0">Alle</option><option>10</option><option>20</option><option>50</option><option>100</option><option>200</option><option>500</option></select></label>
 <button type="submit">Oppdater</button>
 </form>
+<div id="scale" aria-label="Fargeskala for nedbør"></div>
 <div id="status" role="status">Henter stasjoner …</div>
 </header>
 <section>
 <div id="map"></div>
 <aside>
 <div class="line"><h2 id="title">Mest nedbør</h2><button id="reset">Vis hele kartet</button></div>
-<p>Større og mørkere sirkler betyr mer nedbør. Listen følger kartet når du zoomer eller flytter det.</p>
+<p>Større sirkler betyr mer nedbør. Fargene følger skalaen over kartet. Listen følger kartet når du zoomer eller flytter det.</p>
 <input type="search" id="search" aria-label="Søk etter stasjon" placeholder="Søk i kartutsnittet">
 <div class="line"><strong id="total"></strong><strong>mm</strong></div>
 <div id="list"></div>
@@ -66,6 +69,32 @@ L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribu
 const layer=L.layerGroup().addTo(map);
 const labels=L.DomUtil.create('div','',map.getContainer());labels.id='labels';
 const fmt=n=>n.toLocaleString('nb-NO',{maximumFractionDigits:n>10?0:1});
+// Absolute breakpoints in mm stay fixed while the viewport changes.
+const palette=['#ffffff','#b4dcff','#5ae1d3','#096cb7','#2141b5','#68149c','#a30651'];
+const thresholds={
+  next7d:[5,20,40,75,125],
+  mtd:[10,30,60,120,200],
+  ytd:[100,400,800,1500,2500]
+};
+let breaks;
+function rainBand(mm){
+  if(mm<=0)return 0;
+  const index=breaks.findIndex(edge=>mm<edge);
+  return index<0?palette.length-1:index+1;
+}
+function shade(element,band){
+  element.style.backgroundColor=palette[band];
+  element.style.color=band<3?'#102f50':'white';
+}
+function scale(){
+  breaks=thresholds[$('mode').value]||[2,10,20,30,50];
+  const root=$('scale');root.replaceChildren();
+  const title=document.createElement('strong');title.textContent='Nedbør i mm';root.append(title);
+  const bands=['0','< '+fmt(breaks[0]),...breaks.map(v=>'fra '+fmt(v))];
+  bands.forEach((text,i)=>{
+    const tag=document.createElement('span');tag.textContent=text;shade(tag,i);root.append(tag);
+  });
+}
 let rows=[],ranked=[],shown=[],limit=50,version=0,peak=1,frame=0,loaded=0,failed=[],goal=0;
 const cache=new Map(),selected=new Map();
 let abort;
@@ -83,7 +112,7 @@ function numbers(){
     if(used.has(x+','+y))continue;
     for(let a=x-2;a<=x+2;a++)for(let b=y-1;b<=y+1;b++)used.add(a+','+b);
     const tag=L.DomUtil.create('span','',labels);
-    tag.style.left=p.x+'px';tag.style.top=p.y+'px';tag.textContent=fmt(s.value);
+    tag.style.left=p.x+'px';tag.style.top=p.y+'px';tag.textContent=fmt(s.value);shade(tag,rainBand(s.value));
   }
 }
 map.on('movestart zoomstart',()=>labels.replaceChildren());
@@ -125,7 +154,7 @@ function list(){
     const b=document.createElement('button');b.textContent=(i+1)+'. '+s.name;
     b.onclick=()=>{map.setView([s.lat,s.lon],Math.max(map.getZoom(),10),{animate:false});s.marker.openPopup()};
     const track=document.createElement('span');track.className='track';
-    const bar=document.createElement('i');bar.style.width=100*s.value/peak+'%';
+    const bar=document.createElement('i');bar.style.width=100*s.value/peak+'%';bar.style.backgroundColor=palette[rainBand(s.value)];
     track.append(bar);b.append(track);
     const value=document.createElement('b');value.textContent=fmt(s.value)+(s.count<s.expected?'*':'');
     row.append(c,b,value);root.append(row);
@@ -155,7 +184,7 @@ function updateViewport(){
   peak=shown.reduce((v,s)=>Math.max(v,s.value),0)||1;
   for(const s of shown){
     const f=s.value/peak;
-    const style={radius:s.value?18*Math.sqrt(f):3,color:'#1d5386',weight:1,fillOpacity:.83,fillColor:s.value?'hsl(207,85%,'+(92-55*Math.sqrt(f))+'%)':'white'};
+    const style={radius:s.value?18*Math.sqrt(f):3,color:'#1d5386',weight:1,fillOpacity:.95,fillColor:palette[rainBand(s.value)]};
     if(!s.marker)s.marker=L.circleMarker([s.lat,s.lon],style).bindPopup(()=>popup(s));
     else s.marker.setStyle(style).setRadius(style.radius);
     if(!layer.hasLayer(s.marker))s.marker.addTo(layer);
@@ -168,6 +197,7 @@ function progress(){
   if(loaded===goal&&rows.length)$('status').textContent+=' · Tettliggende tall vises etter valgt rekkefølge.';
 }
 async function load(fit=false){
+  scale();
   const ticket=++version;
   if(abort)abort.abort();abort=new AbortController();
   const queue=$('county').value==='ALL'?[...counties]:[$('county').value];
