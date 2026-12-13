@@ -557,7 +557,6 @@ def make_map(
           var med = (vals.length % 2) ? vals[mid] : (vals[mid-1]+vals[mid])/2;
 
           var maxcm = Math.round(maxv);
-          var medcm = Math.round(med);
 
           var cls = 'snow-cluster-mid';
           if (maxcm >= 50) cls = 'snow-cluster-high';
@@ -566,7 +565,6 @@ def make_map(
           var html =
             '<div class="snow-cluster ' + cls + '">' +
               '<div class="big">' + maxcm + '</div>' +
-              '<div class="small">med ' + medcm + '</div>' +
               '<div class="unit">cm</div>' +
             '</div>';
 
