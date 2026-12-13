@@ -1851,7 +1851,17 @@ def nedbor_data():
 @ver.route("/nedbor-kurve")
 def nedbor_kurve():
     today = datetime.now(OSLO).date()
-    return render_template("ver/solskinn_kurve.html", rain=True, today=today.isoformat(),
+    from precip_map import NORWAY_COUNTIES
+    st = load_station_db()
+    valid = st.county.str.casefold().isin([c.casefold() for c in NORWAY_COUNTIES])
+    requested = request.args.get("ids", "").split(",")[:6]
+    precip = st.has_precip.fillna(False)
+    if precip.any():
+        valid &= precip | st.baseId.isin(requested)
+    st = st.loc[valid].dropna(subset=["lat","lon","baseId","name"]).drop_duplicates("baseId")
+    catalog = [[str(s.baseId), str(s.name), str(s.county), float(s.lat), float(s.lon)]
+               for s in st.itertuples()]
+    return render_template("ver/solskinn_kurve.html", rain=True, catalog=catalog, today=today.isoformat(),
                            start=today.replace(month=1, day=1).isoformat())
 
 

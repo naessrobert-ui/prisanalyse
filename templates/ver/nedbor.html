@@ -55,7 +55,7 @@ small{color:#4a667f;font-size:12px}
 <div class="line"><strong id="total"></strong><strong>mm</strong></div>
 <div id="list"></div>
 <button id="more" hidden>Vis flere</button>
-<small>Diagrammet viser de fire øverste. Kryss av for å velge opptil seks selv. * Ufullstendig måleserie.</small>
+<small>Kryss av opptil seks stasjoner, eller åpne diagrammet for lokale forslag og søk i hele Norge. * Ufullstendig måleserie.</small>
 <div id="chosen"></div>
 </aside></section>
 </main>
@@ -109,11 +109,11 @@ function updateCurve(){
     const b=document.createElement('button');b.textContent=name+' ×';
     b.onclick=()=>{selected.delete(id);updateCurve();list()};$('chosen').append(b);
   }
-  const ids=selected.size?[...selected.keys()]:shown.slice(0,4).map(s=>s.baseId);
-  $('curve').title=selected.size?'Vis valgte stasjoner':'Vis de fire øverste i listen';
-  $('curve').hidden=!ids.length;
-  $('curve').href='nedbor-kurve?ids='+encodeURIComponent(ids.join(','));
-  $('curve').textContent=selected.size?'Sammenlign nedbør ('+ids.length+') ↗':'Akkumulert nedbør ↗';
+  const params=new URLSearchParams({box:map.getBounds().toBBoxString(),county:$('county').value});
+  if(selected.size)params.set('ids',[...selected.keys()].join(','));
+  $('curve').title=selected.size?'Vis valgte stasjoner':'Finn stasjoner i kartutsnittet eller søk i hele Norge';
+  $('curve').href='nedbor-kurve?'+params;
+  $('curve').textContent=selected.size?'Sammenlign nedbør ('+selected.size+') ↗':'Akkumulert nedbør ↗';
 }
 function list(){
   const root=$('list');root.replaceChildren();

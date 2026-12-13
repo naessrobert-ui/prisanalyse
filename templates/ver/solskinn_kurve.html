@@ -32,6 +32,14 @@ small{color:#50657a;font-size:13px}
 #cursor{font-size:14px;color:#395873;min-height:23px}
 [hidden]{display:none!important}
 @media(max-width:540px){main{padding:0 6px;margin:12px auto}#keys{grid-template-columns:1fr 1fr;gap:6px}form label{width:calc(50% - 5px)}input[type=date]{width:100%;min-width:0;padding:6px}.key{font-size:12px}.key b{font-size:18px}}
+#stationBox{padding:14px;background:#f2f6fb;border-radius:14px;margin-bottom:14px}
+#picked,.stationTools{display:flex;gap:7px;flex-wrap:wrap;margin:9px 0}
+#stationBox button{font-size:13px;height:auto;white-space:normal}
+#picked button{background:#e1efff;color:#154a76}
+#lookup{flex:1 1 310px;min-width:0;width:100%;border:1px solid #bbcde0;border-radius:9px;padding:10px;cursor:text}
+#matches{max-height:215px;overflow:auto}
+#matches button{width:100%;text-align:left;margin:2px 0}
+#nearby[aria-expanded=true]{background:#dbeafb}
 </style>
 </head>
 <body>
@@ -40,15 +48,28 @@ small{color:#50657a;font-size:13px}
 <article>
 <h1>{% if rain %}Akkumulert nedbør{% else %}Akkumulerte soltimer{% endif %}</h1>
 <p>Sammenlign {% if rain %}nedbør i millimeter{% else %}hvor mange timer solen har skint{% endif %} fra og med første dag i perioden.</p>
+{% if rain %}
+<div id="stationBox">
+  <strong id="selectionTitle">Velg stasjoner</strong>
+  <div id="picked"></div>
+  <div class="stationTools">
+    <input type="search" id="lookup" placeholder="Søk på stasjon, fylke eller SN-nummer i hele Norge" aria-label="Søk etter nedbørstasjon i hele Norge" autocomplete="off">
+    <button type="button" id="nearby" aria-expanded="false">I kartutsnittet</button>
+    <button type="button" id="clear">Tøm valg</button>
+  </div>
+  <div id="matches"></div>
+  <small id="tip">Velg opptil seks stasjoner. Søk i hele Norge eller se stasjoner i kartutsnittet.</small>
+</div>
+{% endif %}
 <form id="dates">
 <label>Fra og med<input type="date" id="start" value="{{ start }}" max="{{ today }}" required></label>
 <label>Til og med<input type="date" id="end" value="{{ today }}" max="{{ today }}" required></label>
-<button type="submit">Vis periode</button>
+<button type="submit">{% if rain %}Vis diagram{% else %}Vis periode{% endif %}</button>
 <button type="button" id="year">Hittil i år</button>
 </form>
 <div id="status" role="status"></div>
 <section hidden id="result">
-<details id="picker"><summary>Velg stasjoner ▾</summary><div id="choices"></div></details>
+<details id="picker" {% if rain %}hidden{% endif %}><summary>Velg stasjoner ▾</summary><div id="choices"></div></details>
 {% if not rain %}
 <label style="display:block;margin:12px 0">Vis i diagrammet
 <select id="compare" style="padding:10px;border-radius:9px;background:white;color:#154a76;border:1px solid #bdd0de;font:600 15px system-ui;max-width:100%">
@@ -69,26 +90,112 @@ small{color:#50657a;font-size:13px}
 const el=id=>document.getElementById(id);
 const day=86400000, iso=t=>new Date(t).toISOString().slice(0,10);
 const fmt=t=>new Date(t).toLocaleDateString('nb-NO',{timeZone:'UTC'});
-const hours=n=>n.toLocaleString('nb-NO',{maximumFractionDigits:1})+'{% if rain %} mm{% else %} t{% endif %}';
+const hours=n=>n.toLocaleString('nb-NO',{maximumFractionDigits:{% if rain %}n>10?0:1{% else %}1{% endif %}})+'{% if rain %} mm{% else %} t{% endif %}';
 const colors=['#1262b6','#ba5305','#007960','#8143ae','#be315c','#536576'];
 let series=[],dates=[],selected=[],version=0,inspect=null;
 const cache=new Map();
+{% if rain %}
+const catalog={{ catalog|tojson }};
+const params=new URLSearchParams(location.search);
+const stations=new Map(catalog.map(s=>[s[0],s]));
+const norm=s=>s.toLocaleLowerCase('nb-NO').replace(/[-–]/g,' ').replace(/\s+/g,' ').trim();
+const bounds=(params.get('box')||'').split(',').map(Number);
+const hasBox=bounds.length===4&&bounds.every(Number.isFinite);
+const [west,south,east,north]=bounds;
+const county=params.get('county')||'ALL';
+const local=catalog.filter(([id,name,c,lat,lon])=>
+  (!hasBox||(lat>=south&&lat<=north&&lon>=west&&lon<=east))&&
+  (county==='ALL'||norm(c)===norm(county)));
+const national=county==='ALL'&&(!hasBox||(north-south>=13&&east-west>=24));
+let picks=[...new Set((params.get('ids')||'').split(',').filter(id=>stations.has(id)))].slice(0,6);
+let origin='Valgt på kartet',browse=false;
+if(!picks.length){
+  origin=national?'Forslag fra fire byer':'Forslag i kartutsnittet';
+  const preferred=[/BERGEN.*FLORIDA/i,/OSLO.*BLINDERN/i,/TRONDHEIM.*GLØSHAUGEN/i,/^TROMSØ$/i];
+  const distance=([id,name,c,lat,lon])=>hasBox?(lat-(north+south)/2)**2+((lon-(east+west)/2)*Math.cos(lat*Math.PI/180))**2:0;
+  const ranked=[...local].sort((a,b)=>distance(a)-distance(b));
+  for(const pattern of preferred){
+    const site=ranked.find(s=>pattern.test(s[1]));
+    if(site)picks.push(site[0]);
+  }
+  for(const [id,name] of ranked){
+    if(picks.length>=4)break;
+    if(!picks.includes(id)&&!/^([ERF]V?\s?\d|KV\d)/i.test(name))picks.push(id);
+  }
+  if(!picks.length&&ranked.length)picks=[ranked[0][0]];
+  if(!picks.length)origin='Velg stasjoner';
+}
+el('nearby').textContent=(hasBox?'I kartutsnittet':'Alle stasjoner')+' ('+local.length+')';
+function stationButton(title,fn){
+  const b=document.createElement('button');b.type='button';b.textContent=title;b.onclick=fn;return b;
+}
+function changed(){
+  origin='Dine stasjoner';version++;revision++;plot=[];
+  el('result').hidden=true;
+  el('status').textContent=picks.length?'Trykk «Vis diagram» for å hente valgte stasjoner.':'Søk etter en stasjon eller velg fra kartutsnittet.';
+  showPicks();matches();
+}
+function showPicks(){
+  el('selectionTitle').textContent=origin+' · '+picks.length+' av 6';
+  el('picked').replaceChildren();
+  for(const id of picks){
+    const b=stationButton(stations.get(id)[1]+' ×',()=>{picks=picks.filter(x=>x!==id);changed()});
+    b.title='Fjern '+id;el('picked').append(b);
+  }
+  el('clear').disabled=!picks.length;
+}
+function matches(){
+  const root=el('matches'),q=norm(el('lookup').value);
+  root.replaceChildren();
+  el('nearby').setAttribute('aria-expanded',String(browse));
+  if(!q&&!browse)return;
+  const found=(q?catalog:local).filter(([id,name,c])=>!picks.includes(id)&&q.split(' ').every(word=>norm(name+' '+c+' '+id).includes(word)))
+    .sort((a,b)=>Number(norm(b[1]).startsWith(q))-Number(norm(a[1]).startsWith(q))||a[1].localeCompare(b[1],'nb'));
+  if(!found.length){root.textContent='Ingen flere treff.';return}
+  if(picks.length>=6){root.textContent='Fjern en stasjon før du legger til en ny.';return}
+  let offset=0;
+  function next(){
+    for(const [id,name,c] of found.slice(offset,offset+30)){
+      root.append(stationButton('+ '+name+' · '+c+' · '+id,()=>{
+        picks.push(id);el('lookup').value='';browse=false;changed();
+      }));
+    }
+    offset+=30;
+    if(offset<found.length){
+      const more=stationButton('Vis flere treff',()=>{more.remove();next()});root.append(more);
+    }
+  }
+  next();
+}
+el('lookup').oninput=()=>{browse=false;matches()};
+el('nearby').onclick=()=>{el('lookup').value='';browse=!browse;matches()};
+el('clear').onclick=()=>{picks=[];changed();el('lookup').focus()};
+showPicks();
+{% endif %}
 async function load(){
   const start=Date.parse(el('start').value),end=Date.parse(el('end').value);
   const ticket=++version;revision++;plot=[];
   el('result').hidden=true;
   if(!(start<=end)){el('status').textContent='Sluttdato må være på eller etter startdato.';return}
+  {% if rain %}
+  if(!picks.length){el('status').textContent='Velg minst én stasjon.';return}
+  const ids=picks.join(',');
+  const url=new URL(location.href);
+  url.searchParams.set('ids',ids);history.replaceState(null,'',url);
+  browse=false;el('lookup').value='';matches();
+  {% endif %}
   const all=new Map();
   for(let y=new Date(start).getUTCFullYear();y<=new Date(end).getUTCFullYear();y++){
     el('status').textContent='Henter døgnmålinger for '+y+' …';
     try{
-      if(!cache.has(y)){
-        const response=await fetch({% if rain %}'nedbor-dogn/'+y+'?ids='+encodeURIComponent(new URLSearchParams(location.search).get('ids')||''){% else %}'solskinn-dogn/'+y{% endif %});
+      const key={% if rain %}ids+':'+y{% else %}y{% endif %};
+      if(!cache.has(key)){
+        const response=await fetch({% if rain %}'nedbor-dogn/'+y+'?ids='+encodeURIComponent(ids){% else %}'solskinn-dogn/'+y{% endif %});
         if(!response.ok) throw Error();
-        cache.set(y,await response.json());
+        cache.set(key,await response.json());
       }
       if(ticket!==version)return;
-      for(const row of cache.get(y)){
+      for(const row of cache.get(key)){
         if(!all.has(row.id))all.set(row.id,{id:row.id,name:row.name,days:{}});
         Object.assign(all.get(row.id).days,row.days);
       }
@@ -112,7 +219,7 @@ async function load(){
   series.sort((a,b)=>b.count-a.count||a.name.localeCompare(b.name,'nb'));
   selected=selected.filter(id=>series.some(s=>s.id===id));
   {% if rain %}
-  selected=series.map(s=>s.id);
+  selected=picks.filter(id=>series.some(s=>s.id===id));
   {% endif %}
   if(!selected.length){
     for(const pattern of [/BERGEN.*FLORIDA|FLORIDA|FLESLAND/i,/BLINDERN|OSLO/i,/SOLA\b|STAVANGER/i,/KJEVIK|KRISTIANSAND/i]){
@@ -127,9 +234,10 @@ async function load(){
   series.sort((a,b)=>a.name.localeCompare(b.name,'nb'));
   el('status').textContent=fmt(start)+' – '+fmt(end)+' · '+dates.length+' døgn';
   {% if rain %}
-  const requested=new URLSearchParams(location.search).get('ids')?.split(',')||[];
+  const requested=picks;
   const missing=requested.filter(id=>!series.some(s=>s.id===id));
-  if(missing.length)el('status').textContent+=' · Mangler døgnmålinger for '+missing.join(', ');
+  if(missing.length)el('status').textContent+=' · Mangler døgnmålinger for '+missing.map(id=>stations.get(id)[1]).join(', ');
+  if(series.some(s=>s.count<dates.length-1))el('status').textContent+=' · Ulike antall målte døgn kan påvirke sammenligningen.';
   {% endif %}
   el('choices').replaceChildren();
   for(const row of series){
