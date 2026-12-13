@@ -53,3 +53,14 @@ class AvisTest(unittest.TestCase):
             response = app.test_client().get("/avis", headers={"Host": "blirdetfint.no"})
             self.assertEqual(response.status_code, 200)
             self.assertIn("Vindkast på 32,0 m/s i Finse", response.get_data(as_text=True))
+
+    def test_redaksjon(self):
+        data = dict(varm=dict(sted="Tafjord", v=10), kald=dict(sted="Røros", v=-20),
+                    sol=dict(sted="Oslo", v=6), vaat=dict(sted="Bergen", v=25))
+        sider = {k: (data, "", "", "12.00") for k in ("neste","sist","uke")}
+        saker = vaeravis.nyheter(sider)
+        self.assertEqual([s["type"] for s in saker], ["kald","vaat","sol"])
+        self.assertIn("30,0", saker[0]["title"])
+        self.assertEqual(vaeravis.nyheter({}), [])
+        data["vind"] = dict(sted="Finse", v=33)
+        self.assertEqual(vaeravis.nyheter(sider)[0]["type"], "vind")
