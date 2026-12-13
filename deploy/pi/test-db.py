@@ -24,6 +24,28 @@ params = dict(parse_qsl(parts.query))
 params.update(options=(params.get("options","") + " -c default_transaction_read_only=on -c statement_timeout=30000").strip(), connect_timeout="10")
 dsn = urlunsplit(parts._replace(query=urlencode(params, quote_via=quote)))
 
+def check_bolig(base):
+    import http.cookiejar
+    from urllib.request import HTTPCookieProcessor, Request, HTTPRedirectHandler
+    class StayLocal(HTTPRedirectHandler):
+        def redirect_request(self, *args, **kwargs):
+            return None
+    opener = build_opener(ProxyHandler({}), HTTPCookieProcessor(http.cookiejar.CookieJar()), StayLocal())
+    code = dotenv_values(Path.home() / ".local/state/prisanalyse-pi-test/test.env")["SITE_ACCESS_CODE"]
+    try:
+        opener.open(base + "/login", data=urlencode({"code":code}).encode(), timeout=10).close()
+    except HTTPError as exc:
+        if exc.code not in (302,303):
+            raise
+    else:
+        raise SystemExit("Testinnlogging mislyktes.")
+    req = Request(base + "/bolig/data", data=b'{"filters":{}}', headers={"Content-Type":"application/json"})
+    with opener.open(req, timeout=120) as resp:
+        rows = json.load(resp)
+    if not isinstance(rows, list) or not rows:
+        raise SystemExit("Bolig-API ga ingen rader.")
+    print("OK – antall rader fra /bolig/data:", len(rows))
+
 def test():
     if here != root / "deploy/pi/test-db.py" or Path.cwd() != root:
         raise SystemExit("Kjør fra testmappen.")
@@ -76,9 +98,17 @@ def test():
 if __name__ == "__main__":
     try:
         if sys.argv[1:] == ["serve"]:
+            settings = dotenv_values("/home/robert/projects/kupp_env", interpolate=False)
+            for key in ("AWS_REGION","S3_BUCKET_NAME"):
+                if settings.get(key):
+                    os.environ[key] = settings[key]
+            os.environ["AWS_SHARED_CREDENTIALS_FILE"] = "/home/robert/.aws/credentials"
             os.environ["DATABASE_URL"] = dsn
             os.execv(sys.executable, [sys.executable, "-m", "uvicorn", "asgi:app", "--host", "127.0.0.1", "--port", "8800", "--no-proxy-headers"])
-        test()
+        if sys.argv[1:] == ["bolig"]:
+            check_bolig("http://127.0.0.1:8800")
+        else:
+            test()
     except HTTPError as exc:
         sys.exit(f"API-feil HTTP {exc.code}")
     except Exception as exc:
