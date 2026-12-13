@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Akkumulerte soltimer i Norge</title>
+<title>{% if rain %}Akkumulert nedbør{% else %}Akkumulerte soltimer{% endif %} i Norge</title>
 <style>
 *{box-sizing:border-box}
 body{margin:0;background:#f3f6fa;color:#152e45;font:15px/1.45 system-ui,sans-serif}
@@ -36,10 +36,10 @@ small{color:#50657a;font-size:13px}
 </head>
 <body>
 <main>
-<a href="solskinn">← Til solkartet</a>
+<a href="{% if rain %}nedbor{% else %}solskinn{% endif %}">← Til kartet</a>
 <article>
-<h1>Akkumulerte soltimer</h1>
-<p>Sammenlign hvor mange timer solen har skint fra og med første dag i perioden.</p>
+<h1>{% if rain %}Akkumulert nedbør{% else %}Akkumulerte soltimer{% endif %}</h1>
+<p>Sammenlign {% if rain %}nedbør i millimeter{% else %}hvor mange timer solen har skint{% endif %} fra og med første dag i perioden.</p>
 <form id="dates">
 <label>Fra og med<input type="date" id="start" value="{{ start }}" max="{{ today }}" required></label>
 <label>Til og med<input type="date" id="end" value="{{ today }}" max="{{ today }}" required></label>
@@ -51,8 +51,8 @@ small{color:#50657a;font-size:13px}
 <details id="picker"><summary>Velg stasjoner ▾</summary><div id="choices"></div></details>
 <div id="keys"></div>
 <div id="cursor"></div>
-<svg id="chart" role="img" aria-label="Akkumulerte soltimer per stasjon" tabindex="0"></svg>
-<small>Flytt pekeren, trykk på diagrammet eller bruk piltastene for å se en dato. Brudd i linjen viser dager uten måling. Summen omfatter bare målte døgn og kan avvike fra kartets månedssummer. Dagens målinger er foreløpige. Kilde MET Norge / Frost.</small>
+<svg id="chart" role="img" aria-label="Akkumulerte verdier per stasjon" tabindex="0"></svg>
+<small>Flytt pekeren, trykk på diagrammet eller bruk piltastene for å se en dato. Brudd i linjen viser dager uten måling. Summen omfatter bare målte døgn{% if not rain %} og kan avvike fra kartets månedssummer{% endif %}. Dagens målinger er foreløpige. Kilde MET Norge / Frost.</small>
 </section>
 </article>
 </main>
@@ -60,7 +60,7 @@ small{color:#50657a;font-size:13px}
 const el=id=>document.getElementById(id);
 const day=86400000, iso=t=>new Date(t).toISOString().slice(0,10);
 const fmt=t=>new Date(t).toLocaleDateString('nb-NO',{timeZone:'UTC'});
-const hours=n=>n.toLocaleString('nb-NO',{maximumFractionDigits:1})+' t';
+const hours=n=>n.toLocaleString('nb-NO',{maximumFractionDigits:1})+'{% if rain %} mm{% else %} t{% endif %}';
 const colors=['#1262b6','#ba5305','#007960','#8143ae','#be315c','#536576'];
 let series=[],dates=[],selected=[],version=0,inspect=null;
 const cache=new Map();
@@ -74,7 +74,7 @@ async function load(){
     el('status').textContent='Henter døgnmålinger for '+y+' …';
     try{
       if(!cache.has(y)){
-        const response=await fetch('solskinn-dogn/'+y);
+        const response=await fetch({% if rain %}'nedbor-dogn/'+y+'?ids='+encodeURIComponent(new URLSearchParams(location.search).get('ids')||''){% else %}'solskinn-dogn/'+y{% endif %});
         if(!response.ok) throw Error();
         cache.set(y,await response.json());
       }
@@ -99,9 +99,12 @@ async function load(){
     });
     if(count)series.push({...row,total,count});
   }
-  if(!series.length){el('status').textContent='Ingen døgnmålinger i perioden. Velg andre datoer.';return}
+  if(!series.length){el('status').textContent='Ingen døgnmålinger i perioden. Velg andre datoer eller stasjoner.';return}
   series.sort((a,b)=>b.count-a.count||a.name.localeCompare(b.name,'nb'));
   selected=selected.filter(id=>series.some(s=>s.id===id));
+  {% if rain %}
+  selected=series.map(s=>s.id);
+  {% endif %}
   if(!selected.length){
     for(const pattern of [/BERGEN.*FLORIDA|FLORIDA|FLESLAND/i,/BLINDERN|OSLO/i,/SOLA\b|STAVANGER/i,/KJEVIK|KRISTIANSAND/i]){
       const matches=series.filter(s=>pattern.test(s.name)&&!selected.includes(s.id));
@@ -114,6 +117,11 @@ async function load(){
   }
   series.sort((a,b)=>a.name.localeCompare(b.name,'nb'));
   el('status').textContent=fmt(start)+' – '+fmt(end)+' · '+dates.length+' døgn';
+  {% if rain %}
+  const requested=new URLSearchParams(location.search).get('ids')?.split(',')||[];
+  const missing=requested.filter(id=>!series.some(s=>s.id===id));
+  if(missing.length)el('status').textContent+=' · Mangler døgnmålinger for '+missing.join(', ');
+  {% endif %}
   el('choices').replaceChildren();
   for(const row of series){
     const label=document.createElement('label'),box=document.createElement('input');
@@ -154,7 +162,7 @@ function render(){
     add('line',{x1:left,x2:right,y1:y(v),y2:y(v),stroke:'#dee7ee'});
     add('text',{...tick,x:left-7,y:y(v)+4,'text-anchor':'end'},v.toLocaleString('nb-NO'));
   }
-  add('text',{...tick,x:4,y:12},'Timer');
+  add('text',{...tick,x:4,y:12},'{% if rain %}mm{% else %}Timer{% endif %}');
   const ticks=Math.min(n,Math.max(2,Math.floor((right-left)/78)));
   for(let j=0;j<ticks;j++){
     const i=ticks===1?0:Math.round(j*(n-1)/(ticks-1));

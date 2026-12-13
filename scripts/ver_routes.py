@@ -1822,7 +1822,62 @@ def snomengde_kart():
 # =========================
 @ver.route("/nedbor")
 def nedbor_index():
-    return Response(build_precip_county_map_html(county=None, mode="last24h", top_n=50, rank="max"), mimetype="text/html; charset=utf-8")
+    from precip_map import NORWAY_COUNTIES
+    return render_template("ver/nedbor.html", counties=NORWAY_COUNTIES,
+                           today=datetime.now(OSLO).date().isoformat())
+
+
+@ver.route("/nedbor-data")
+def nedbor_data():
+    from precip_map import NORWAY_COUNTIES
+    from scripts.precip_view import county_data
+    county = request.args.get("county")
+    mode = request.args.get("mode", "last24h")
+    if county not in NORWAY_COUNTIES or mode not in {"day","mtd","ytd","last24h","next24h","next48h","next7d"}:
+        return jsonify(error="Ugyldig valg"), 400
+    today = datetime.now(OSLO).date()
+    try:
+        day = _date.fromisoformat(request.args.get("date") or today.isoformat()) if mode in {"day","mtd","ytd"} else today
+        if day > today:
+            return jsonify(error="Velg en tidligere dato"), 400
+        return jsonify(county_data(county, mode, day, int(time.time() // 900)))
+    except ValueError:
+        return jsonify(error="Ugyldig dato eller måling"), 400
+    except (requests.RequestException, RuntimeError):
+        current_app.logger.exception("Nedbør for %s", county)
+        return jsonify(error="Kunne ikke hente nedbør"), 502
+
+
+@ver.route("/nedbor-kurve")
+def nedbor_kurve():
+    today = datetime.now(OSLO).date()
+    return render_template("ver/solskinn_kurve.html", rain=True, today=today.isoformat(),
+                           start=today.replace(month=1, day=1).isoformat())
+
+
+@lru_cache(maxsize=64)
+def _rain_days(year, ids, slot):
+    from scripts.precip_view import observed
+    from precip_map import NORWAY_COUNTIES
+    st = load_station_db()
+    st = st[st.baseId.isin(ids) & st.county.str.casefold().isin([c.casefold() for c in NORWAY_COUNTIES])]
+    if st.empty:
+        return []
+    obs = observed(st, _date(year,1,1), _date(year+1,1,1))
+    if obs.empty:
+        return []
+    names = dict(zip(st.baseId, st.name))
+    return [{"id": sid, "name": str(names.get(sid, sid)),
+             "days": dict(zip(g.period.dt.strftime("%Y-%m-%d"), g.value.astype(float)))}
+            for sid, g in obs.groupby("baseId")]
+
+
+@ver.route("/nedbor-dogn/<int:year>")
+def nedbor_dogn(year):
+    ids = tuple(sorted(set(request.args.get("ids", "").split(","))))
+    if not 1 <= year <= datetime.now(OSLO).year or not 1 <= len(ids) <= 6:
+        return jsonify(error="Ugyldig periode eller utvalg"), 400
+    return jsonify(_rain_days(year, ids, int(time.time() // 1800)))
 
 
 @ver.route("/nedbor-kart")
