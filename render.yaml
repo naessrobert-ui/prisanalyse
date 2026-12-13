@@ -1,5 +1,6 @@
 services:
   - type: cron
+    autoDeployTrigger: "off"
     name: global-oil-flow-refresh
     runtime: python
     schedule: "17 */3 * * *"
@@ -20,6 +21,7 @@ services:
         value: oil-tanker-data
 
   - type: cron
+    autoDeployTrigger: "off"
     name: weather-station-metrics-refresh
     runtime: python
     schedule: "0 */3 * * *"
@@ -46,6 +48,7 @@ services:
         value: "10800"
 
   - type: cron
+    autoDeployTrigger: "off"
     name: media-arkiv-robert-naess
     runtime: python
     # Hver 6. time: henter alle kilder, merger nye treff inn i parquet-
@@ -74,6 +77,7 @@ services:
         sync: false
 
   - type: cron
+    autoDeployTrigger: "off"
     name: media-digest-robert-naess
     runtime: python
     # Mandager kl 06:00 UTC: ukentlig e-postdigest fra media-arkivet.
@@ -106,6 +110,7 @@ services:
         sync: false
 
   - type: cron
+    autoDeployTrigger: "off"
     name: bil-daglig-aggregat
     runtime: python
     # Daglig kl 04:00 UTC (06:00 norsk sommertid). Velges etter at scraperen
@@ -127,6 +132,7 @@ services:
         sync: false
 
   - type: cron
+    autoDeployTrigger: "off"
     name: oppdater-fylke-snapshot
     runtime: python
     # Ukentlig (mandag 03:30 UTC): ber web-tjenesten om aa forhaandsberegne
@@ -144,6 +150,7 @@ services:
         value: https://prisanalyse.no/regnskap/api/fylke/oppdater
 
   - type: cron
+    autoDeployTrigger: "off"
     name: opprett-fylke-indekser
     runtime: python
     # Engangsjobb: oppretter DB-indeksene som gjoer fylkes-uttrekk raske
@@ -165,6 +172,7 @@ services:
         value: eu-north-1
 
   - type: cron
+    autoDeployTrigger: "off"
     name: vaer-treffsikkerhet
     runtime: python
     # 20 over hver time: MET har lagt ut timens varsel, og Frost har rukket å
@@ -200,6 +208,7 @@ services:
         sync: false
 
   - type: cron
+    autoDeployTrigger: "off"
     name: newsweb-monitor-klokke
     runtime: python
     # Hver time 05–18 UTC (dekker 07–19 Oslo både vinter og sommer).
