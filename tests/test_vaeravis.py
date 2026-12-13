@@ -39,3 +39,17 @@ class AvisTest(unittest.TestCase):
             html = vaeravis.vis().get_data(as_text=True)
             self.assertNotIn("Gammelt varsel", html)
             self.assertIn("Værquiz", html)
+
+    def test_avis_paa_vaerdomene(self):
+        from scripts.vaer_varsel import vaer_varsel
+        from vaer_domene import VaerDomeneMiddleware
+        app = Flask(__name__, template_folder=str(Path(__file__).resolve().parents[1]/"templates"))
+        app.register_blueprint(vaer_varsel)
+        app.wsgi_app = VaerDomeneMiddleware(app.wsgi_app, sitemap_sider=[], robots_disallow=[])
+        data = {"neste": {"lead": "Yr test", "vind": {"sted": "Finse", "v": 32, "topp": []}},
+                "_oppdatert": {"neste": time.time()}}
+        with patch("scripts.klima_norge.hent", return_value=data), \
+                patch("scripts.historikk.hent", return_value=pd.DataFrame(index=pd.DatetimeIndex([]),columns=["stasjon","rr","tmin","tmax"])):
+            response = app.test_client().get("/avis", headers={"Host": "blirdetfint.no"})
+            self.assertEqual(response.status_code, 200)
+            self.assertIn("Vindkast på 32,0 m/s i Finse", response.get_data(as_text=True))
