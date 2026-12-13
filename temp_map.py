@@ -1253,7 +1253,7 @@ function(cluster) {
           tags.forEach((tag,i)=>{
             const r=names[i];
             const fits=r.left>=bounds.left && r.right<=bounds.right && r.bottom<=bounds.bottom &&
-              !occupied.some(b=>r.left<b.right+2 && r.right>b.left-2 && r.top<b.bottom+1 && r.bottom>b.top-1);
+              !occupied.some((b,j)=>j!==i && r.left<b.right+2 && r.right>b.left-2 && r.top<b.bottom+1 && r.bottom>b.top-1);
             tag.classList.toggle('named',fits);
             if(fits)occupied.push(r);
           });
