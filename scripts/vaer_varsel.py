@@ -2314,3 +2314,9 @@ def radar_gif(sted: str):
     except requests.RequestException:
         return Response("Radaren er ikke tilgjengelig akkurat nå.", status=502, mimetype="text/plain")
     return Response(body, mimetype="image/gif", headers={"Cache-Control": "public, max-age=300"})
+
+
+@vaer_varsel.get("/ver/avis")
+def vaeravis_side():
+    from scripts.vaeravis import vis
+    return vis()

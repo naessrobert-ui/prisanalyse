@@ -1,0 +1,203 @@
+<!doctype html>
+<html lang="nb">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Væravisen · Blir det fint?</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f6f7f4;color:#102f41;font:16px/1.5 system-ui,sans-serif}
+main,header,footer{max-width:1100px;margin:auto;padding:20px}header,nav,.line,summary{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+header{border-bottom:1px solid #bbc9ca}a{color:#116466;text-underline-offset:4px;font-weight:600}nav a,header a{text-decoration:none}a:hover{text-decoration:underline}
+.logo{color:#102f41;font:bold 28px Georgia;letter-spacing:-1px}.sun{display:inline-block;background:#ffbc46;width:21px;height:21px;border-radius:50%;margin-right:8px}
+small,.note{font-size:14px;color:#506673}h1,h2,h3,p{margin:0 0 14px}h1,h2{font-family:Georgia,serif;line-height:1.08;letter-spacing:-.035em}h1{font-size:clamp(36px,5vw,60px)}h2{font-size:32px}h3{font-size:20px}
+button,input,select{font:inherit;border:1px solid #b7caca;color:inherit;background:white;padding:10px 14px;border-radius:9px;max-width:100%}button,summary,select{cursor:pointer}button:hover{border-color:#117775}button[aria-pressed=true],.primary{color:white;background:#105f60;border-color:transparent}button:disabled{cursor:default;opacity:.8}
+.tabs{display:flex;gap:7px;flex-wrap:wrap;margin:18px 0}.tabs button{font-size:14px;font-weight:600}
+.hero{position:relative;isolation:isolate;background:#103c50;color:white;padding:clamp(21px,4vw,44px);border-radius:20px;overflow:hidden}
+.hero svg{position:absolute;right:0;bottom:0;width:44%;z-index:-1}.hero p,.hero h1{max-width:65%}.hero p{color:#e2f2f6;font-size:18px}
+.kicker{text-transform:uppercase;letter-spacing:.12em;font-weight:750;font-size:12px;color:#146864;margin-bottom:14px}.hero .kicker{color:#ffcf78}
+.grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;margin:16px 0 30px;align-items:start}
+.box,details{padding:22px;background:white;border:1px solid #dbe4e3;border-radius:16px;min-width:0;overflow-wrap:anywhere}
+summary{display:block;list-style:none}summary::-webkit-details-marker{display:none}summary strong{font-size:30px;letter-spacing:-1px}summary .line{gap:4px}summary b{font-size:18px}summary small{display:block}summary .more{color:#116466;font-size:13px}details[open] .more{font-size:0}details[open] .more:after{content:'Lukk −';font-size:13px}
+.row{display:flex;justify-content:space-between;gap:10px;border-top:1px solid #dfe8e8;padding:9px 0;font-size:14px}.row b{white-space:nowrap}
+.facts{display:flex;flex-wrap:wrap;gap:10px 24px;margin-top:15px;font-size:15px}.facts b{color:#126b68}
+section{scroll-margin-top:12px;margin:28px 0}.games{display:grid;grid-template-columns:1fr 1fr;gap:16px}.games section{margin:0}.quiz{background:#e0f1ee}.tips{background:#fff0d0}
+#answers button{display:block;margin:7px 0;width:100%;text-align:left}#answers .yes{background:#116450;color:white}#answers .no{background:#962d36;color:white}
+label{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:10px 0}input{width:115px}footer{border-top:1px solid #ccd8d8;font-size:14px}
+@media(max-width:780px){.grid{grid-template-columns:1fr 1fr}.games{grid-template-columns:1fr}.hero p,.hero h1{max-width:100%}.hero svg{opacity:.15;width:80%}nav{font-size:14px}.box,details{padding:16px}}
+@media(max-width:540px){.grid{grid-template-columns:1fr;gap:9px}main,header{padding:14px}.hero p{font-size:16px}.tabs button{padding:8px 10px}summary strong{font-size:25px}.logo{font-size:24px}nav{gap:10px}summary .line{gap:8px}}
+</style>
+<header><a class="logo" href="/ver/varsel/bergen"><span class="sun"></span>Blir det fint?</a>
+<nav><a href="/ver/varsel/bergen">Lokalt vær</a><a href="/ver/klima">Norgeskart</a><a href="#historie">Rekorder</a><a href="#quiz">Quiz</a><a href="#tips">Værtipping</a></nav></header>
+<main>
+<div class="line"><h2 style="margin:0">Væravisen</h2><small>{{ dag.strftime('%d.%m.%Y') }} · Norge</small></div>
+<div class="tabs">{% for k,label in perioder.items() %}<button data-key="{{k}}" aria-pressed="{{'true' if loop.first else 'false'}}">{{label}}</button>{% endfor %}</div>
+{% for k,label in perioder.items() %}
+<article id="{{k}}" {% if not loop.first %}hidden{% endif %}>
+{% if k in sider %}
+{% set p,title,story,time = sider[k] %}
+<div class="hero">
+<svg viewBox="0 0 460 310" aria-hidden="true"><circle cx="300" cy="136" r="89" fill="#ffca69"/><path fill="#478594" d="M0 310L145 158 218 223 348 104 460 197V310"/><path fill="#d2eceb" d="M288 159L348 104 403 150 354 135 337 151 331 140Z"/><path fill="#246477" d="M0 310L107 230 204 271 344 185 460 227V310"/><path fill="#0c3148" d="M0 310L177 262 244 279 460 216V310"/></svg>
+<div class="kicker">{{label}} · Oppdatert {{time}}</div><h1>{{title}}</h1>
+<p>{{story}}</p><div>{{p.lead}}</div></div>
+<div class="facts">{% for v,txt in p.fakta %}<span><b>{{v}}</b> {{txt}}</span>{% endfor %}</div>
+<div class="grid">
+{% for key,(name,unit) in felt.items() %}{% set x=p.get(key) %}
+{% if x %}
+<details><summary><div class="kicker">{{'Nysnø' if x.nysno else name}}</div>
+<div class="line"><strong>{{tall(x.v)}} {{unit}}</strong><span class="more">Topp {{1+x.topp|length}} ＋</span></div>
+<b>{{x.sted}}</b><small>{{x.fylke}}{% if p.get("datoer",{}).get(key) %} · {{p.datoer[key]}}{% endif %}</small></summary>
+<p class="note">{{x.merk}}</p>
+{% for place,value,county,lat,lon in x.topp %}<div class="row"><span>{{loop.index+1}}. {{place}}<small> · {{county}}</small></span><b>{{tall(value)}} {{unit}}</b></div>{% endfor %}
+<small>{{x.antall}} steder med data</small></details>
+{% elif p.get('tom',{}).get(key) %}<div class="box">{{p.tom[key]}}</div>{% endif %}
+{% endfor %}</div>
+{% else %}<div class="box"><h2>{{label}}</h2>Vi mangler ferske tall for denne perioden. Prøv en annen periode eller kom tilbake senere.</div>{% endif %}
+</article>{% endfor %}
+{% if avvik %}<section class="box"><div class="kicker">Denne måneden</div><h2>Hvor skiller været seg ut?</h2>
+{% for a in avvik %}<div class="row"><span><strong>{{a.sted}}</strong> {{a.tekst}}</span><b>{{a.tag}}</b></div>{% endfor %}</section>{% endif %}
+<div class="games">
+<section class="box quiz" id="quiz"><div class="kicker">Værquiz · 5 spørsmål</div><h2>Hvor mye kan du?</h2>
+<label>Velg runde<select id="level"><option>Dagens quiz</option><option>Lett</option><option>Middels</option><option>Vanskelig</option></select></label>
+<div id="round" aria-live="polite"><p id="count"></p><h3 id="question"></h3><div id="answers"></div><p id="feedback"></p></div>
+<button id="next" class="primary" hidden>Neste spørsmål →</button></section>
+<section class="box tips" id="tips"><div class="kicker">Bergen · Florida</div><h2>Tipp været {{maal.strftime('%d.%m.')}}</h2>
+<p>Hva kommer målestasjonen til å vise? Lever før kl. 21 norsk tid dagen før.</p>
+<form id="bet">
+<label>Høyeste temperatur °C<input aria-label="Maks" type="number" required min="-40" max="45" step=".1"></label>
+<label>Laveste temperatur °C<input aria-label="Min" type="number" required min="-40" max="45" step=".1"></label>
+<label>Nedbør i mm<input aria-label="Nedbør" type="number" required min="0" max="400" step=".1"></label>
+<button class="primary">Lagre mitt tips</button></form><p id="receipt" role="status"></p>
+<div id="scores"></div><small>Personlig konkurranse på denne enheten. 100 poeng per svar. Du mister 10 poeng per grad og 5 per mm feil, ned til null. Fasiten kommer når alle tre målingene er klare.</small></section>
+</div>
+<section id="historie"><div class="kicker">På denne datoen · Bergen–Florida</div><h2>Rekordjakt for {{igaar.strftime('%d.%m.')}}</h2>
+<p>Hvordan var gårsdagen sammenlignet med samme dato tidligere år? Her er de tidligere ytterpunktene i måleserien.</p>
+<div class="grid">{% for h in historie %}<div class="box"><div class="kicker">{{h.navn}} · {{h.aar}}</div><h2>{{h.verdi}} {{h.enhet}}</h2>
+<p>{{h.status}}</p><small>{{h.antall}} tidligere år med målinger</small></div>{% else %}<p>Vi mangler tilstrekkelig historikk.</p>{% endfor %}</div>
+<p class="note">Minst 20 tidligere måleår per kategori. Hull i serien kan forekomme. Resultatene er foreløpige.</p>
+{% if fakta %}<div class="box"><div class="kicker">Visste du at …</div>
+<h3>På {{igaar.strftime('%d.%m.')}} har det falt minst 1 mm nedbør i {{fakta.vaate}} av {{fakta.antall}} år med målinger på Florida.</h3>
+<p>Vi har sett på årene {{fakta.fra}}–{{fakta.til}}. Det tilsvarer {{(100*fakta.vaate/fakta.antall)|round|int}} prosent av måledagene på denne datoen.</p></div>{% endif %}
+<a href="/ver/historikk/bergen">Utforsk Bergens værhistorie →</a></section>
+</main>
+<footer>Kilder: <a href="https://www.met.no/">MET Norge</a> · Yr og Frost · <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>. Automatiske sammendrag av utvalgte steder. Måletidspunkt kan variere mellom værtyper. Se <a href="https://www.yr.no/nb/farevarsler">offisielle farevarsler</a>.</footer>
+<script>
+const el=id=>document.getElementById(id);
+document.querySelectorAll('[data-key]').forEach(b=>b.onclick=()=>{
+  document.querySelectorAll('[data-key]').forEach(t=>{
+    t.setAttribute('aria-pressed',String(t===b));
+    el(t.dataset.key).hidden=t!==b;
+  });
+});
+const bank=[
+[
+['Hvor mange liter vann er én mm regn på én m²?','1 liter','10 liter','0,1 liter','En millimeter over en kvadratmeter gir én kubikkdesimeter.'],
+['Hvor kommer en nordavind fra?','Nord','Sør','Vest','Vindretningen angir hvor vinden kommer fra.'],
+['Hva måler et barometer?','Lufttrykk','Vind','Soltimer','Lufttrykk oppgis ofte i hektopascal.'],
+['Hva ser du vanligvis først i et tordenvær?','Lynet','Du hører torden først','Begge samtidig','Lys beveger seg mye raskere enn lyd.'],
+['Hva er tåke laget av?','Små vanndråper eller iskrystaller','Bare vanndamp','Røyk','Vanndamp er usynlig. Tåkedråper og iskrystaller sprer lyset.'],
+['Hvilken temperatur er lavest?','−12 °C','−3 °C','0 °C','Jo lenger under null, desto kaldere.'],
+['Hvor mange timer er det i en uke?','168','144','180','Sju døgn ganger 24 timer er 168 timer.']
+],[
+['Hvor mye er 10 m/s i km/t?','36','60','28','Gang antall meter per sekund med 3,6.'],
+['Hva måler et hygrometer?','Luftfuktighet','Snødybde','Sikt','Det kan vise relativ luftfuktighet i prosent.'],
+['Hva kalles grensen mellom to luftmasser?','Front','Isobar','Solhverv','Luftmassene kan ha ulik temperatur og fuktighet.'],
+['Hva er en isobar?','Linje med likt lufttrykk','Linje med lik temperatur','Linje med lik nedbør','Tette isobarer viser at trykket endrer seg raskt over kort avstand.'],
+['Hvor mye vann faller på et tak på 80 m² ved 15 mm regn?','1 200 liter','120 liter','12 000 liter','Regn med vannrett areal. 80 ganger 15 gir 1 200 liter.'],
+['Hva skjer ofte når luft stiger over fjell?','Den kjøles ned','Den varmes opp','Trykket øker','Luften utvider seg når trykket faller.'],
+['Hvor mange år dekker perioden 1991–2020?','30','29','31','Både første og siste år teller med i klimanormalen.']
+],[
+['Hva betyr en temperaturforskjell på 5 kelvin?','5 °C forskjell','278,15 °C forskjell','−268,15 °C forskjell','Kelvin og celsius har like store trinn.'],
+['Hvor mye er 1 hPa?','100 pascal','1 000 pascal','10 pascal','Hekto betyr hundre.'],
+['Hva skjer med duggpunktet ved metning over vann?','Det er lik lufttemperaturen','Det er alltid null','Det er under lufttemperaturen','Ved metning over vann er relativ fuktighet 100 %.'],
+['Hvor roterer luft mot klokken rundt lavtrykk i stor skala?','Nordlige halvkule','Sørlige halvkule','På begge','Corioliseffekten bøyer bevegelsen mot høyre på den nordlige halvkule.'],
+['Hva er albedo?','Andelen innkommende stråling som reflekteres','Samlet varmestråling','Luftens tetthet','Nysnø har høy albedo.'],
+['Hva er en temperaturinversjon?','Temperaturen stiger med høyden i et lag','Temperaturen er konstant','Et brått vindskifte','Kald luft kan bli liggende i dalbunnen under varmere luft.'],
+['Hva tilsvarer 1 knop?','1,852 km/t','1,609 km/t','3,6 km/t','En knop er én nautisk mil per time.']
+]];
+{% if fakta %}
+bank.push([["Hvor mange av {{fakta.antall}} målte år på Florida i Bergen fikk minst 1 mm nedbør den {{igaar.strftime('%d.%m.')}} ({{fakta.fra}}–{{fakta.til}})?",
+"{{fakta.vaate}} år","{{(fakta.vaate+7)%(fakta.antall+1)}} år","{{(fakta.vaate+14)%(fakta.antall+1)}} år",
+"Dette er registrert nedbør i Bergens historiske måleserie."]]);
+{% endif %}
+const day={{dag.isoformat()|tojson}}, target={{maal.isoformat()|tojson}}, actual={{fasit|tojson}};
+let questions,pos,points,seed;
+function shuffle(items){
+  const copy=items.slice();
+  for(let i=copy.length-1;i>0;i--){
+    seed=(Math.imul(1664525,seed)+1013904223)>>>0;
+    const j=Math.floor(seed/4294967296*(i+1));
+    [copy[i],copy[j]]=[copy[j],copy[i]];
+  }
+  return copy;
+}
+function start(){
+  const level=el('level').selectedIndex;
+  seed=level?Date.now()>>>0:Number(day.replaceAll('-',''));
+  questions=level?shuffle(bank[level-1]).slice(0,5):
+    [...shuffle(bank[0]).slice(0,2),...shuffle(bank[1]).slice(0,2),shuffle(bank[3]||bank[2])[0]];
+  pos=points=0;
+  ask();
+}
+function ask(){
+  el('answers').replaceChildren();
+  el('feedback').textContent='';
+  el('count').textContent=points+' av 5 riktige';
+  if(pos===5){
+    el('question').textContent=points===5?'Full pott!':'Runden er ferdig!';
+    el('feedback').textContent=el('level').selectedIndex?'Prøv en ny runde.':'Alle får samme fem spørsmål i dag. Prøv et nivå eller spill igjen i morgen.';
+    el('next').textContent='Spill igjen';
+    el('next').onclick=start;
+    return;
+  }
+  el('next').hidden=true;
+  el('count').textContent='Spørsmål '+(pos+1)+' av 5 · '+points+' riktige';
+  const q=questions[pos];
+  el('question').textContent=q[0];
+  for(const answer of shuffle(q.slice(1,4))){
+    const b=document.createElement('button');
+    b.textContent=answer;
+    b.onclick=()=>{
+      for(const option of el('answers').children){
+        option.disabled=true;
+        if(option.textContent===q[1])option.className='yes';
+      }
+      if(answer===q[1])points++;else b.className='no';
+      el('feedback').textContent=(answer===q[1]?'Riktig! ':'Riktig svar er '+q[1]+'. ')+q[4];
+      el('next').hidden=false;
+      el('next').textContent=pos===4?'Vis resultat':'Neste spørsmål →';
+      el('next').onclick=()=>{pos++;ask()};
+    };
+    el('answers').append(b);
+  }
+}
+el('level').onchange=start;
+start();
+const key='bdf-tips-v1';
+const fmt=a=>a.map((x,i)=>x.toLocaleString('nb-NO')+(i===2?' mm':'°')).join(' / ');
+function showTips(){
+  const all=JSON.parse(localStorage.getItem(key)||'{}');
+  el('bet').hidden=!!all[target];
+  el('receipt').textContent=all[target]?'Ditt tips · '+fmt(all[target]):'';
+  el('scores').replaceChildren();
+  for(const d of Object.keys(all).sort().reverse().filter(d=>d!==target).slice(0,7)){
+    const row=document.createElement('p'), a=actual[d], t=all[d];
+    const score=a?Math.round(a.reduce((s,x,i)=>s+Math.max(0,100-Math.abs(x-t[i])*(i===2?5:10)),0)):null;
+    row.textContent=d+' · '+fmt(t)+(a?' · Fasit '+fmt(a)+' · '+score+'/300 poeng':' · Fasit mangler');
+    el('scores').append(row);
+  }
+}
+el('bet').onsubmit=e=>{
+  e.preventDefault();
+  const values=Array.from(e.target.querySelectorAll('input'),i=>i.valueAsNumber);
+  if(values[0]<values[1]){el('receipt').textContent='Maksimum må være minst like høyt som minimum.';return}
+  const deadline=new Date(target+'T00:00:00Z');
+  deadline.setUTCDate(deadline.getUTCDate()-1);
+  const now=new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Oslo',dateStyle:'short',timeStyle:'short'}).format(new Date());
+  if(now>=deadline.toISOString().slice(0,10)+' 21:00'){el('receipt').textContent='Fristen er ute. Last siden på nytt.';return}
+  try{
+    const all=JSON.parse(localStorage.getItem(key)||'{}');
+    if(!all[target])all[target]=values;
+    localStorage.setItem(key,JSON.stringify(all));
+    showTips();
+  }catch{el('receipt').textContent='Kunne ikke lagre i nettleseren.'}
+};
+try{showTips()}catch{el('receipt').textContent='Lokal lagring er utilgjengelig.'}
+</script></html>
