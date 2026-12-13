@@ -1863,7 +1863,24 @@ def _rain_days(year, ids, slot):
     st = st[st.baseId.isin(ids) & st.county.str.casefold().isin([c.casefold() for c in NORWAY_COUNTIES])]
     if st.empty:
         return []
-    obs = observed(st, _date(year,1,1), _date(year+1,1,1))
+    start, end = _date(year,1,1), _date(year+1,1,1)
+    obs = observed(st, start, end)
+    # Several road stations publish hourly totals only. Require 24 distinct
+    # hourly sums for each UTC day, with timestamps at the end of the hour.
+    missing = st if obs.empty else st[~st.baseId.isin(obs.baseId)]
+    if not missing.empty:
+        offset = pd.Timedelta(hours=1)
+        try:
+            hourly = observed(missing, pd.Timestamp(start, tz="UTC") + offset,
+                              pd.Timestamp(end, tz="UTC") + offset, hourly=True)
+        except (requests.RequestException, RuntimeError):
+            current_app.logger.exception("Mangler timesdata for nedbør")
+            hourly = pd.DataFrame()
+        if not hourly.empty:
+            hourly["period"] = (hourly.period - offset).dt.floor("D")
+            daily = hourly.groupby(["baseId", "period"]).value.agg(["sum", "size"]).reset_index()
+            daily = daily.loc[daily["size"] == 24].rename(columns={"sum": "value"})
+            obs = pd.concat([obs, daily[["baseId","period","value"]]], ignore_index=True)
     if obs.empty:
         return []
     names = dict(zip(st.baseId, st.name))
@@ -1898,6 +1915,37 @@ def nedbor_kart() -> Response:
 # =========================
 # SOLSKINN
 # =========================
+@lru_cache(maxsize=64)
+def _sun_reference(sid):
+    from sunshine_map import ELEMENT_SUN_DAILY, _env_auth, fetch_observations_interval
+
+    with requests.Session() as session:
+        df = fetch_observations_interval(
+            session, auth=_env_auth(), sources=[sid],
+            referencetime="1991-01-01/2021-01-01", elements=ELEMENT_SUN_DAILY,
+            timeout=20, batch_size=1, limit=10000,
+        )
+    if df.empty:
+        return {}
+    df = df.loc[df.value.between(0, 24) & df.referenceTime.dt.year.between(1991, 2020)].copy()
+    df["date"] = df.referenceTime.dt.strftime("%Y-%m-%d")
+    df = df.sort_values(["qualityCode", "sourceId"]).drop_duplicates("date")
+    summary = df.groupby(df.date.str[5:]).value.agg(["count", "mean"])
+    return {md: round(row["mean"], 5) for md, row in summary.iterrows() if row["count"] >= 20}
+
+
+@ver.route("/solskinn-normal/<sid>")
+def solskinn_normal(sid):
+    st = load_station_db()
+    if not ((st.baseId == sid) & (st.has_sun == True)).any():
+        return jsonify(error="Ukjent stasjon"), 404
+    try:
+        return jsonify(_sun_reference(sid))
+    except (requests.RequestException, RuntimeError):
+        current_app.logger.exception("Solhistorikk for %s", sid)
+        return jsonify(error="Kunne ikke hente historikk"), 502
+
+
 @ver.route("/solskinn-kurve")
 def solskinn_kurve():
     today = datetime.now(OSLO).date()

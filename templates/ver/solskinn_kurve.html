@@ -49,10 +49,19 @@ small{color:#50657a;font-size:13px}
 <div id="status" role="status"></div>
 <section hidden id="result">
 <details id="picker"><summary>Velg stasjoner ▾</summary><div id="choices"></div></details>
+{% if not rain %}
+<label style="display:block;margin:12px 0">Vis i diagrammet
+<select id="compare" style="padding:10px;border-radius:9px;background:white;color:#154a76;border:1px solid #bdd0de;font:600 15px system-ui;max-width:100%">
+<option value="sum">Akkumulerte soltimer</option>
+<option value="year">Mot fjoråret</option>
+<option value="normal">Mot normalen 1991–2020</option>
+</select></label>
+{% endif %}
+<p id="method"></p><div role="status" id="wait"></div>
 <div id="keys"></div>
 <div id="cursor"></div>
 <svg id="chart" role="img" aria-label="Akkumulerte verdier per stasjon" tabindex="0"></svg>
-<small>Flytt pekeren, trykk på diagrammet eller bruk piltastene for å se en dato. Brudd i linjen viser dager uten måling. Summen omfatter bare målte døgn{% if not rain %} og kan avvike fra kartets månedssummer{% endif %}. Dagens målinger er foreløpige. Kilde MET Norge / Frost.</small>
+<small>Flytt pekeren, trykk på diagrammet eller bruk piltastene for å se en dato. Brudd i linjen viser dager uten måling. Summen omfatter bare målte døgn{% if not rain %} og kan avvike fra kartets månedssummer{% endif %}. {% if rain %}For stasjoner uten døgnmålinger summeres 24 komplette timer per UTC-døgn.{% endif %} Dagens målinger er foreløpige. Kilde MET Norge / Frost.</small>
 </section>
 </article>
 </main>
@@ -66,7 +75,7 @@ let series=[],dates=[],selected=[],version=0,inspect=null;
 const cache=new Map();
 async function load(){
   const start=Date.parse(el('start').value),end=Date.parse(el('end').value);
-  const ticket=++version;
+  const ticket=++version;revision++;plot=[];
   el('result').hidden=true;
   if(!(start<=end)){el('status').textContent='Sluttdato må være på eller etter startdato.';return}
   const all=new Map();
@@ -128,28 +137,95 @@ async function load(){
     box.type='checkbox';box.value=row.id;box.checked=selected.includes(row.id);
     box.onchange=()=>{
       selected=box.checked?[...selected,row.id]:selected.filter(id=>id!==row.id);
-      render();
+      compare();
     };
     label.append(box,row.name);el('choices').append(label);
   }
   el('result').hidden=false;
+  compare();
+}
+const normals=new Map(),previous=new Map();
+let plot=[],comparison='sum',revision=0;
+async function compare(){
+  const token=++revision;
+  const mode=el('compare')?.value||'sum';
+  const rows=selected.map(id=>series.find(s=>s.id===id));
+  const hint=el('method');
+  const wait=el('wait');
+  plot=[];
+  el('chart').hidden=true;el('keys').replaceChildren();el('cursor').textContent='';
+  hint.textContent=mode==='sum'?'':(mode==='year'?'Avvik fra samme datoer ett år tidligere.':'Avvik fra beregnet døgnsnitt 1991–2020. Minst 20 år med målinger på hver kalenderdato kreves. Dette er ikke en offisiell klimanormal.')+' Over null betyr mer sol. Bare datoer med begge verdier teller. 29. februar utelates.';
+  wait.textContent=mode==='sum'?'':'Henter historiske målinger …';
+  const missing=new Set();
+  try{
+    if(mode==='year'){
+      for(const year of new Set(dates.map(d=>Number(d.slice(0,4))-1))){
+        if(token!==revision)return;
+        if(!previous.has(year)){
+          if(!cache.has(year)){
+            const response=await fetch('solskinn-dogn/'+year);
+            if(!response.ok)throw Error();
+            cache.set(year,await response.json());
+          }
+          previous.set(year,new Map(cache.get(year).map(s=>[s.id,s.days])));
+        }
+      }
+    }
+    if(mode==='normal'){
+      const queue=rows.filter(s=>!normals.has(s.id));
+      async function next(){
+        while(queue.length&&token===revision){
+          const s=queue.shift();
+          try{
+            const response=await fetch('solskinn-normal/'+encodeURIComponent(s.id));
+            if(!response.ok)throw Error();
+            normals.set(s.id,await response.json());
+          }catch(e){missing.add(s.name)}
+        }
+      }
+      await Promise.all([next(),next()]);
+    }
+  }catch(e){
+    if(token===revision)wait.textContent='Kunne ikke hente sammenligningen. Prøv igjen.';
+    return;
+  }
+  if(token!==revision)return;
+  wait.textContent=missing.size?'Kunne ikke hente historikk for '+[...missing].join(', '):'';
+  comparison=mode;
+  plot=rows.map(s=>{
+    if(mode==='sum')return s;
+    let count=0,total=0,measured=0,reference=0;
+    const values=dates.map(d=>{
+      const md=d.slice(5),year=Number(d.slice(0,4))-1;
+      const ref=mode==='normal'?normals.get(s.id)?.[md]:previous.get(year)?.get(s.id)?.[year+'-'+md];
+      if(md==='02-29'||s.days[d]==null||ref==null)return null;
+      count++;measured+=s.days[d];reference+=ref;
+      total=measured-reference;
+      return total;
+    });
+    return {...s,values,total,count,measured,reference};
+  });
+  el('chart').hidden=false;
   render();
 }
+if(el('compare'))el('compare').onchange=compare;
 function render(){
-  if(el('result').hidden)return;
+  if(el('result').hidden||!plot.length)return;
   document.querySelectorAll('#choices input').forEach(box=>{
     box.disabled=box.checked?selected.length===1:selected.length>=colors.length;
   });
   document.querySelector('summary').textContent='Velg stasjoner ('+selected.length+' av 6) ▾';
-  const rows=selected.map(id=>series.find(s=>s.id===id));
+  const rows=plot;
   const svg=el('chart'),w=svg.clientWidth,h=svg.clientHeight,n=dates.length;
   const left=52,right=w-18,bottom=h-35,top=26;
-  const peak=Math.max(1,...rows.map(s=>s.total));
+  const diff=comparison!=='sum';
+  const peak=Math.max(1,...rows.map(s=>s.values.reduce((m,v)=>Math.max(m,Math.abs(v)),0)));
   const base=10**Math.floor(Math.log10(peak/5));
   const step=[1,2,2.5,5,10].find(k=>k*base>=peak/5)*base;
   const ceiling=Math.ceil(peak/step)*step;
   const x=i=>n===1?(left+right)/2:left+i*(right-left)/(n-1);
-  const y=v=>bottom-(bottom-top)*v/ceiling;
+  const floor=diff?-ceiling:0;
+  const y=v=>bottom-(bottom-top)*(v-floor)/(ceiling-floor);
   svg.replaceChildren();el('keys').replaceChildren();
   function add(type,props,text=''){
     const node=document.createElementNS(svg.namespaceURI,type);
@@ -157,9 +233,9 @@ function render(){
     node.textContent=text;svg.append(node);return node;
   }
   const tick={fill:'#50657a','font-size':12};
-  for(let j=0;j<=Math.round(ceiling/step);j++){
+  for(let j=Math.round(floor/step);j<=Math.round(ceiling/step);j++){
     const v=j*step;
-    add('line',{x1:left,x2:right,y1:y(v),y2:y(v),stroke:'#dee7ee'});
+    add('line',{x1:left,x2:right,y1:y(v),y2:y(v),stroke:v===0?'#688297':'#dee7ee'});
     add('text',{...tick,x:left-7,y:y(v)+4,'text-anchor':'end'},v.toLocaleString('nb-NO'));
   }
   add('text',{...tick,x:4,y:12},'{% if rain %}mm{% else %}Timer{% endif %}');
@@ -172,6 +248,7 @@ function render(){
     const card=document.createElement('div'),value=document.createElement('b'),note=document.createElement('small');
     card.className='key';card.style.setProperty('--ink',colors[k]);
     note.textContent=s.count+' av '+n+' døgn målt';
+    if(diff)note.textContent=s.count?hours(s.measured)+' mot '+hours(s.reference)+' · '+s.count+' av '+n+' døgn sammenlignet':'For lite historikk';
     card.append(s.name,value,note);el('keys').append(card);
     let path='';
     s.values.forEach((v,i)=>{
@@ -185,12 +262,12 @@ function render(){
   const guide=add('line',{y1:top,y2:bottom,stroke:'#597084','stroke-dasharray':'3 4'});
   function show(i){
     inspect=i;
-    el('cursor').textContent=i==null?'Sum for hele perioden':'Sum til og med '+fmt(dates[i]);
+    el('cursor').textContent=(diff?'Avvik':'Sum')+(i==null?' for hele perioden':' til og med '+fmt(dates[i]));
     guide.style.display=i==null?'none':'';
     guide.setAttribute('x1',x(i));guide.setAttribute('x2',x(i));
     marks.forEach(({value,dot},k)=>{
       const v=i==null?rows[k].total:rows[k].values[i];
-      value.textContent=v==null?'Ikke målt':hours(v);
+      value.textContent=!rows[k].count?'–':v==null?'Mangler data':(diff&&v>=0.05?'+':'')+hours(Math.abs(v)<0.05?0:v);
       dot.style.display=i==null||v==null?'none':'';
       dot.setAttribute('cx',x(i));dot.setAttribute('cy',y(v));
     });
