@@ -111,7 +111,7 @@ let picks=[...new Set((params.get('ids')||'').split(',').filter(id=>stations.has
 let origin='Valgt på kartet',browse=false;
 if(!picks.length){
   origin=national?'Forslag fra fire byer':'Forslag i kartutsnittet';
-  const preferred=[/BERGEN.*FLORIDA/i,/OSLO.*BLINDERN/i,/TRONDHEIM.*GLØSHAUGEN/i,/^TROMSØ$/i];
+  const preferred=[/BERGEN.*FLORIDA/i,/OSLO.*BLINDERN/i,/TRONDHEIM.*VOLL$/i,/^TROMSØ$/i];
   const distance=([id,name,c,lat,lon])=>hasBox?(lat-(north+south)/2)**2+((lon-(east+west)/2)*Math.cos(lat*Math.PI/180))**2:0;
   const ranked=[...local].sort((a,b)=>distance(a)-distance(b));
   for(const pattern of preferred){
@@ -119,10 +119,10 @@ if(!picks.length){
     if(site)picks.push(site[0]);
   }
   for(const [id,name] of ranked){
-    if(picks.length>=4)break;
+    if(national||picks.length>=4)break;
     if(!picks.includes(id)&&!/^([ERF]V?\s?\d|KV\d)/i.test(name))picks.push(id);
   }
-  if(!picks.length&&ranked.length)picks=[ranked[0][0]];
+  if(!national&&!picks.length&&ranked.length)picks=[ranked[0][0]];
   if(!picks.length)origin='Velg stasjoner';
 }
 el('nearby').textContent=(hasBox?'I kartutsnittet':'Alle stasjoner')+' ('+local.length+')';
