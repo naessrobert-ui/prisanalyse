@@ -561,8 +561,9 @@ def make_empty_map_with_dropdown(
     )
 
     temp_opts = "\n".join(
-        f'<option value="{k}" {"selected" if k == selected_temp else ""}>{v["label"]}</option>'
-        for k, v in TEMP_TYPES.items()
+        f'<label style="display:flex;align-items:center;gap:3px;padding:8px 4px;cursor:pointer;background:#eef5fc;border-radius:8px;font-size:13px">'
+        f'<input type="radio" name="tempSel" value="{k}" {"checked" if selected_temp == k else ""}>{label}</label>'
+        for k, label in [("mean", "Gjennomsnitt"), ("min", "Min"), ("max", "Maks")]
     )
 
     period_opts: dict[Period, str] = {
@@ -610,13 +611,9 @@ def make_empty_map_with_dropdown(
       </select>
 
       <label style="font-size:12px; color:#64748b;">Temperatur</label>
-      <select id="tempSel" style="
-        width:100%; margin-top:4px; margin-bottom:10px;
-        padding:8px 10px; border:1px solid #e2e8f0; border-radius:10px;
-        background:white;
-      ">
+      <div role="group" aria-label="Temperaturmål" style="display:flex;gap:4px;margin:5px 0 12px">
         {temp_opts}
-      </select>
+      </div>
 
       <label style="font-size:12px; color:#64748b;">Periode</label>
       <select id="periodSel" style="
@@ -695,7 +692,7 @@ def make_empty_map_with_dropdown(
           alert('Velg fylke først.');
           return;
         }}
-        const t = document.getElementById('tempSel').value || 'min';
+        const t = document.querySelector('input[name=tempSel]:checked')?.value || 'mean';
         const p = document.getElementById('periodSel').value || 'last';
 
         const qs = new URLSearchParams();
@@ -795,8 +792,9 @@ def make_temp_map(
         ]
     )
     temp_opts = "\n".join(
-        f'<option value="{k}" {"selected" if k == selected_temp else ""}>{v["label"]}</option>'
-        for k, v in TEMP_TYPES.items()
+        f'<label style="display:flex;align-items:center;gap:3px;padding:8px 4px;cursor:pointer;background:#eef5fc;border-radius:8px;font-size:13px">'
+        f'<input type="radio" name="tempSel" value="{k}" {"checked" if selected_temp == k else ""}>{label}</label>'
+        for k, label in [("mean", "Gjennomsnitt"), ("min", "Min"), ("max", "Maks")]
     )
     period_opts: dict[Period, str] = {
         "last": "Siste døgn",
@@ -841,13 +839,9 @@ def make_temp_map(
       </select>
 
       <label style="font-size:12px; color:#64748b;">Temperatur</label>
-      <select id="tempSel" style="
-        width:100%; margin-top:4px; margin-bottom:10px;
-        padding:8px 10px; border:1px solid #e2e8f0; border-radius:10px;
-        background:white;
-      ">
+      <div role="group" aria-label="Temperaturmål" style="display:flex;gap:4px;margin:5px 0 12px">
         {temp_opts}
-      </select>
+      </div>
 
       <label style="font-size:12px; color:#64748b;">Periode</label>
       <select id="periodSel" style="
@@ -926,7 +920,7 @@ def make_temp_map(
           alert('Velg fylke først.');
           return;
         }}
-        const t = document.getElementById('tempSel').value || 'min';
+        const t = document.querySelector('input[name=tempSel]:checked')?.value || 'mean';
         const p = document.getElementById('periodSel').value || 'last';
 
         const qs = new URLSearchParams();

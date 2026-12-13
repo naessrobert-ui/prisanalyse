@@ -422,8 +422,8 @@ body{background:#0a0f1e;color:#e2e8f0;font-family:system-ui,-apple-system,sans-s
           <div class="kort-ikon">🌡️</div>
           <span class="kort-badge b-rød">Temp</span>
         </div>
-        <div class="kort-tittel">Min temperatur siste døgn</div>
-        <div class="kort-tekst">Velg fylke og se nyeste døgn-minimum (P1D) per stasjon. Perfekt for å finne frostpunkter.</div>
+        <div class="kort-tittel">Temperatur i Norge</div>
+        <div class="kort-tekst">Sammenlign gjennomsnitt, minimum og maksimum for målinger og varsler.</div>
         <div class="kort-lenke">Åpne</div>
       </a>
 
@@ -1684,8 +1684,8 @@ def min_temp_map():
         top_n = 0
     html = build_min_temp_map_html(
         county=request.args.get("county") or "ALL",
-        temp=request.args.get("temp", "max"),
-        period=request.args.get("period", "next7d"),
+        temp=request.args.get("temp", "mean"),
+        period=request.args.get("period", "last"),
         date_str=request.args.get("date"),
         month_str=request.args.get("month"),
         year_str=request.args.get("year"),

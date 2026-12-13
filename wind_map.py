@@ -582,7 +582,7 @@ def build_wind_map_html(*, mode: Mode = 'observed', period: Period = 'hour', met
         wind_station_count_note = f'Viser {len(merged)} av {len(stations)} vindstasjoner i utsnittet.'
 
     if merged.empty:
-        m = folium.Map(location=[64.5, 14.5], zoom_start=4, tiles='CartoDB positron')
+        m = folium.Map(location=[64.5, 14.5], zoom_start=4, tiles='OpenStreetMap')
         folium.Marker([64.5, 14.5], tooltip='Ingen vinddata tilgjengelig for valgt filter.').add_to(m)
         return m.get_root().render()
 
@@ -593,7 +593,7 @@ def build_wind_map_html(*, mode: Mode = 'observed', period: Period = 'hour', met
     center_lon = float(clon) if clon else float(top['lon'].mean())
     zoom_start = int(z) if (z and str(z).isdigit()) else 5
 
-    m = folium.Map(location=[center_lat, center_lon], zoom_start=zoom_start, tiles='CartoDB dark_matter')
+    m = folium.Map(location=[center_lat, center_lon], zoom_start=zoom_start, tiles='OpenStreetMap')
 
     if show_heatmap:
         HeatMap(data=[[r.lat, r.lon, float(r.value)] for r in top.itertuples()], radius=17, blur=16, min_opacity=0.35).add_to(m)
