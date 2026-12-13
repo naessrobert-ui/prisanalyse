@@ -228,7 +228,7 @@ document.addEventListener('DOMContentLoaded',()=>{
     by('updated').textContent=(age>13*3600000?'Eldre beregning · ':'')+'Oppdatert '+time(payload.updated)+(col<0?'':' · '+time(payload.start)+' – '+time(Date.parse(payload.start)+span*3600000));
     const visible=stations.filter(s=>atlas.getBounds().contains([s.lat,s.lon]));
     const sorted=visible.map(s=>({s,v:col<0?s.r.base:s.r[span]?.[col]})).filter(o=>Number.isFinite(o.v)).sort((a,b)=>b.v-a.v);
-    by('coverage').textContent=sorted.length+' stasjoner i utsnittet'+(visible.length>sorted.length?' · '+(visible.length-sorted.length)+' uten varsel':'');
+    by('coverage').textContent=sorted.length+(sorted.length===1?' stasjon':' stasjoner')+' i utsnittet'+(visible.length>sorted.length?' · '+(visible.length-sorted.length)+' uten varsel':'');
     const list=by('ranking');list.replaceChildren();list.scrollTop=0;layer.clearLayers();
     const occupied=[], points=[];
     for(const {s,v} of sorted){

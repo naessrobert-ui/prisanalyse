@@ -2,6 +2,7 @@
 import json
 import logging
 import os
+import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -12,7 +13,7 @@ from zoneinfo import ZoneInfo
 import requests
 from flask import jsonify, request
 
-from scripts.station_metrics_cache import _s3_client, _s3_config
+from scripts.station_metrics_cache import _s3_config
 from snow_increase import simuler_snøprognose
 from snow_map import _env_auth, fetch_latest_snow_for_sources
 from yr_forecast import _fetch_yr_timeseries, _parse_time
@@ -117,7 +118,11 @@ def storage(body=None):
     if config:
         bucket, path = config
         key = path + ".snow-v1.json"
-        client = _s3_client()
+        import boto3
+        from botocore.config import Config
+        client = boto3.session.Session().client(
+            "s3", region_name=os.getenv("AWS_REGION") or os.getenv("AWS_DEFAULT_REGION") or "eu-north-1",
+            config=Config(connect_timeout=3, read_timeout=5, retries={"max_attempts": 2}))
         if body is None:
             return json.loads(client.get_object(Bucket=bucket, Key=key)["Body"].read())
         client.put_object(Bucket=bucket, Key=key, Body=body, ContentType="application/json")
@@ -130,12 +135,29 @@ def storage(body=None):
     return "local"
 
 
+restore_lock = threading.Lock()
+last_read = -100.0
+
+
+def restore():
+    global snapshot, last_read
+    with restore_lock:
+        if snapshot or time.monotonic() - last_read < 30:
+            return
+        last_read = time.monotonic()
+        try:
+            saved = storage()
+            if saved and saved.get("rows") and not snapshot:
+                snapshot = saved
+                print("SnowGrid restored", len(saved["rows"]), saved["slot"], flush=True)
+        except Exception as exc:
+            print("SnowGrid cold start", type(exc).__name__, flush=True)
+
+
 def worker():
     global snapshot
-    try:
-        snapshot = storage()
-    except Exception as exc:
-        print("SnowGrid cold start", type(exc).__name__, flush=True)
+    time.sleep(6)
+    restore()
     while True:
         now = datetime.now(timezone.utc)
         try:
@@ -154,6 +176,8 @@ def worker():
 def register(app):
     @app.get("/ver/api/snow-grid")
     def grid():
+        if not snapshot and enabled:
+            restore()
         data = snapshot
         if not data:
             return jsonify(rows={}), 202
@@ -163,5 +187,7 @@ def register(app):
             return jsonify(top=values[:3], updated=data["updated"], start=data["start"])
         return jsonify(data)
 
-    if os.getenv("RENDER") and os.getenv("SNOW_GRID", "1") != "0":
+    enabled = bool("gunicorn" in sys.modules or os.getenv("RENDER") or os.getenv("RENDER_SERVICE_ID") or os.getenv("SNOW_GRID") == "1") and os.getenv("SNOW_GRID") != "0"
+    if enabled:
+        print("SnowGrid starting", flush=True)
         threading.Thread(target=worker, name="snow-grid", daemon=True).start()
