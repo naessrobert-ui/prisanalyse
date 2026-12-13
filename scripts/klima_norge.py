@@ -446,6 +446,9 @@ def bygg_sist(stasjoner: list[dict[str, Any]], naa: Optional[datetime] = None) -
     d_kast, kast = paa_dato("kast")
     d_sol, sol = paa_dato("sol")
     d_sno, sno = paa_dato("sno")
+    p["datoer"] = {k: d.strftime("%d.%m.") for k, d in (
+        ("varm", d_tmax), ("kald", d_tmin), ("vaat", d_ned),
+        ("vind", d_kast), ("sol", d_sol), ("sno", d_sno)) if d}
     hoved = d_tmax or d_ned or d_tmin
 
     def mnd_navn(d: Optional[date]) -> str:
