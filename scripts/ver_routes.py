@@ -1855,33 +1855,37 @@ body{{margin:0;font-family:system-ui,sans-serif;background:#f5f7fb;}}
 .controls{{display:flex;flex-wrap:wrap;gap:10px;margin-top:10px;align-items:center;}}
 .controls input,.controls select{{padding:6px 10px;border-radius:10px;border:1px solid #d1d5db;}}
 .controls button{{padding:7px 14px;border-radius:999px;border:none;background:#2563eb;color:white;cursor:pointer;}}
-#map-frame{{width:100%;height:80vh;border:none;border-radius:16px;box-shadow:0 18px 45px rgba(15,23,42,.10);background:#e5e7eb;}}
+#map-frame{{width:100%;height:clamp(600px,76vh,880px);display:block;border:none;border-radius:16px;box-shadow:0 18px 45px rgba(15,23,42,.10);background:#e5e7eb;}}
+@media(max-width:800px){{.page{{margin:8px auto;padding:0 6px 12px}}.card{{padding:12px;margin-bottom:8px}}.card h1{{font-size:23px}}#map-frame{{height:clamp(730px,100svh,940px)}}}}
 </style></head><body>
 <div class="page">
   <div class="card">
     <h1>Solskinn i Norge</h1>
-    <p style="margin:0;color:#475569;">Standard er rullerende siste 24 timer.</p>
+    <p style="margin:0;color:#475569;">Velg en stasjon i listen for å zoome inn på kartet.</p>
     <form id="controls-form" class="controls">
-      <label>Dato:</label><input type="date" id="date-input" value="{today_str}" max="{today_str}">
-      <label>Periode:</label>
+      <label for="date-input">Dato:</label><input type="date" id="date-input" value="{today_str}" max="{today_str}">
+      <label for="mode-select">Periode:</label>
       <select id="mode-select"><option value="last24h" selected>Siste 24 timer</option><option value="day">Kalenderdøgn</option><option value="mtd">Hittil i måneden</option><option value="ytd">Hittil i året</option><option disabled>── Prognose (Yr) ──</option><option value="next24h">Neste 24 timer</option><option value="next48h">Neste 48 timer</option><option value="next7d">Neste 7 dager</option></select>
-      <button type="submit">Vis</button>
+      <button type="submit">Oppdater</button><span role="status" id="status"></span>
     </form>
   </div>
-  <iframe id="map-frame" src="/ver/solskinn-kart?mode=last24h" loading="lazy"></iframe>
+  <iframe title="Solkart og rangering av stasjoner" id="map-frame" src="/ver/solskinn-kart?mode=last24h" loading="lazy"></iframe>
 </div>
 <script>
-const STORE_KEY="precip_view_v1";
+
 const frame=document.getElementById("map-frame");
 const dateInput=document.getElementById("date-input"),modeSelect=document.getElementById("mode-select");
-function readSaved(){{try{{const r=sessionStorage.getItem(STORE_KEY);return r?JSON.parse(r):null;}}catch(e){{return null;}}}}
-function buildUrl(){{const qs=new URLSearchParams();qs.set("mode",modeSelect.value||"last24h");qs.set("date",dateInput.value||"{today_str}");const s=readSaved();if(s){{if(s.bbox)qs.set("bbox",s.bbox);if(s.z)qs.set("z",s.z);if(s.clat)qs.set("clat",s.clat);if(s.clon)qs.set("clon",s.clon);}}return"/ver/solskinn-kart?"+qs.toString();}}
-function saveFU(){{try{{const u=new URL(frame.contentWindow.location.href);const b=u.searchParams.get("bbox");if(!b)return;sessionStorage.setItem(STORE_KEY,JSON.stringify({{bbox:b,z:u.searchParams.get("z")||"",clat:u.searchParams.get("clat")||"",clon:u.searchParams.get("clon")||""}}));}}catch(e){{}}}}
-frame.addEventListener("load",saveFU);
-document.getElementById("controls-form").addEventListener("submit",e=>{{e.preventDefault();showLoader();frame.src=buildUrl();}});
+function updateMap(){{
+  const qs=new URLSearchParams({{mode:modeSelect.value}});
+  if(!dateInput.hidden) qs.set("date",dateInput.value||"{today_str}");
+  document.getElementById("status").textContent="Henter soltimer …";
+  frame.src="/ver/solskinn-kart?"+qs.toString();
+}}
+frame.addEventListener("load",()=>{{document.getElementById("status").textContent="";}});
+document.getElementById("controls-form").addEventListener("submit",e=>{{e.preventDefault();updateMap();}});
 const FORECAST_MODES=new Set(["next24h","next48h","next7d"]);
-function toggleDateInput(){{const isFc=FORECAST_MODES.has(modeSelect.value);dateInput.style.display=isFc?"none":"";dateInput.previousElementSibling.style.display=isFc?"none":"";}}
-modeSelect.addEventListener("change",()=>{{toggleDateInput();frame.src=buildUrl();}});
+function toggleDateInput(){{const isFc=FORECAST_MODES.has(modeSelect.value)||modeSelect.value==="last24h";dateInput.hidden=isFc;dateInput.previousElementSibling.style.display=isFc?"none":"";}}
+modeSelect.addEventListener("change",()=>{{toggleDateInput();updateMap();}});
 toggleDateInput();
 </script></body></html>"""
 
@@ -1894,7 +1898,7 @@ def solskinn_kart() -> str:
         date_str=request.args.get("date"), mode=mode,
         bbox=request.args.get("bbox"),
         z=request.args.get("z"), clat=request.args.get("clat"), clon=request.args.get("clon"),
-        show_heatmap=True,
+        show_heatmap=False,
     )
 
 

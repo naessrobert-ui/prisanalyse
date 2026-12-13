@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+from html import escape
 import math
 import os
 import time
@@ -488,91 +489,41 @@ def make_map(
     if d.empty:
         raise RuntimeError("Har data, men ingen rader med både koordinater og verdi.")
 
-    vals = d["sun_hours"].astype(float)
-    q10 = float(vals.quantile(0.10))
-    q20 = float(vals.quantile(0.20))
-    q80 = float(vals.quantile(0.80))
-    q90 = float(vals.quantile(0.90))
+    d = d[(d["sun_hours"] >= 0) & (d["sun_hours"] < math.inf)].sort_values(
+        "sun_hours", ascending=False, kind="stable"
+    )
+    if d.empty:
+        return make_info_map(title=title, message="Ingen gyldige soltimer.", mode=mode, date_str=date_str)
 
-    def color_for(hours: float) -> str:
-        if hours >= q90:
-            return "#ffb703"
-        if hours >= q80:
-            return "#f77f00"
-        if hours <= q10:
-            return "#1d4ed8"
-        if hours <= q20:
-            return "#2563eb"
-        return "#808080"
+    peak = float(d["sun_hours"].max())
+    rows = []
 
-    def radius_for(hours: float) -> float:
-        r = 3.0 + 6.0 * math.sqrt(max(hours, 0.0))
-        return float(max(3.0, min(r, 22.0)))
+    def format_hours(h):
+        return f"{h:,.2f}".replace(",", " ").replace(".", ",").rstrip("0").rstrip(",")
 
     center_lat = float(d["lat"].mean())
     center_lon = float(d["lon"].mean())
-    m = folium.Map(location=[center_lat, center_lon], zoom_start=5, tiles="OpenStreetMap")
+    m = folium.Map(location=[center_lat, center_lon], zoom_start=5, zoom_snap=0.25, tiles="OpenStreetMap")
 
-    m.fit_bounds(
-        [
-            [float(d["lat"].min()), float(d["lon"].min())],
-            [float(d["lat"].max()), float(d["lon"].max())],
-        ]
-    )
+    bounds = [[float(d["lat"].min()), float(d["lon"].min())],
+              [float(d["lat"].max()), float(d["lon"].max())]]
+    m.fit_bounds(bounds, padding=(30, 30), max_zoom=10)
 
-    folium.Element(_loading_overlay_js()).add_to(m.get_root().html)
-
-    refresh_box = f"""
-    {_collapsible_panel_assets()}
-    <div id="ctrlPanel" style="
-      position: fixed; top: 12px; right: 12px; z-index: 9999;
-      background: rgba(255,255,255,.95); padding: 10px 12px;
-      border-radius: 12px; box-shadow: 0 10px 30px rgba(15,23,42,.18);
-      font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
-      max-width: 360px;
-    ">
-      <div class="ctrl-panel-header">
-        <div style="font-weight:900;">Oppdater</div>
-        <button id="ctrlPanelToggle" type="button" class="ctrl-panel-toggle" aria-label="Skjul filtre">▴</button>
-      </div>
-      <div class="ctrl-panel-body">
-      <div style="font-size:13px; color:#334155; margin: 8px 0 10px;">
-        Hent nye tall for valgt periode.
-      </div>
-      <button id="refreshBtn" style="
-        padding:8px 12px; border:none; border-radius:999px;
-        background:#0f172a; color:white; cursor:pointer;
-      ">Oppdater</button>
-      </div>
-    </div>
-
-    <script>
-      document.getElementById('refreshBtn').addEventListener('click', function() {{
-        const qs = new URLSearchParams();
-        qs.set('mode', '{mode}');
-        if ('{date_str}') qs.set('date', '{date_str}');
-        if (window.showLoading) window.showLoading();
-        window.location.href = '/ver/solskinn-kart?' + qs.toString();
-      }});
-    </script>
-    """
-    folium.Element(refresh_box).add_to(m.get_root().html)
-
-    clipped = d["sun_hours"].clip(lower=0, upper=heat_clip_hours)
-    weights = (clipped / heat_clip_hours) ** 0.5
-    heat_data = [[float(lat), float(lon), float(wt)] for lat, lon, wt in zip(d["lat"], d["lon"], weights)]
-    heat_layer = folium.FeatureGroup(name=f"Heatmap – {title}", show=heatmap_show)
-    HeatMap(heat_data, radius=heat_radius, blur=heat_blur, min_opacity=0.2, max_zoom=10).add_to(heat_layer)
-    heat_layer.add_to(m)
+    if peak:
+        heat_data = [[float(lat), float(lon), float(h) / peak]
+                     for lat, lon, h in zip(d["lat"], d["lon"], d["sun_hours"]) if h > 0]
+        heat_layer = folium.FeatureGroup(name="Varmekart", show=heatmap_show)
+        HeatMap(heat_data, radius=heat_radius, blur=heat_blur, min_opacity=0.2, max_zoom=10).add_to(heat_layer)
+        heat_layer.add_to(m)
 
     points_layer = folium.FeatureGroup(name="Stasjoner", show=True)
     points_layer.add_to(m)
 
     layer_for_markers = points_layer
 
-    marker_map: dict[str, str] = {}
+    markers = []
 
-    for _, r in d.iterrows():
+    for rank, (_, r) in enumerate(d.iterrows(), 1):
         hours = float(r["sun_hours"])
         name = (r.get("name") or r.get("shortName") or r["sourceId"])
         t = r.get("referenceTime")
@@ -581,119 +532,111 @@ def make_map(
         qc = r.get("qualityCode")
         qc_str = f"{int(qc)}" if pd.notna(qc) else "ukjent"
 
-        html = f"{name}<br>Solskinn: <b>{hours:.2f} t</b><br>Tid: {t_str}<br>Kvalitet: {qc_str}"
+        sid = escape(str(r["sourceId"]))
+        label = escape(str(name))
+        value = format_hours(hours)
+        html = f"<b>{label}</b> · {sid}<br>{value} soltimer<br>Tid: {t_str}<br>Kvalitet: {qc_str}"
+        html = html.replace(chr(96), "&#96;").replace("$", "&#36;")
 
-        col = color_for(hours)
-        rad = radius_for(hours)
-
+        # Draw large circles first. A hollow ring denotes a measured zero.
+        fraction = hours / peak if peak else 0
         marker = folium.CircleMarker(
             location=[float(r["lat"]), float(r["lon"])],
-            radius=rad,
-            color=col,
-            fill=True,
-            fill_color=col,
-            fill_opacity=0.85,
+            radius=20 * math.sqrt(fraction) if hours else 4,
+            color="#92400e" if hours else "#475569", weight=1.5,
+            fill=True, fill_color="#ffb517" if hours else "#fff",
+            fill_opacity=0.78 if hours else 0.95,
             tooltip=folium.Tooltip(html, sticky=True),
             popup=folium.Popup(html, max_width=360),
         ).add_to(layer_for_markers)
-
-        sid = str(r["sourceId"])
-        marker_map[sid] = marker.get_name()
+        markers.append(marker.get_name())
+        rows.append(f"""
+          <tr><td>{rank}</td><td>
+            <button type="button" title="{sid}" data-index="{rank-1}">
+              {label}<span class="track"><i style="width:{100*fraction:.4f}%"></i></span>
+            </button>
+          </td><td>{value}</td></tr>""")
 
     folium.LayerControl().add_to(m)
-
-    top = d.sort_values("sun_hours", ascending=False).head(int(top_n)).copy()
-    rows_html: list[str] = []
-    for i, r in enumerate(top.itertuples(index=False), start=1):
-        sid = str(getattr(r, "sourceId"))
-        nm = getattr(r, "name", None) or getattr(r, "shortName", None) or sid
-        hours = float(getattr(r, "sun_hours"))
-        rows_html.append(
-            f"""
-            <tr>
-              <td style="padding:6px 8px; color:#64748b;">{i}</td>
-              <td style="padding:6px 8px;">
-                <a href="javascript:void(0)" onclick="focusStation('{sid}')" style="color:#2563eb;text-decoration:none;">
-                  {nm}
-                </a>
-                <div style="font-size:12px;color:#64748b;">{sid}</div>
-              </td>
-              <td style="padding:6px 8px; text-align:right; font-weight:900;">{hours:.2f} t</td>
-            </tr>
-            """
-        )
-
-    topbox_html = f"""
-    <div style="
-      position: fixed; bottom: 12px; left: 12px; z-index: 9999;
-      background: rgba(255,255,255,.97); padding: 10px 12px;
-      border-radius: 12px; box-shadow: 0 10px 30px rgba(15,23,42,.18);
-      font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
-      max-width: 520px;
-    ">
-      <div style="display:flex; align-items:center; justify-content:space-between; gap:10px;">
-        <div style="font-weight:900;">Topp {int(top_n)}</div>
-        <button onclick="toggleToplist()" style="border:none;background:#e2e8f0;border-radius:999px;padding:6px 10px;cursor:pointer;">
-          Vis/skjul
-        </button>
-      </div>
-      <div id="toplistBody" style="margin-top:8px; max-height: 240px; overflow:auto;">
-        <table style="border-collapse:collapse; width:100%;">
-          <thead>
-            <tr>
-              <th style="text-align:left; padding:6px 8px; color:#64748b; font-size:12px;">#</th>
-              <th style="text-align:left; padding:6px 8px; color:#64748b; font-size:12px;">Stasjon</th>
-              <th style="text-align:right; padding:6px 8px; color:#64748b; font-size:12px;">timer</th>
-            </tr>
-          </thead>
-          <tbody>
-            {''.join(rows_html)}
-          </tbody>
+    more = (f'<button id="more" type="button" aria-expanded="false">Vis alle {len(rows)} stasjoner</button>'
+            if len(rows) > top_n else "")
+    panel = """
+    <style>
+      body {display:grid;grid-template-columns:minmax(0,1fr) 342px;grid-template-rows:100%;
+            background:white;color:#142d45;font:14px system-ui,sans-serif;margin:0}
+      .folium-map {position:relative!important;width:100%!important;height:100%!important;grid-area:1/1;min-width:0;min-height:0}
+      aside {grid-area:1/2;display:flex;flex-direction:column;padding:18px;gap:10px;min-height:0}
+      aside header {display:flex;align-items:center;justify-content:space-between}
+      aside strong {font-size:19px}
+      aside p {margin:0;color:#52647a;font-size:13px;line-height:1.45}
+      aside button {border:0;background:#eef4fa;border-radius:8px;padding:8px;color:#174d80;
+                    font:600 13px system-ui;cursor:pointer}
+      .ranking {overflow:auto;min-height:0;flex:1}
+      aside table {width:100%;border-collapse:collapse;font:13px system-ui;font-variant-numeric:tabular-nums}
+      aside th {position:sticky;top:0;background:white;color:#506780;text-align:left;padding:6px 0}
+      aside td {border-top:1px solid #edf0f5;color:#607286}
+      aside td:last-child,aside th:last-child {text-align:right;white-space:nowrap;font-weight:700;color:#142d45}
+      aside td button {text-align:left;width:100%;background:transparent;padding:8px;overflow-wrap:anywhere}
+      aside tr:hover,aside tr.active,aside button:hover {background:#fff5da}
+      .track,.track i {display:block;height:6px;background:#edf1f5;border-radius:4px;margin-top:5px}
+      .track i {background:#efa311;margin:0}
+      @media(max-width:760px){
+        body {grid-template-columns:100%;grid-template-rows:54% 46%}
+        aside {grid-area:2/1;padding:10px 14px;gap:5px}
+      }
+    </style>
+    """ + f"""
+    <aside>
+      <header><strong>Flest soltimer</strong><button type="button" id="reset">Vis hele kartet</button></header>
+      <p>Sirkelarealet viser antall soltimer. Hvit ring betyr null. Skalaen går fra 0 til {format_hours(peak)} t.</p>
+      <div class="ranking">
+        <table aria-label="Stasjoner etter antall soltimer">
+          <thead><tr><th>#</th><th>Stasjon</th><th>Timer</th></tr></thead>
+          <tbody>{''.join(rows)}</tbody>
         </table>
       </div>
-    </div>
-    """
-    folium.Element(topbox_html).add_to(m.get_root().html)
+      {more}
+    </aside>"""
+    folium.Element(panel).add_to(m.get_root().html)
 
-    map_var = m.get_name()
-    mapping_lines = ",\n".join([f'"{sid}": {jsname}' for sid, jsname in marker_map.items()])
-
+    # Folium creates the map and markers after the body HTML.
     js = f"""
-    <script>
-      function findLeafletMap() {{
-        if (typeof {map_var} !== 'undefined') return {map_var};
-        for (const k of Object.keys(window)) {{
-          const v = window[k];
-          if (v && typeof v.setView === 'function' && typeof v.getCenter === 'function') return v;
-        }}
-        return null;
+    window.addEventListener('load', function() {{
+      const map = {m.get_name()};
+      const markers = [{','.join(markers)}];
+      const buttons = Array.from(document.querySelectorAll('aside [data-index]'));
+      const more = document.getElementById('more');
+      function expand(all) {{
+        if (!more) return;
+        buttons.slice({int(top_n)}).forEach(b => b.closest('tr').hidden = !all);
+        more.setAttribute('aria-expanded', String(all));
+        more.textContent = all ? 'Vis topp {int(top_n)}' : 'Vis alle {len(rows)} stasjoner';
       }}
-
-      window._sunMarkers = {{
-        {mapping_lines}
+      expand(false);
+      if (more) more.onclick = () => expand(more.getAttribute('aria-expanded') !== 'true');
+      buttons.forEach((button, i) => {{
+        const marker = markers[i];
+        button.onclick = () => {{
+          if (!map.hasLayer({points_layer.get_name()})) map.addLayer({points_layer.get_name()});
+          map.setView(marker.getLatLng(), Math.max(map.getZoom(), 10), {{animate:false}});
+          marker.bringToFront().openPopup();
+        }};
+        marker.on('popupopen', () => {{
+          if (i >= {int(top_n)}) expand(true);
+          const row = button.closest('tr');
+          row.classList.add('active');
+          const list = document.querySelector('.ranking');
+          list.scrollTop += row.getBoundingClientRect().top - list.getBoundingClientRect().top - 34;
+        }});
+        marker.on('popupclose', () => button.closest('tr').classList.remove('active'));
+      }});
+      document.getElementById('reset').onclick = () => {{
+        map.closePopup();
+        map.fitBounds({bounds}, {{padding:[30,30],maxZoom:10}});
       }};
-
-      function focusStation(sourceId) {{
-        const map = findLeafletMap();
-        const mk = window._sunMarkers[sourceId];
-        if (!map || !mk) return;
-
-        const ll = mk.getLatLng();
-        const z = Math.max(map.getZoom(), 10);
-        map.setView(ll, z, {{animate:true}});
-        if (typeof mk.openPopup === 'function') {{
-          mk.openPopup();
-        }}
-      }}
-
-      function toggleToplist() {{
-        const el = document.getElementById("toplistBody");
-        if (!el) return;
-        el.style.display = (el.style.display === "none") ? "block" : "none";
-      }}
-    </script>
+    }});
     """
-    folium.Element(js).add_to(m.get_root().html)
+    folium.Element(js).add_to(m.get_root().script)
 
     html_str = m.get_root().render()
     if out_html:
