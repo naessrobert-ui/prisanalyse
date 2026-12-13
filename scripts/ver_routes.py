@@ -1736,7 +1736,7 @@ select,input[type="date"]{{padding:9px 10px;border-radius:12px;border:1px solid 
 </style></head><body>
 <div class="page">
   {snow_tools}
-  <div class="card" id="measured">
+  <div class="card" id="measured" hidden>
     <div class="hdr">
       <div><p class="sub">Siste målte snødybde i cm. Velg en stasjon på kartet for å se snøvarslet der.</p></div>
       <div class="actions">
@@ -1764,7 +1764,7 @@ select,input[type="date"]{{padding:9px 10px;border-radius:12px;border:1px solid 
       <p class="hint">Tips: Endring beregnes kun for stasjoner i nåværende utsnitt.</p>
     </div>
   </div>
-  <iframe title="Kart over målt snødybde" id="map-frame" src="/ver/snomengde-kart?mode=latest&region=south&bbox={default_bbox}&z={default_z}&clat={default_clat}&clon={default_clon}" loading="lazy"></iframe>
+  <iframe title="Kart over målt snødybde" id="map-frame" hidden data-src="/ver/snomengde-kart?mode=latest&region=south&bbox={default_bbox}&z={default_z}&clat={default_clat}&clon={default_clon}" loading="lazy"></iframe>
 </div>
 <script>
 const STORE_KEY="snow_view_v2";

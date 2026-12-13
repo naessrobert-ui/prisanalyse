@@ -33,9 +33,40 @@
 <div class="card" id="snowTools">
   <div class="bar">
     <h1>Snø i Norge</h1>
-    <button id="depthMode" aria-pressed="true">Målt snødybde</button>
-    <button id="forecastMode" aria-pressed="false">Snøvarsel</button>
+    <button id="atlasMode" aria-pressed="true">Snøkart</button><button id="depthMode" aria-pressed="false">Historikk</button>
+    <button id="forecastMode" aria-pressed="false">Enkeltvarsel</button>
   </div>
+  <div id="gridPanel">
+  <div class="bar" id="metrics" style="margin:15px 0 10px">
+    <button data-col="-1">Målt snødybde</button><button data-col="1">Endring</button>
+    <button data-col="0">Nysnø</button><button data-col="2">Snødybde etterpå</button>
+  </div>
+  <div class="bar" id="periods">
+    <button data-h="24">24 timer</button><button data-h="48">48 timer</button>
+    <button data-h="72">3 døgn</button><button data-h="168">7 døgn</button>
+  </div>
+  <p id="guide"></p><p id="updated" role="status">Henter snøkart …</p>
+  <div class="gridWrap">
+    <div id="snowAtlas"></div>
+    <aside><div class="bar"><strong id="rankHeading"></strong><button id="country">Hele Norge</button></div>
+      <p id="coverage"></p><div id="ranking"></div>
+    </aside>
+  </div>
+  <p>Velg en stasjon for detaljvarsel. Tallene er i cm. Målinger fra Frost de siste 36 timene og værvarsel fra MET Norge. Beregnet med snømodellen fra Visit Kvamskogen.</p>
+</div>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css">
+<script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js"></script>
+<style>
+.gridWrap{display:grid;grid-template-columns:minmax(0,1fr) 318px;gap:18px;margin-top:15px}
+#snowAtlas{height:clamp(480px,68vh,790px);border-radius:15px;isolation:isolate;background:#c6e3ef}
+#snowTools #country{margin-left:auto;font-size:12px;padding:7px}
+#ranking{max-height:clamp(395px,calc(68vh - 85px),705px);overflow:auto;margin-top:10px}
+#snowTools #ranking button{display:flex;justify-content:space-between;text-align:left;gap:6px;width:100%;border:0;border-bottom:1px solid #e3edf7;border-radius:0;padding:12px 6px;font-size:13px}
+#ranking b{font-variant-numeric:tabular-nums;white-space:nowrap}
+#snowAtlas .snowNumber{background:white;color:#102e4c;border:0;border-radius:6px;box-shadow:0 1px 4px #1235;padding:0 4px;font:bold 12px/18px system-ui}
+#snowAtlas .snowNumber:before{display:none}
+@media(max-width:800px){.gridWrap{grid-template-columns:100%;gap:12px}#snowAtlas{height:56svh}#snowTools .bar button{font-size:13px;padding:9px}#ranking{max-height:340px}}
+</style>
   <div id="forecast" hidden>
     <form id="snowForm">
       <label class="sites">Søk på sted eller stasjonsnummer<input id="snowSearch" type="search" placeholder="F.eks. Kvamskogen" autocomplete="off"></label>
@@ -62,7 +93,6 @@
       <tbody id="snowRows"></tbody></table>
       <p>Hver rad viser nysnø i tidsrommet og beregnet snødybde ved slutten. Smelting og sammenpakking kan gi mindre økning enn mengden nysnø. Varslet bygger på Yr og samme snømodell som Visit Kvamskogen.</p>
     </div>
-    <p><b>Målt snødybde på kartet</b> · Velg en stasjon på kartet nedenfor for å se varslet der.</p>
   </div>
 </div>
 <script>
@@ -73,7 +103,7 @@ document.addEventListener('DOMContentLoaded',()=>{
   const stationMap=new Map(sites.map(s=>[s.frost_id,s]));
   const params=new URLSearchParams(location.search);
   const buttons=Array.from(by('horizons').querySelectorAll('button'));
-  let hours=[24,48,72,168].includes(+params.get('timer'))?+params.get('timer'):72;
+  let hours=[24,48,72,168].includes(+params.get('timer'))?+params.get('timer'):48;
   let generation=0,data=null;
   const cache=new Map();
   const fmt=n=>n.toLocaleString('nb-NO',{maximumFractionDigits:1});
@@ -172,12 +202,103 @@ document.addEventListener('DOMContentLoaded',()=>{
       if(token===generation)by('snowStatus').textContent='Kunne ikke hente snøvarsel. Prøv igjen eller velg en annen stasjon.';
     }
   }
+  const grid=by('gridPanel'), cols=[...grid.querySelectorAll('[data-col]')], periods=[...grid.querySelectorAll('[data-h]')];
+  let col=params.get('vis')==='malt'?-1:params.get('vis')==='nysno'?0:params.get('vis')==='slutt'?2:1;
+  let span=hours, atlas, layer, payload, stations=[];
+  const names=['Målt snødybde','Nysnø','Endring','Sluttdybde'];
+  function nationwide(){
+    atlas.fitBounds([[57.8,4.5],[71.3,31.2]],{padding:[18,18]});
+  }
+  function details(s){
+    hours=span;search.value='';altitude.value='';fill(s.frost_id);display(true);
+    by('snowTools').scrollIntoView({block:'start'});
+  }
+  function draw(){
+    if(!atlas||grid.hidden)return;
+    cols.forEach(b=>b.setAttribute('aria-pressed',+b.dataset.col===col));
+    periods.forEach(b=>b.setAttribute('aria-pressed',+b.dataset.h===span));
+    by('periods').hidden=col===-1;
+    by('guide').textContent=['Siste måling per stasjon. Mørkere blått betyr dypere snø.',
+      'Samlet nysnø før smelting. Mørkere blått betyr mer snø.',
+      'Endring i snødybde etter smelting. Blått betyr mer snø, oransje mindre og grått uendret.',
+      'Beregnet snødybde ved slutten av perioden. Mørkere blått betyr dypere snø.'][col+1];
+    by('rankHeading').textContent=names[col+1]+' · cm';
+    if(!payload)return;
+    const age=Date.now()-Date.parse(payload.start);
+    by('updated').textContent=(age>13*3600000?'Eldre beregning · ':'')+'Oppdatert '+time(payload.updated)+(col<0?'':' · '+time(payload.start)+' – '+time(Date.parse(payload.start)+span*3600000));
+    const visible=stations.filter(s=>atlas.getBounds().contains([s.lat,s.lon]));
+    const sorted=visible.map(s=>({s,v:col<0?s.r.base:s.r[span]?.[col]})).filter(o=>Number.isFinite(o.v)).sort((a,b)=>b.v-a.v);
+    by('coverage').textContent=sorted.length+' stasjoner i utsnittet'+(visible.length>sorted.length?' · '+(visible.length-sorted.length)+' uten varsel':'');
+    const list=by('ranking');list.replaceChildren();list.scrollTop=0;layer.clearLayers();
+    const occupied=[], points=[];
+    for(const {s,v} of sorted){
+      const label=(v>0&&col===1?'+':'')+fmt(v);
+      const n=Math.abs(v)/(col===-1||col===2?4:1);
+      const color=v<0?(n>=5?'#bb410b':'#ff993b'):v===0?'#94a3b8':n<2?'#83dbff':n<5?'#21abea':n<10?'#0672d1':n<20?'#1643af':'#351886';
+      const btn=document.createElement('button'), val=document.createElement('b');
+      btn.textContent=(list.childElementCount+1)+'. '+s.label;
+      val.textContent=label;val.style.borderBottom='3px solid '+color;btn.append(val);
+      btn.onclick=()=>{atlas.setView([s.lat,s.lon],Math.max(10,atlas.getZoom()));details(s)};
+      list.append(btn);
+      const p=atlas.latLngToContainerPoint([s.lat,s.lon]);
+      const show=!occupied.some(q=>Math.abs(p.x-q.x)<47&&Math.abs(p.y-q.y)<25);
+      if(show)occupied.push(p);
+      points.push({s,label,color,n,show});
+    }
+    for(const {s,label,color,n,show} of points.reverse()){
+      const marker=L.circleMarker([s.lat,s.lon],{radius:5+Math.min(14,Math.sqrt(n)*3),weight:1,color:'#224467',fillColor:color,fillOpacity:.88}).addTo(layer);
+      if(show)marker.bindTooltip(label,{permanent:true,direction:'top',offset:[0,-5],className:'snowNumber',opacity:.97});
+      marker.on('click',()=>details(s));
+      marker.on('mouseover',()=>{
+        const note=document.createElement('strong');note.textContent=s.label+' · '+label+' cm'+(col<0?' · '+time(s.r.measured):'');
+        marker.bindPopup(note,{autoPan:false,closeButton:false,offset:[0,-23]}).openPopup();
+      });
+      marker.on('mouseout',()=>marker.closePopup());
+    }
+  }
+  async function loadGrid(){
+    try{
+      const response=await fetch('/ver/api/snow-grid');
+      if(response.status!==200)throw Error();
+      const next=await response.json();
+      stations=sites.map(s=>({...s,r:next.rows[s.frost_id.split(':')[0]]})).filter(s=>s.r&&s.lat!=null&&s.lon!=null);
+      payload=next;draw();
+      setTimeout(loadGrid,600000);
+    }catch(e){
+      by('updated').textContent='Venter på snødata. Prøver igjen automatisk. Du kan også åpne historikk eller enkeltvarsel.';
+      setTimeout(loadGrid,30000);
+    }
+  }
+  function showGrid(){
+    grid.hidden=false;by('forecast').hidden=true;by('measured').hidden=true;frame.hidden=true;
+    by('forecastMode').setAttribute('aria-pressed',false);by('depthMode').setAttribute('aria-pressed',false);
+    by('atlasMode').setAttribute('aria-pressed',true);
+    if(!atlas){
+      atlas=L.map('snowAtlas',{preferCanvas:true,zoomSnap:.25,minZoom:3,maxZoom:17});
+      L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{attribution:'© OpenStreetMap-bidragsytere'}).addTo(atlas);
+      layer=L.layerGroup().addTo(atlas);nationwide();atlas.on('moveend',draw);
+      by('country').onclick=nationwide;loadGrid();
+    }
+    atlas.invalidateSize();draw();mapUrl();
+  }
+  function mapUrl(){
+    const u=new URL(location.href);
+    ['stasjon','hoyde'].forEach(k=>u.searchParams.delete(k));
+    u.searchParams.set('vis',['malt','nysno','kart','slutt'][col+1]);u.searchParams.set('timer',span);
+    history.replaceState(null,'',u);
+  }
+  by('atlasMode').onclick=showGrid;
+  cols.forEach(b=>b.onclick=()=>{col=+b.dataset.col;draw();mapUrl()});
+  periods.forEach(b=>b.onclick=()=>{span=+b.dataset.h;draw();mapUrl()});
   function display(active){
+    grid.hidden=true;frame.hidden=active;
+    by('atlasMode').setAttribute('aria-pressed',false);
+    if(!active&&!frame.getAttribute('src'))frame.src=frame.dataset.src;
     by('forecast').hidden=!active;by('measured').hidden=active;
     by('forecastMode').setAttribute('aria-pressed',String(active));
     by('depthMode').setAttribute('aria-pressed',String(!active));
     if(active){
-      if(changeOn||mode!=='latest'){setChange(false);setMode('latest');go()}
+      
       forecast();
     }else sync();
   }
@@ -197,6 +318,6 @@ document.addEventListener('DOMContentLoaded',()=>{
   });
   fill(params.get('stasjon')||'SN50310');
   if(params.get('hoyde'))altitude.value=params.get('hoyde');
-  if(params.get('vis')==='varsel')display(true);
+  if(params.get('vis')==='varsel')display(true);else if(window.L)showGrid();else display(false);
 });
 </script>

@@ -535,6 +535,7 @@ footer a{color:inherit}
 </nav>
 
 <main class="wrap">
+  {% include "ver/snow_link.html" %}
 
   <section class="tavle" id="tavle" aria-live="polite"></section>
 
@@ -755,7 +756,7 @@ const MER = {
   vaat: { navn: 'nedbørkartet', url: { sist: '/ver/nedbor-kart?mode=last24h', neste: '/ver/nedbor-kart?mode=next24h', uke: '/ver/nedbor-kart?mode=next7d', mnd: '/ver/nedbor-kart?mode=mtd', aar: '/ver/nedbor-kart?mode=ytd' } },
   vind: { navn: 'vindkartet', url: { sist: '/ver/vind-kart?mode=observed&period=day&metric=gust', neste: '/ver/vind-kart?mode=forecast&forecast_hours=24&metric=gust', uke: '/ver/vind-kart?mode=forecast&forecast_hours=168&metric=gust', mnd: '/ver/vind-kart?mode=observed&period=month&metric=gust', aar: '/ver/vind' } },
   sol:  { navn: 'solskinnskartet', url: { sist: '/ver/solskinn-kart?mode=last24h', neste: '/ver/solskinn-kart?mode=next24h', uke: '/ver/solskinn-kart?mode=next7d', mnd: '/ver/solskinn-kart?mode=mtd', aar: '/ver/solskinn-kart?mode=ytd' } },
-  sno:  { navn: 'snøsiden', url: { sist: '/ver/sno', neste: '/ver/sno?vis=varsel&timer=24', uke: '/ver/sno?vis=varsel&timer=168', mnd: '/ver/sno', aar: '/ver/sno' } },
+  sno:  { navn: 'snøsiden', url: { sist: '/ver/sno', neste: '/ver/sno?vis=kart&timer=24', uke: '/ver/sno?vis=kart&timer=168', mnd: '/ver/sno', aar: '/ver/sno' } },
 };
 const stedUrl = (sted, lat, lon) => `/ver/varsel/p${(+lat).toFixed(3)}_${(+lon).toFixed(3)}?navn=${encodeURIComponent(sted)}`;
 let detaljK = null, detaljKart = null;

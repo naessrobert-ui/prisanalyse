@@ -1,0 +1,11 @@
+<a href="/ver/sno?vis=kart&amp;timer=48" style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;background:linear-gradient(115deg,#092c54,#095e90);border-radius:16px;color:white;text-decoration:none;padding:15px 20px;margin:14px 0">
+  <span><strong style="font-size:18px">❄ Hvor kommer det mer snø?</strong>
+  <span id="snowLeaders" style="display:block;margin-top:4px;color:#d0efff;font-size:14px">Se snødybde, nysnø og endring de neste 7 døgnene</span></span>
+  <strong style="background:white;color:#094775;border-radius:10px;padding:8px 13px;font-size:14px">Åpne snøkartet →</strong>
+</a>
+<script>
+fetch('/ver/api/snow-grid?top=1').then(r=>r.json()).then(d=>{
+  if(d.top?.length && Date.now()-Date.parse(d.start)<13*3600000)
+    document.getElementById('snowLeaders').textContent='Størst økning på 48 timer · '+d.top.map(([v,s])=>s+' +'+v.toLocaleString('nb-NO')+' cm').join('  ·  ');
+}).catch(()=>{});
+</script>
