@@ -627,6 +627,16 @@ def make_map(
                 diff_part = f"<br>Avvik: {float(r['diff_hours']):+.1f} timer"
             html = f"{name}<br>Snødybde: <b>{val:.0f} {unit}</b><br>Tid: {t_str}{diff_part}"
 
+        station_id = base_source_id(str(r.get("sourceId") or r.get("baseId") or ""))
+        forecast_link = ""
+        if station_id.startswith("SN") and station_id[2:].isdigit():
+            forecast_link = (
+                f'<br><a href="/ver/sno?vis=varsel&stasjon={station_id}" target="_top" '
+                f'data-snow="{station_id}" style="display:inline-block;margin-top:8px;'
+                'padding:8px 12px;background:#15598f;color:white;border-radius:9px">'
+                'Se snøvarsel</a>'
+            )
+
         label = f"{val:+.0f}" if is_change else f"{val:.0f}"
         size = _marker_size_cm(cm_abs)
         color_val = _color_cm_quantile(cm_abs, p10, p90, blue_threshold)
@@ -652,11 +662,24 @@ def make_map(
                 icon_anchor=(size // 2, size // 2),
             ),
             tooltip=folium.Tooltip(html, sticky=True),
-            popup=folium.Popup(html, max_width=320),
+            popup=folium.Popup(html + forecast_link, max_width=320),
             snow=float(cm_abs if is_change else val),
         ).add_to(layer_for_markers)
 
-    # (overlay + refresh JS beholdt som i din fil)
+    folium.Element("""
+    <script>
+    document.addEventListener('click', function(e){
+      const link=e.target.closest('a[data-snow]');
+      if(!link || window.parent===window)return;
+      try {
+        if(!window.parent.document.getElementById('snowTools'))return;
+        e.preventDefault();
+        window.parent.postMessage({type:'snow-station',id:link.dataset.snow},location.origin);
+      } catch(_) { /* Follow the regular link if embedded on another site. */ }
+    },true);
+    </script>
+    """).add_to(m.get_root().html)
+
     try:
         import html as _html
 
@@ -677,7 +700,8 @@ def make_map(
                 f"""<tr>
 <td style="padding:6px 8px; color:#64748b; width:28px;">{i}</td>
 <td style="padding:6px 8px;">
-  <div style="font-weight:800;">{_html.escape(str(nm))}</div>
+  <a href="/ver/sno?vis=varsel&stasjon={_html.escape(base_source_id(str(sid)))}" target="_top"
+     data-snow="{_html.escape(base_source_id(str(sid)))}" style="font-weight:800;color:#15598f">{_html.escape(str(nm))}</a>
   <div style="color:#64748b; font-size:12px;">{_html.escape(str(sid))}</div>
 </td>
 <td style="padding:6px 8px; text-align:right; font-weight:900; white-space:nowrap;">{v_txt}</td>

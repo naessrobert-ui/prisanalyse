@@ -938,7 +938,7 @@ def _hent_prognose_data(
         "stasjon":     stasjon_navn,
         "lat":         place.coordinates["latitude"],
         "lon":         place.coordinates["longitude"],
-        "moh":         place.coordinates["altitude"],
+        "moh":         place.coordinates.get("altitude"),
         "frost_id":    config["frost_id"],
         "hentet":      datetime.now().isoformat(timespec="seconds"),
         "sammendrag":  sammendrag,
@@ -1700,11 +1700,12 @@ def min_temp_map():
 # =========================
 @ver.route("/sno")
 def sno_index() -> str:
-    today_str = _date.today().isoformat()
+    today_str = datetime.now(OSLO).date().isoformat()
+    snow_tools = render_template("ver/sno_varsel.html", sites=_finn_snøstasjoner(limit=5000))
     default_bbox = "57.0,4.0,62.5,12.5"
     default_z = "5"; default_clat = "60.5"; default_clon = "8.5"
     return f"""<!doctype html>
-<html lang="no"><head><meta charset="utf-8"/><title>Snømengde i Norge</title>
+<html lang="no"><head><meta charset="utf-8"/><title>Snø i Norge</title>
 <meta name="viewport" content="width=device-width,initial-scale=1"/>
 <style>
 :root{{--bg:#f5f7fb;--card:#fff;--ink:#0f172a;--muted:#475569;--border:#e2e8f0;--shadow:0 18px 45px rgba(15,23,42,.10);--blue:#2563eb;--blue2:#1d4ed8;--pill:#eef2ff;}}
@@ -1734,12 +1735,13 @@ select,input[type="date"]{{padding:9px 10px;border-radius:12px;border:1px solid 
 #map-frame{{width:100%;height:80vh;border:none;border-radius:18px;background:#e5e7eb;box-shadow:var(--shadow);}}
 </style></head><body>
 <div class="page">
-  <div class="card">
+  {snow_tools}
+  <div class="card" id="measured">
     <div class="hdr">
-      <div><h1>Snømengde</h1><p class="sub">Standard er <b>siste oppdaterte snødybde</b>. Slå på <b>Endring</b> for "nå minus baseline".</p></div>
+      <div><p class="sub">Siste målte snødybde i cm. Velg en stasjon på kartet for å se snøvarslet der.</p></div>
       <div class="actions">
-        <div class="seg"><button type="button" id="tab-latest" class="active">Latest</button><button type="button" id="tab-day">Dato</button></div>
-        <button type="button" id="btn-reset" class="ghost">Reset utsnitt</button>
+        <div class="seg"><button type="button" id="tab-latest" class="active">Siste måling</button><button type="button" id="tab-day">Dato</button></div>
+        <button type="button" id="btn-reset" class="ghost">Vis hele regionen</button>
         <button type="button" id="btn-go" class="btn">Vis</button>
       </div>
     </div>
@@ -1747,14 +1749,14 @@ select,input[type="date"]{{padding:9px 10px;border-radius:12px;border:1px solid 
       <div class="field"><label>Region</label>
         <select id="region-select"><option value="south" selected>Sør</option><option value="mid">Midt</option><option value="north">Nord</option><option value="all">Hele landet</option></select>
       </div>
-      <div class="field"><label>Dato (kun Dato-modus)</label><input type="date" id="date-input" value="{today_str}" max="{today_str}"></div>
+      <div class="field"><label>Måledato</label><input type="date" id="date-input" value="{today_str}" max="{today_str}"></div>
       <div class="toggle"><div class="switch" id="change-switch" role="switch" aria-checked="false" tabindex="0"></div>
-        <div><div class="tlabel">Endring</div><div style="font-size:12px;color:var(--muted);font-weight:700;">Nå minus baseline</div></div>
+        <div><div class="tlabel">Endring</div><div style="font-size:12px;color:var(--muted);font-weight:700;">Forskjell fra tidligere måling</div></div>
       </div>
     </div>
     <div class="panel" id="change-panel">
       <div class="row">
-        <div class="field"><label>Baseline</label>
+        <div class="field"><label>Sammenlign med</label>
           <select id="since-select"><option value="døgn" selected>Siste døgn</option><option value="3døgn">Siste 3 døgn</option><option value="year">I år</option><option value="date">Valgt dato</option></select>
         </div>
         <div class="field" id="since-date-field" style="display:none;"><label>Siden dato</label><input type="date" id="since-date" value="{today_str}" max="{today_str}"></div>
@@ -1762,7 +1764,7 @@ select,input[type="date"]{{padding:9px 10px;border-radius:12px;border:1px solid 
       <p class="hint">Tips: Endring beregnes kun for stasjoner i nåværende utsnitt.</p>
     </div>
   </div>
-  <iframe id="map-frame" src="/ver/snomengde-kart?mode=latest&region=south&bbox={default_bbox}&z={default_z}&clat={default_clat}&clon={default_clon}" loading="lazy"></iframe>
+  <iframe title="Kart over målt snødybde" id="map-frame" src="/ver/snomengde-kart?mode=latest&region=south&bbox={default_bbox}&z={default_z}&clat={default_clat}&clon={default_clon}" loading="lazy"></iframe>
 </div>
 <script>
 const STORE_KEY="snow_view_v2";
