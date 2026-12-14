@@ -46,6 +46,7 @@ _IKKE_LAND = {"NORDSJØEN", "NORSKEHAVET", "BARENTSHAVET", "KONTINENTALSOKKELEN"
 
 # Hvor gamle delene kan være før de hentes på nytt (sekunder).
 MAKS_ALDER = {
+    "regn24": 900,
     "sist": int(os.getenv("KLIMA_NORGE_OBS_TTL", "1800")),
     "mnd": int(os.getenv("KLIMA_NORGE_OBS_TTL", "1800")),
     "neste": int(os.getenv("KLIMA_NORGE_VARSEL_TTL", "3600")),
@@ -925,6 +926,30 @@ def _alder(data: dict[str, Any], del_: str) -> float:
     return time.time() - ts if ts else float("inf")
 
 
+def bygg_regn24():
+    """Samme timeverdier og mellomlager som nedbørskartet."""
+    from precip_map import NORWAY_COUNTIES
+    from scripts.precip_view import county_data
+
+    naa = datetime.now(OSLO)
+    slot = int(naa.timestamp() // 900)
+    def hent_fylke(fylke):
+        return county_data(fylke, "last24h", naa.date(), slot)
+
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        fylker = list(pool.map(hent_fylke, NORWAY_COUNTIES))
+    if not all(fylker) or int(time.time() // 3600) != slot // 4:
+        raise RuntimeError("Ufullstendig nedbørskart eller timeskifte")
+    return regntopp([r for fylke in fylker for r in fylke], naa)
+
+
+def regntopp(rader, naa):
+    topp = min(rader, key=lambda r: (-r["value"], r.get("name") or r["baseId"]))
+    return {"sted": (topp.get("name") or topp["baseId"]).title(),
+            "mm": round(topp["value"], 1), "timer": topp["count"],
+            "slutt": naa.replace(minute=0, second=0, microsecond=0).timestamp()}
+
+
 def oppfrisk(tving: bool = False) -> dict[str, Any]:
     """Henter de delene som er for gamle og lagrer resultatet."""
     global _DATA, _DATA_TS
@@ -952,6 +977,9 @@ def oppfrisk(tving: bool = False) -> dict[str, Any]:
                 endret = True
             except Exception as exc:  # behold forrige versjon
                 log.warning("klima_norge: %s feilet: %s", del_, exc)
+
+        if trenger("regn24") and _frost_auth():
+            kjor("regn24", lambda: data.__setitem__("regn24", bygg_regn24()))
 
         if any(trenger(d) for d in PERIODER):
             stasjoner = _stasjoner()

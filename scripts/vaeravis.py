@@ -139,7 +139,7 @@ def nyheter(sider):
             tekst = "Soltimene er beregnet fra varslet skydekke. " + tekst
         dato = p.get("datoer", {}).get(felt, "")
         saker.append(dict(id="sak-"+k, type=felt, period=k, title=title, intro=intro,
-                          label=f"Målt {dato}" if not frem and dato else PERIODER[k], time=tid, heading=navn+" "+dato,
+                          label=f"Døgnmåling {dato}" if not frem and dato else PERIODER[k], time=tid, heading=navn+" "+dato,
                           text=tekst, rows=rader, unit=enhet, note=p.get("lead",""),
                           source="Yr" if frem else "Frost"))
     return saker
@@ -168,7 +168,12 @@ def vis():
         if alder > dict(neste=4, uke=6, sist=12, mnd=24, aar=48)[k]*3600:
             continue
         sider[k] = (p, *sak(k, p), datetime.fromtimestamp(ts, OSLO).strftime("%d.%m kl. %H.%M"))
-    svar = make_response(render_template("ver/vaeravis.html", sider=sider, saker=nyheter(sider), felt=FELT,
+    regn = data.get("regn24")
+    if regn and 0 <= naa.timestamp() - regn["slutt"] < 5400:
+        regn = dict(regn, tid=datetime.fromtimestamp(regn["slutt"], OSLO).strftime("%d.%m. kl. %H"))
+    else:
+        regn = None
+    svar = make_response(render_template("ver/vaeravis.html", sider=sider, regn=regn, saker=nyheter(sider), felt=FELT,
         perioder=PERIODER, tall=tall, dag=dag, igaar=dag-timedelta(days=1),
         maal=dag+timedelta(days=1 if naa.hour < 21 else 2), fasit=fasit,
         historie=historiske, fakta=fakta, avvik=data.get("uvanlig", []) if "mnd" in sider else []))

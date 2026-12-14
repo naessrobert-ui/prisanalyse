@@ -132,6 +132,7 @@ def test_oppfrisk_lagrer_og_hent_leser(monkeypatch, tmp_path):
     monkeypatch.setattr(kn, "_LOKAL", tmp_path / "k.json")
     monkeypatch.setattr(kn, "_s3", lambda: None)
     monkeypatch.setattr(kn, "_stasjoner", lambda: STASJONER)
+    monkeypatch.setattr(kn, "bygg_regn24", lambda: {"mm": 22})
     monkeypatch.setenv("FROST_CLIENT_ID", "x")
     monkeypatch.setattr(kn, "bygg_sist", lambda s: {"tittel": "siste døgn", "varm": {"v": 1}})
     monkeypatch.setattr(kn, "bygg_mnd", lambda s: ({"tittel": "i november"}, [{"sted": "A"}], {}))
@@ -189,3 +190,10 @@ def test_nedbor_ved_morgenskiftet(monkeypatch):
     assert p["datoer"]["vaat"] == "22.11." and p["datoer"]["varm"] == "21.11."
     assert p["vaat"]["sted"] == "Gullfjellet"
     assert "kl. 07 den 22. november" in p["lead"]
+
+
+def test_regntopp_fra_kartet():
+    rader = [{"name": "GULLFJELLET", "value": 22, "count": 24},
+             {"name": "EIKELANDSOSEN", "value": 20, "count": 23}]
+    assert kn.regntopp(rader, NAA) == {"sted": "Gullfjellet", "mm": 22,
+                                       "timer": 24, "slutt": NAA.timestamp()}

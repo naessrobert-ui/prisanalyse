@@ -120,6 +120,13 @@ header nav{font-size:14px;gap:9px 15px;padding:10px 12px}header nav a:last-child
 <header><div class="mast"><a class="logo" href="#forsiden">Blir det <em>fint?</em></a><small><b>Væravisen</b><br>{{dag.strftime('%d.%m.%Y')}}</small></div>
 <nav><a href="#forsiden">Forsiden</a><a href="/ver/varsel/bergen">Lokalt vær</a><a href="#tall">Topplister</a><a href="#historie">Rekorder</a><a href="#quiz">Quiz</a><a href="#tips">Værtipping</a><a href="#guide">Slik bruker du siden →</a></nav></header>
 <main>
+{% if regn and regn.mm > 0 %}
+<a href="/ver/nedbor" style="display:flex;flex-wrap:wrap;align-items:center;gap:6px 16px;padding:12px 16px;margin:12px 0;background:#e6f3fb;color:#103857;border-left:4px solid #1976a1;text-decoration:none">
+<strong style="font:750 13px system-ui">SISTE 24 TIMER</strong>
+<b style="font-size:21px">{{regn.sted}} topper nedbørskartet med {{tall(regn.mm)}} mm</b>
+<span style="font:14px system-ui">Fram til {{regn.tid}}{% if regn.timer < 24 %} · {{regn.timer}} av 24 timer målt{% endif %} · Se kartet →</span>
+</a>
+{% endif %}
 <div class="forside" id="forsiden">
 {% if saker %}
 {% set s=saker[0] %}
