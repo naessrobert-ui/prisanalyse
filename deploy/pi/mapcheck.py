@@ -108,10 +108,13 @@ def maps():
         for path in ["snomengde-kart?mode=latest&region=south","vind-kart?mode=observed&period=hour&metric=gust","solskinn-kart?mode=last24h","min-temp-kart?temp=mean&period=last"]:
             try:
                 r=c.get("/ver/"+path)
-                m="marker" if path.startswith("sno") else "circleMarker"
+                m="marker" if path.startswith(("sno","min-temp")) else "circleMarker"
                 print(path.split("?")[0],r.status_code,"kartmarkører",len(re.findall(r"L\."+m+r"\s*\(",r.text)),flush=True)
             except httpx.HTTPError as exc: print(path,type(exc).__name__)
 if __name__=="__main__":
+    if sys.argv[1:]==["maps"]:
+        maps()
+        sys.exit(0)
     if not sys.stdin.isatty() or os.getuid()==0: sys.exit("Bruk ssh -t som robert")
     os.umask(0o077)
     upgrade()
