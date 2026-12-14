@@ -172,3 +172,20 @@ def test_sist_uten_sol_gir_forklaring(monkeypatch):
     monkeypatch.setattr(kn, "_frost_hent", frost)
     p = kn.bygg_sist(STASJONER, NAA)
     assert p["sol"] is None and "Ingen av solstasjonene" in p["tom"]["sol"]
+
+
+def test_nedbor_ved_morgenskiftet(monkeypatch):
+    stasjoner = [dict(STASJONER[0], sted="Gullfjellet"), STASJONER[1]]
+    el = "sum(precipitation_amount P1D)"
+    rader = [_rad("SN50540", el, 21, 0), _rad("SN18700", el, 21, 4),
+             _rad("SN50540", el, 22, 32),
+             _rad("SN18700", "max(air_temperature P1D)", 21, 3, "00"),
+             _rad("SN18700", "max(air_temperature P1D)", 22, 8, "00")]
+    monkeypatch.setattr(kn, "_frost_hent", lambda *args: rader)
+    assert kn.bygg_sist(stasjoner, NAA)["datoer"]["vaat"] == "21.11."
+    rader.append(_rad("SN18700", el, 22, 1))
+    assert kn.bygg_sist(stasjoner, NAA.replace(hour=5, minute=59))["vaat"]["v"] == 4
+    p = kn.bygg_sist(stasjoner, NAA.replace(hour=6))
+    assert p["datoer"]["vaat"] == "22.11." and p["datoer"]["varm"] == "21.11."
+    assert p["vaat"]["sted"] == "Gullfjellet"
+    assert "kl. 07 den 22. november" in p["lead"]

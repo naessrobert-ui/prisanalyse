@@ -139,7 +139,7 @@ def nyheter(sider):
             tekst = "Soltimene er beregnet fra varslet skydekke. " + tekst
         dato = p.get("datoer", {}).get(felt, "")
         saker.append(dict(id="sak-"+k, type=felt, period=k, title=title, intro=intro,
-                          label=PERIODER[k], time=tid, heading=navn+" "+dato,
+                          label=f"Målt {dato}" if not frem and dato else PERIODER[k], time=tid, heading=navn+" "+dato,
                           text=tekst, rows=rader, unit=enhet, note=p.get("lead",""),
                           source="Yr" if frem else "Frost"))
     return saker

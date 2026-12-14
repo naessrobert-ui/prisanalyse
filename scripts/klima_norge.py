@@ -57,7 +57,7 @@ _VARSEL_TRAADER = int(os.getenv("KLIMA_NORGE_VARSEL_TRAADER", "12"))
 _FROST_BATCH = 60
 TOPP_N = 10
 # Økes når payloaden endrer form, så lagrede tall bygges på nytt med en gang.
-VERSJON = 2
+VERSJON = 3
 
 _S3_KEY = os.getenv("KLIMA_NORGE_S3_KEY", "klima-norge/payload.json")
 _LOKAL = Path(__file__).resolve().parents[1] / "data" / "klima_norge.json"
@@ -252,9 +252,7 @@ def _frost_hent(ids: list[str], elementer: list[str], referencetime: str,
 
 
 def _dag(t: str) -> date:
-    """Dato for en P1D-verdi. Frost stempler døgnet med starttidspunktet
-    (06 UTC for nedbør, 00/18 UTC for temperatur), så vi bruker norsk dato
-    for tidspunktet pluss seks timer."""
+    """Norsk måledato. For døgnnedbør er standard sluttid referansetid + 6 t."""
     dt = datetime.fromisoformat(str(t).replace("Z", "+00:00"))
     return (dt + timedelta(hours=6)).astimezone(OSLO).date()
 
@@ -432,9 +430,15 @@ def bygg_sist(stasjoner: list[dict[str, Any]], naa: Optional[datetime] = None) -
     # måles én gang om morgenen og er komplett med en gang.
     i_dag = naa.astimezone(OSLO).date()
 
+    # Frost P1D nedbør med standard offset PT6H slutter på
+    # referansedatoen kl. 06 UTC (07 vintertid, 08 sommertid).
+    utc = naa.astimezone(timezone.utc)
+    nedbor_foer = utc.date() + timedelta(days=int(utc.hour >= 6))
+
     def paa_dato(typ: str) -> tuple[Optional[date], dict[str, float]]:
         serie = data.get(typ, {})
-        d = _siste_dato(serie, None if typ == "sno" else i_dag)
+        grense = {"sno": None, "nedbor": nedbor_foer}.get(typ, i_dag)
+        d = _siste_dato(serie, grense)
         if d is None:
             return None, {}
         return d, {sid: v[d] for sid, v in serie.items() if d in v}
@@ -493,6 +497,10 @@ def bygg_sist(stasjoner: list[dict[str, Any]], naa: Optional[datetime] = None) -
         p["dato"] = hoved.isoformat()
     else:
         p["lead"] = f"Målt siste døgn ved {antall} stasjoner."
+    if d_ned and d_ned != hoved:
+        slutt = datetime(d_ned.year, d_ned.month, d_ned.day, 6, tzinfo=timezone.utc).astimezone(OSLO)
+        p["lead"] = (f"Målinger fra {antall} stasjoner. Nedbøren gjelder døgnet fram til "
+                     f"kl. {slutt:%H} den {_dato_tekst(d_ned)}. Se dato for hver toppliste.")
     return _fyll_spenn(p)
 
 
