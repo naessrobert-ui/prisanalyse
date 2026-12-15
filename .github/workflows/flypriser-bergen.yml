@@ -92,3 +92,15 @@ jobs:
           else
             python -m scripts.flypris_varsel
           fi
+
+      - name: Lagre varseltilstand (forrige varsel og netto-retning)
+        if: github.event.inputs.test_epost != 'true'
+        run: |
+          git add data/flypris_varsel_state.json
+          if git diff --cached --quiet; then
+            echo "Varseltilstanden er uendret."
+          else
+            git commit -m "Oppdater flypris-varseltilstand ($(date -u +%Y-%m-%d))"
+            git pull --rebase --autostash || true
+            git push
+          fi

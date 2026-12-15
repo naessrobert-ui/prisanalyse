@@ -40,3 +40,5 @@ jobs:
       run: python -m pytest -q tests/test_skatt_routes.py
     - name: Test handlervarsel og støyfilter (/handler-oslo-bors)
       run: python -m pytest -q tests/test_handler_varsel.py tests/test_handler_stoyfilter.py tests/test_handler_redaksjon.py
+    - name: Test flypris-varsel
+      run: python -m pytest -q tests/test_flypris_varsel.py
