@@ -2,8 +2,56 @@
   "mode": "live",
   "generation": "newsroom-2026-10-21-v2",
   "source": "NewsWeb – automatisk fra Raspberry Pi",
-  "generated_at": "2026-12-15T09:00:20+00:00",
+  "generated_at": "2026-12-15T10:00:23+00:00",
   "items": [
+    {
+      "id": "688982",
+      "market": "XOSL",
+      "ticker": "BEKK",
+      "issuer": "Bekk Consulting Holding AS",
+      "title": "Finansiell kalender",
+      "headline": "",
+      "lead": "",
+      "published_at": "2026-12-15T09:54:13.242000+00:00",
+      "url": "https://newsweb.oslobors.no/message/688982",
+      "summary": "Finansiell kalender",
+      "reason": "Nøkkelordbasert test, ikke AI. Undersøk størrelse og forventninger.",
+      "score": 60,
+      "skipped": false,
+      "direction": "uklar",
+      "assessment_source": "REGLER – AI feilet, prøves igjen",
+      "number_keys": [
+        "01771c",
+        "0c9f3f",
+        "1b6453",
+        "1b7413",
+        "356a19",
+        "40ac77",
+        "64e0cf",
+        "77de68",
+        "aee655",
+        "bb62f5",
+        "bf50d2",
+        "e65f01"
+      ]
+    },
+    {
+      "id": "688981",
+      "market": "XOSL",
+      "ticker": "VEND",
+      "issuer": "Vend Marketplaces ASA",
+      "title": "Vend Marketplaces ASA: Repurchase of own shares",
+      "headline": "",
+      "lead": "",
+      "published_at": "2026-12-15T09:06:46.851000+00:00",
+      "url": "https://newsweb.oslobors.no/message/688981",
+      "summary": "Filtrert bort",
+      "reason": "Rutinemelding",
+      "score": 0,
+      "skipped": true,
+      "direction": "nøytral",
+      "assessment_source": "Regelfilter"
+    },
     {
       "id": "688980",
       "market": "XOSL",
@@ -2035,7 +2083,7 @@
       "title": "Euronext Oslo Børs - KRISTIANSAND KOMMUNE - Received application for listing of bonds",
       "headline": "",
       "lead": "",
-      "published_at": "2026-12-14T10:20:28.075000+00:00",
+      "published_at": "2026-12-14T10:20:28.101000+00:00",
       "url": "https://newsweb.oslobors.no/message/688859",
       "summary": "Euronext Oslo Børs - KRISTIANSAND KOMMUNE - Received application for listing of bonds",
       "reason": "Nøkkelordbasert test, ikke AI. Undersøk størrelse og forventninger.",
@@ -2045,6 +2093,22 @@
       "assessment_source": "REGLER – AI feilet, prøves igjen",
       "number_keys": [
         "daac10"
+      ],
+      "language_versions": [
+        {
+          "id": "688860",
+          "title": "Euronext Oslo Børs - KRISTIANSAND KOMMUNE - Mottatt søknad om notering av obligasjonslån",
+          "url": "https://newsweb.oslobors.no/message/688860",
+          "published_at": "2026-12-14T10:20:28.101000+00:00",
+          "language": "Norsk"
+        },
+        {
+          "id": "688859",
+          "title": "Euronext Oslo Børs - KRISTIANSAND KOMMUNE - Received application for listing of bonds",
+          "url": "https://newsweb.oslobors.no/message/688859",
+          "published_at": "2026-12-14T10:20:28.075000+00:00",
+          "language": "Engelsk"
+        }
       ]
     },
     {
@@ -5330,84 +5394,22 @@
         "c5e6bd",
         "d5ce0b"
       ]
-    },
-    {
-      "id": "688561",
-      "market": "XOSL",
-      "ticker": "NORCO",
-      "issuer": "Norconsult ASA",
-      "title": "Norconsult strengthens its architecture offering in Denmark with the acquisition of Over Byen Arkitekter",
-      "headline": "",
-      "lead": "",
-      "published_at": "2026-12-10T10:30:09.626000+00:00",
-      "url": "https://newsweb.oslobors.no/message/688561",
-      "summary": "Norconsult strengthens its architecture offering in Denmark with the acquisition of Over Byen Arkitekter",
-      "reason": "Nøkkelordbasert test, ikke AI. Undersøk størrelse og forventninger.",
-      "score": 80,
-      "skipped": false,
-      "direction": "uklar",
-      "assessment_source": "REGLER – AI feilet, prøves igjen",
-      "number_keys": [
-        "1574bd",
-        "22d200",
-        "35e995",
-        "450dde",
-        "64e0cf",
-        "6765c0",
-        "7b5200",
-        "85146e",
-        "ac3478",
-        "aee655",
-        "b1d578",
-        "b888b2",
-        "c28aca",
-        "f1abd6"
-      ]
-    },
-    {
-      "id": "688560",
-      "market": "XOSL",
-      "ticker": "AZT",
-      "issuer": "ArcticZymes Technologies ASA",
-      "title": "Flaggemelding i ArcticZymes ASA (AZT)",
-      "headline": "",
-      "lead": "",
-      "published_at": "2026-12-10T10:03:28.762000+00:00",
-      "url": "https://newsweb.oslobors.no/message/688560",
-      "summary": "Flaggemelding i ArcticZymes ASA (AZT)",
-      "reason": "Nøkkelordbasert test, ikke AI. Undersøk størrelse og forventninger.",
-      "score": 20,
-      "skipped": false,
-      "direction": "uklar",
-      "assessment_source": "REGLER – AI feilet, prøves igjen",
-      "number_keys": [
-        "1c4d5b",
-        "2e01e1",
-        "4ea9fd",
-        "54ceb9",
-        "7afb50",
-        "7b5200",
-        "a6356d",
-        "ac3478",
-        "aee655",
-        "b1d578"
-      ]
     }
   ],
   "indirect": [],
-  "last_checked_at": "2026-12-15T09:00:20+00:00",
+  "last_checked_at": "2026-12-15T10:00:23+00:00",
   "monitor_stats": {
-    "fetched": 133,
-    "recent": 133,
-    "already_seen": 88,
-    "eligible": 45,
-    "filtered": 0,
+    "fetched": 135,
+    "recent": 135,
+    "already_seen": 87,
+    "eligible": 46,
+    "filtered": 2,
     "analyzed": 0,
-    "ai_failed": 45,
+    "ai_failed": 46,
     "details_failed": 0,
     "capped": 0,
-    "recovered_unpublished": 0,
-    "source_latest_at": "2026-12-15T09:00:02.730000+00:00",
+    "recovered_unpublished": 1,
+    "source_latest_at": "2026-12-15T09:54:13.242000+00:00",
     "indirect": 0
   }
 }
