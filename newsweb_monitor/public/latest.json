@@ -2,8 +2,46 @@
   "mode": "live",
   "generation": "newsroom-2026-10-21-v2",
   "source": "NewsWeb – automatisk fra Raspberry Pi",
-  "generated_at": "2026-12-15T14:00:21+00:00",
+  "generated_at": "2026-12-15T15:00:20+00:00",
   "items": [
+    {
+      "id": "689043",
+      "market": "XOSL",
+      "ticker": "AVINR",
+      "issuer": "Avinor AS",
+      "title": "Passasjertall Avinor uke 50 2026",
+      "headline": "",
+      "lead": "",
+      "published_at": "2026-12-15T14:30:00+00:00",
+      "url": "https://newsweb.oslobors.no/message/689043",
+      "summary": "Passasjertall Avinor uke 50 2026",
+      "reason": "Nøkkelordbasert test, ikke AI. Undersøk størrelse og forventninger.",
+      "score": 20,
+      "skipped": false,
+      "direction": "uklar",
+      "assessment_source": "REGLER – AI feilet, prøves igjen",
+      "attachment_key": "c5e8cf4d58dd9764",
+      "number_keys": [
+        "b1d578",
+        "e1822d"
+      ],
+      "language_versions": [
+        {
+          "id": "689043",
+          "title": "Passasjertall Avinor uke 50 2026",
+          "url": "https://newsweb.oslobors.no/message/689043",
+          "published_at": "2026-12-15T14:30:00+00:00",
+          "language": "Norsk"
+        },
+        {
+          "id": "689042",
+          "title": "Passengers at Avinor airports week 50 2026",
+          "url": "https://newsweb.oslobors.no/message/689042",
+          "published_at": "2026-12-15T14:30:00+00:00",
+          "language": "Engelsk"
+        }
+      ]
+    },
     {
       "id": "689040",
       "market": "XOSL",
@@ -2855,7 +2893,7 @@
       "title": "Euronext Oslo Børs - KRISTIANSAND KOMMUNE - Received application for listing of bonds",
       "headline": "",
       "lead": "",
-      "published_at": "2026-12-14T10:20:28.101000+00:00",
+      "published_at": "2026-12-14T10:20:28.075000+00:00",
       "url": "https://newsweb.oslobors.no/message/688859",
       "summary": "Euronext Oslo Børs - KRISTIANSAND KOMMUNE - Received application for listing of bonds",
       "reason": "Nøkkelordbasert test, ikke AI. Undersøk størrelse og forventninger.",
@@ -2865,22 +2903,6 @@
       "assessment_source": "REGLER – AI feilet, prøves igjen",
       "number_keys": [
         "daac10"
-      ],
-      "language_versions": [
-        {
-          "id": "688860",
-          "title": "Euronext Oslo Børs - KRISTIANSAND KOMMUNE - Mottatt søknad om notering av obligasjonslån",
-          "url": "https://newsweb.oslobors.no/message/688860",
-          "published_at": "2026-12-14T10:20:28.101000+00:00",
-          "language": "Norsk"
-        },
-        {
-          "id": "688859",
-          "title": "Euronext Oslo Børs - KRISTIANSAND KOMMUNE - Received application for listing of bonds",
-          "url": "https://newsweb.oslobors.no/message/688859",
-          "published_at": "2026-12-14T10:20:28.075000+00:00",
-          "language": "Engelsk"
-        }
       ]
     },
     {
@@ -5455,39 +5477,22 @@
       "skipped": true,
       "direction": "nøytral",
       "assessment_source": "Regelfilter"
-    },
-    {
-      "id": "688615",
-      "market": "XOSL",
-      "ticker": "HSPG",
-      "issuer": "Høland og Setskog Sparebank",
-      "title": "Rentefastsettelse",
-      "headline": "",
-      "lead": "",
-      "published_at": "2026-12-10T12:16:27.557000+00:00",
-      "url": "https://newsweb.oslobors.no/message/688615",
-      "summary": "Filtrert bort",
-      "reason": "Rutinemelding",
-      "score": 0,
-      "skipped": true,
-      "direction": "nøytral",
-      "assessment_source": "Regelfilter"
     }
   ],
   "indirect": [],
-  "last_checked_at": "2026-12-15T14:00:21+00:00",
+  "last_checked_at": "2026-12-15T15:00:20+00:00",
   "monitor_stats": {
-    "fetched": 171,
-    "recent": 171,
-    "already_seen": 108,
-    "eligible": 57,
-    "filtered": 6,
+    "fetched": 173,
+    "recent": 173,
+    "already_seen": 114,
+    "eligible": 59,
+    "filtered": 0,
     "analyzed": 0,
-    "ai_failed": 57,
+    "ai_failed": 59,
     "details_failed": 0,
     "capped": 0,
-    "recovered_unpublished": 1,
-    "source_latest_at": "2026-12-15T13:54:43.990000+00:00",
+    "recovered_unpublished": 0,
+    "source_latest_at": "2026-12-15T14:30:00+00:00",
     "indirect": 0
   }
 }
