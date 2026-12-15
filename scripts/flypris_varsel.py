@@ -2,12 +2,19 @@
 # -*- coding: utf-8 -*-
 """Send e-postvarsel KUN når flyprismodellen finner noe av betydning.
 
-Kjøres etter den daglige innsamlingen. Sender e-post bare hvis:
-  * ett eller flere prisavvik er flagget (Norwegian-pris avviker unormalt), eller
-  * prisspredningen (median−laveste) har endret seg markant, eller
-  * Norwegian-prisindeksen har gjort et stort hopp siden forrige måling.
+Kjøres etter den daglige innsamlingen. Målet er 1-2 varsler i uka, ikke ett hver dag.
+Sender e-post bare hvis minst én av disse slår til:
+  * Netto retning snur: |antall ruter opp − ned| ≥ FLYPRIS_NETTO_TERSKEL, og retningen er
+    motsatt av forrige gang den var over terskelen. Samme retning dag etter dag varsles ikke.
+  * Norwegian-prisindeksen har endret seg mye siste uke (ikke siste døgn, som er mest støy).
+  * Prisspredningen (median−laveste) har endret seg mye siste uke.
+Og det er minst FLYPRIS_PAUSE_DAGER siden forrige varsel.
 
-Ellers: ingenting (stille exit 0). Slik blir hver e-post et faktisk signal.
+Ellers: ingenting (stille exit 0). Tilstanden (forrige varsel og netto-retning) lagres i
+data/flypris_varsel_state.json, som workflowen committer.
+
+Tersklene er kalibrert på historikken august-desember 2026: de gir om lag ett varsel i uka,
+aldri mer enn to. Gamle regler (dagsendringer, netto ≥ 10 hver dag) ga varsel 89 av 122 dager.
 
 Miljøvariabler (gjenbruker appens SMTP-oppsett):
     SMTP_HOST, SMTP_PORT (default 587), SMTP_USER, SMTP_PASSWORD
@@ -15,23 +22,27 @@ Miljøvariabler (gjenbruker appens SMTP-oppsett):
     FLYPRIS_VARSEL_FRA  - avsender (default SMTP_USER / MEDIA_DIGEST_FROM)
 
 Terskler (kan finjusteres uten kodeendring):
-    FLYPRIS_NETTO_TERSKEL   - |antall opp − antall ned| ≥ dette utløser (default 10)
-    FLYPRIS_INDEKS_HOPP     - indekspoeng-hopp som utløser (default 3)
-    FLYPRIS_DISPERSJON      - endring i median−laveste-gap i pp som utløser (default 5)
+    FLYPRIS_NETTO_TERSKEL   - |antall opp − antall ned| for at netto-retningen teller (default 12)
+    FLYPRIS_INDEKS_UKE      - indekspoeng endring siste 7 dager som utløser (default 15)
+    FLYPRIS_DISPERSJON_UKE  - pp endring i median−laveste-gap siste 7 dager (default 11)
+    FLYPRIS_PAUSE_DAGER     - minst så mange dager mellom to varsler (default 3)
 
 Mangler SMTP/mottaker avsluttes jobben stille (exit 0).
 """
 
 from __future__ import annotations
 
+import datetime as dt
 import html
+import json
 import os
 import smtplib
 import sys
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
+from pathlib import Path
 
-from scripts.flypriser_analyse import full_analyse
+from scripts.flypriser_analyse import DATA_DIR, full_analyse
 
 
 def _terskel(navn: str, default: float) -> float:
@@ -42,13 +53,15 @@ def _terskel(navn: str, default: float) -> float:
         return default
 
 
-# Terskler for hva som er «av betydning». Enkeltruter svinger mye opp og ned
-# fra dag til dag; selve churnet (mange opp OG mange ned) er ikke et signal.
-# Det som teller er NETTO retning – antall opp minus antall ned. Standard-
-# verdiene kan overstyres via miljøvariabler over.
-NETTO_TERSKEL = int(_terskel("FLYPRIS_NETTO_TERSKEL", 10))  # |opp − ned|
-INDEKS_HOPP = _terskel("FLYPRIS_INDEKS_HOPP", 3.0)       # indekspoeng siden forrige
-DISPERSJON_ENDRING = _terskel("FLYPRIS_DISPERSJON", 5.0)  # pp endring i median−laveste
+# Enkeltruter og indeksen svinger mye fra dag til dag. Derfor ser vi på ukeendringer, varsler
+# netto-retningen bare når den snur, og holder en pause mellom varslene.
+NETTO_TERSKEL = int(_terskel("FLYPRIS_NETTO_TERSKEL", 12))      # |opp − ned|
+INDEKS_UKE = _terskel("FLYPRIS_INDEKS_UKE", 15.0)               # indekspoeng siste 7 dager
+DISPERSJON_UKE = _terskel("FLYPRIS_DISPERSJON_UKE", 11.0)       # pp siste 7 dager
+PAUSE_DAGER = int(_terskel("FLYPRIS_PAUSE_DAGER", 3))           # dager mellom varsler
+UKE_DAGER = 7
+
+STATE_PATH = DATA_DIR / "flypris_varsel_state.json"
 
 
 def _mottakere() -> list[str]:
@@ -56,37 +69,77 @@ def _mottakere() -> list[str]:
     return [a.strip() for a in raw.replace(";", ",").split(",") if a.strip()]
 
 
-def vurder(analyse: dict) -> dict | None:
-    """Returner en dict med grunner hvis noe er av betydning, ellers None."""
-    if not analyse.get("ok"):
+def les_state(sti: Path | None = None) -> dict:
+    sti = sti or STATE_PATH
+    try:
+        return json.loads(sti.read_text(encoding="utf-8")) if sti.exists() else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def skriv_state(state: dict, sti: Path | None = None) -> None:
+    sti = sti or STATE_PATH
+    sti.parent.mkdir(parents=True, exist_ok=True)
+    sti.write_text(json.dumps(state, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def ukeendring(serie: list[dict], felt: str, dager: int = UKE_DAGER) -> float | None:
+    """Siste verdi minus verdien for minst `dager` dager siden (nærmeste måling før det)."""
+    if not serie:
         return None
+    siste = serie[-1]
+    try:
+        grense = dt.date.fromisoformat(siste["dato"]) - dt.timedelta(days=dager)
+    except (KeyError, ValueError):
+        return None
+    tidligere = [p for p in serie[:-1] if p.get(felt) is not None and dt.date.fromisoformat(p["dato"]) <= grense]
+    if not tidligere or siste.get(felt) is None:
+        return None
+    return round(siste[felt] - tidligere[-1][felt], 1)
+
+
+def vurder(analyse: dict, state: dict | None = None) -> tuple[dict | None, dict]:
+    """Returner (varsel eller None, ny tilstand). Varsel har grunnene når noe er av betydning."""
+    state = dict(state or {})
+    if not analyse.get("ok"):
+        return None, state
     s = analyse["sammendrag"]
     avvik = analyse.get("avvik", [])
+    dato = s.get("sist_hentet")
     grunner: list[str] = []
 
-    # Churn (mange opp OG mange ned samtidig) er ikke et signal – kun NETTO
-    # retning teller. Utløs når |antall opp − antall ned| ≥ NETTO_TERSKEL.
+    # Netto retning: bare når den snur (samme retning dag etter dag er ikke nytt)
     opp = sum(1 for a in avvik if a["retning"] == "opp")
     ned = len(avvik) - opp
     netto = opp - ned
     if abs(netto) >= NETTO_TERSKEL:
-        retning = "opp" if netto > 0 else "ned"
-        grunner.append(
-            f"Netto {netto:+d} ruter {retning} ({opp} opp, {ned} ned av {len(avvik)} flaggede)"
-        )
+        regime = 1 if netto > 0 else -1
+        if regime != state.get("netto_regime"):
+            retning = "opp" if netto > 0 else "ned"
+            grunner.append(f"Netto-retningen har snudd: {netto:+d} ruter {retning} "
+                           f"({opp} opp, {ned} ned av {len(avvik)} flaggede)")
+        state["netto_regime"] = regime
 
-    idx_endr = s.get("norwegian_indeks_endring")
-    if idx_endr is not None and abs(idx_endr) >= INDEKS_HOPP:
-        grunner.append(f"Norwegian-indeks {idx_endr:+.1f} poeng")
+    idx_uke = ukeendring((analyse.get("indeks") or {}).get("norwegian") or [], "indeks")
+    if idx_uke is not None and abs(idx_uke) >= INDEKS_UKE:
+        grunner.append(f"Norwegian-indeks {idx_uke:+.1f} poeng siste uke")
 
-    disp_endr = s.get("dispersjon_endring")
-    if disp_endr is not None and abs(disp_endr) >= DISPERSJON_ENDRING:
-        retning = "krympet (prispress)" if disp_endr < 0 else "økt"
-        grunner.append(f"Prisspredning {retning} {abs(disp_endr):.1f} pp")
+    disp_uke = ukeendring((analyse.get("dispersjon") or {}).get("serie") or [], "gap_pst")
+    if disp_uke is not None and abs(disp_uke) >= DISPERSJON_UKE:
+        retning = "krympet (prispress)" if disp_uke < 0 else "økt"
+        grunner.append(f"Prisspredning {retning} {abs(disp_uke):.1f} pp siste uke")
 
     if not grunner:
-        return None
-    return {"grunner": grunner, "sammendrag": s, "avvik": avvik}
+        return None, state
+    forrige = state.get("siste_varsel")
+    if forrige and dato:
+        try:
+            if (dt.date.fromisoformat(dato) - dt.date.fromisoformat(forrige)).days < PAUSE_DAGER:
+                print(f"Signal ({'; '.join(grunner)}), men forrige varsel var {forrige}: venter.")
+                return None, state
+        except ValueError:
+            pass
+    return {"grunner": grunner, "sammendrag": s, "avvik": avvik, "netto": netto}, state
 
 
 def bygg_html(varsel: dict) -> str:
@@ -139,8 +192,7 @@ def _send_mail(subject: str, html_body: str) -> bool:
 
 def send_epost(varsel: dict) -> bool:
     avvik = varsel["avvik"]
-    opp = sum(1 for a in avvik if a["retning"] == "opp")
-    netto = opp - (len(avvik) - opp)
+    netto = varsel.get("netto", 0)
     subject = f"✈️ Flypris-signal Norwegian (netto {netto:+d} ruter)" if avvik else "✈️ Flypris-signal Norwegian"
     return _send_mail(subject, bygg_html(varsel))
 
@@ -151,7 +203,8 @@ def send_test() -> bool:
         "<h2>✈️ Flypris-varsel – oppsettet virker</h2>"
         "<p>Dette er en testmelding. SMTP/Resend-oppsettet er korrekt, og du vil nå få "
         "e-post automatisk <strong>når modellen fanger et prissignal</strong> "
-        "(flagget avvik, stort indeks-hopp eller markant endring i prisspredning).</p>"
+        "(netto-retningen snur, eller indeksen eller prisspredningen endrer seg mye på en uke), "
+        "som regel 1-2 ganger i uka.</p>"
         "<p><a href='https://prisanalyse.no/flypriser/norwegian/'>Åpne investor-dashbordet</a></p>"
     )
     return _send_mail("✈️ Flypris-varsel – testoppsett", html_body)
@@ -165,15 +218,18 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     dry = "--dry-run" in args
     analyse = full_analyse()
-    varsel = vurder(analyse)
+    state = les_state()
+    varsel, ny_state = vurder(analyse, state)
     if varsel is None:
         print("Ingen signaler av betydning – ingen e-post sendt.")
-        return 0
-    print("Signal:", "; ".join(varsel["grunner"]))
-    if dry:
-        print("(--dry-run: sender ikke e-post)")
-        return 0
-    send_epost(varsel)
+    else:
+        print("Signal:", "; ".join(varsel["grunner"]))
+        if dry:
+            print("(--dry-run: sender ikke e-post)")
+        elif send_epost(varsel):
+            ny_state["siste_varsel"] = varsel["sammendrag"].get("sist_hentet")
+    if not dry and ny_state != state:
+        skriv_state(ny_state)
     return 0
 
 

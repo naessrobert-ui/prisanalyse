@@ -61,14 +61,20 @@ krever egen parser).
 ## E-postvarsel (kun ved signal)
 
 `scripts/flypris_varsel.py` kjøres av workflowen etter hver innsamling og
-sender e-post **kun** når modellen finner noe av betydning:
+sender e-post **kun** når modellen finner noe av betydning. Målet er 1-2 varsler i uka:
 
-- ett eller flere prisavvik er flagget, eller
-- Norwegian-prisindeksen har flyttet seg ≥ 3 poeng siden forrige måling, eller
-- prisspredningen (median−laveste) har endret seg ≥ 5 prosentpoeng.
+- netto-retningen snur: |ruter opp − ruter ned| ≥ 12 og motsatt retning av forrige gang
+  den var over terskelen (samme retning dag etter dag varsles ikke), eller
+- Norwegian-prisindeksen har flyttet seg ≥ 15 poeng siste 7 dager, eller
+- prisspredningen (median−laveste) har endret seg ≥ 11 prosentpoeng siste 7 dager,
 
-Ellers sendes ingenting. Terskler kan justeres øverst i modulen
-(`INDEKS_HOPP`, `DISPERSJON_ENDRING`).
+og det er minst 3 dager siden forrige varsel. Forrige varsel og netto-retningen lagres i
+`data/flypris_varsel_state.json`, som workflowen committer.
+
+Tersklene er kalibrert på historikken august-desember 2026: om lag ett varsel i uka, aldri
+mer enn to. De gamle reglene (dagsendringer ≥ 3 poeng / 5 pp og netto ≥ 10 hver dag) ga
+varsel 89 av 122 dager. Terskler kan justeres med miljøvariablene `FLYPRIS_NETTO_TERSKEL`,
+`FLYPRIS_INDEKS_UKE`, `FLYPRIS_DISPERSJON_UKE` og `FLYPRIS_PAUSE_DAGER`.
 
 ### Oppsett
 Gjenbruker appens SMTP-oppsett. Legg til som repo-secrets:
