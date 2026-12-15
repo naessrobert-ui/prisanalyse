@@ -494,6 +494,157 @@ def _topp10_salg(conn, par_tx: pd.DataFrame, fra: dt.date, til: dt.date,
 
 
 # =========================================================
+# Støyfilter: motparter og selskapshendelser
+# =========================================================
+# Motpart: investor som handlet motsatt vei i samme aksje i samme periode, med mellom
+# MOTPART_MIN_ANDEL og MOTPART_MAKS_GANGER av signalets antall
+# (en mye større motpart er ingen match). Dekker motpartene minst BLOKK_DEKNING av antallet,
+# merkes signalet som blokkhandel.
+MOTPART_MIN_ANDEL = 0.25
+MOTPART_MAKS_GANGER = 4.0
+BLOKK_DEKNING = 0.8
+MOTPART_MAKS = 3
+# Selskapshendelse (oppkjøp, innløsning, fusjon o.l.): minst HENDELSE_MIN_UT eiere helt ute av
+# samme aksje samme dag, og de eide til sammen minst HENDELSE_MIN_ANDEL_AKSJER av aksjene.
+# Uten kjent aksjeantall kreves minst HENDELSE_MIN_UT_UTEN_AKSJER eiere ute.
+HENDELSE_MIN_UT = 3
+HENDELSE_MIN_ANDEL_AKSJER = 0.30
+HENDELSE_MIN_UT_UTEN_AKSJER = 5
+
+
+def _utstedte_aksjer(conn, isins: list[str]) -> dict[str, float]:
+    """Antall utstedte aksjer per isin, hvis security har kolonnen issued_shares."""
+    try:
+        kolonner = {r[1] for r in conn.execute("PRAGMA table_info(security)").fetchall()}
+    except sqlite3.Error:
+        return {}
+    if "issued_shares" not in kolonner or not isins:
+        return {}
+    ph = ",".join("?" * len(isins))
+    out = {}
+    for r in conn.execute(f"SELECT isin, issued_shares FROM security WHERE isin IN ({ph})", isins).fetchall():
+        try:
+            v = float(r[1] or 0)
+        except (TypeError, ValueError):
+            continue
+        if v > 0:
+            out[str(r[0]).strip()] = v
+    return out
+
+
+def finn_selskapshendelser(conn, isins: list[str], fra: dt.date, til: dt.date) -> dict[str, list[dict]]:
+    """Dager i perioden der mange eiere gikk helt ut av aksjen samtidig, per isin.
+
+    Slike dager skyldes som regel oppkjøp, innløsning eller fusjon, ikke investeringsbeslutninger.
+    """
+    isins = sorted({i for i in isins if i})
+    if not isins:
+        return {}
+    utstedt = _utstedte_aksjer(conn, isins)
+    ph = ",".join("?" * len(isins))
+    rows = conn.execute(
+        f"""SELECT isin, substr(date_today,1,10) AS dato, COUNT(*) AS ut,
+                   SUM(COALESCE(holding_yesterday,0)) AS ut_aksjer
+            FROM position_change
+            WHERE isin IN ({ph}) AND date_today BETWEEN ? AND ?
+              AND COALESCE(holding_yesterday,0) > 0 AND COALESCE(holding_today,0) <= 0
+            GROUP BY isin, substr(date_today,1,10)""",
+        (*isins, fra.isoformat(), til.isoformat() + "~"),
+    ).fetchall()
+    out: dict[str, list[dict]] = {}
+    for isin, dato, ut, ut_aksjer in rows:
+        isin = str(isin).strip()
+        ut, ut_aksjer = int(ut or 0), float(ut_aksjer or 0)
+        if ut < HENDELSE_MIN_UT:
+            continue
+        aksjer = utstedt.get(isin)
+        andel = ut_aksjer / aksjer if aksjer else None
+        if (andel is not None and andel < HENDELSE_MIN_ANDEL_AKSJER) or \
+                (andel is None and ut < HENDELSE_MIN_UT_UTEN_AKSJER):
+            continue
+        out.setdefault(isin, []).append({"dato": dato, "eiere_ute": ut, "andel_aksjer": andel})
+    return out
+
+
+def _hendelse_tekst(h: dict) -> str:
+    txt = f"{h['eiere_ute']} eiere helt ute {h['dato']}"
+    if h.get("andel_aksjer"):
+        txt += f", {_fmt(min(h['andel_aksjer'], 1.0) * 100, 0)} % av aksjene"
+    return "Trolig selskapshendelse: " + txt
+
+
+def _hendelse_for(r: dict, hendelser: dict[str, list[dict]]) -> dict | None:
+    for h in hendelser.get(r.get("isin"), []):
+        if str(r.get("start") or "") <= h["dato"] <= str(r.get("siste") or r.get("start") or ""):
+            return h
+    return None
+
+
+def finn_motparter(conn, rader: list[dict]) -> None:
+    """Legg motpart_txt, blokk og dekning_pct på signalradene (endrer radene)."""
+    trenger: list[dict] = []
+    for r in rader:
+        antall = float(r.get("antall") or 0)
+        if antall and r.get("isin") and r.get("start"):
+            trenger.append(r)
+    if not trenger:
+        return
+    funn: list[tuple[dict, list[tuple[str, float]]]] = []
+    for r in trenger:
+        antall = float(r["antall"])
+        siste = str(r.get("siste") or r["start"])
+        rows = conn.execute(
+            """SELECT investor_id, SUM(change_qty) AS q FROM position_change
+               WHERE isin = ? AND date_today BETWEEN ? AND ? AND investor_id <> ?
+                 AND COALESCE(change_qty,0) <> 0
+               GROUP BY investor_id
+               HAVING SUM(change_qty) * ? < 0 AND ABS(SUM(change_qty)) BETWEEN ? AND ?
+               ORDER BY ABS(SUM(change_qty)) DESC LIMIT ?""",
+            (r["isin"], str(r["start"])[:10], siste[:10] + "~", r["investor_id"], antall,
+             abs(antall) * MOTPART_MIN_ANDEL, abs(antall) * MOTPART_MAKS_GANGER, MOTPART_MAKS),
+        ).fetchall()
+        funn.append((r, [(str(x[0]).strip(), float(x[1])) for x in rows]))
+    navn = _navn(conn, sorted({inv for _, mp in funn for inv, _ in mp}))
+    for r, mp in funn:
+        if not mp:
+            continue
+        dekning = min(sum(abs(q) for _, q in mp) / abs(float(r["antall"])), 1.0)
+        r["blokk"] = dekning >= BLOKK_DEKNING
+        r["dekning_pct"] = dekning * 100
+        parter = ", ".join(f"{navn.get(inv, inv)} {_fmt_antall(q)}" for inv, q in mp)
+        r["motpart_txt"] = ("Blokkhandel med " if r["blokk"] else "Motpart: ") + parter
+
+
+def _rens_stoy(sig: dict, conn) -> dict:
+    """Merk motparter og flytt selskapshendelser ut av salgs- og snu-delene.
+
+    Viktige-investorene beholdes der de er (alle handler skal med), men får merknad.
+    """
+    alle = [r for k in ("folgeliste", "flinke", "topp10") for r in sig[k]]
+    fra, til = som_dato(sig["fra"]), som_dato(sig["til"])
+    hendelser = finn_selskapshendelser(conn, [r.get("isin") for r in alle], fra, til)
+    flyttet: list[dict] = []
+    for k in ("folgeliste", "flinke", "topp10"):
+        behold = []
+        for r in sig[k]:
+            h = _hendelse_for(r, hendelser)
+            if h is not None:
+                r["hendelse_txt"] = _hendelse_tekst(h)
+                if not (k == "folgeliste" and r.get("viktig", True)):
+                    flyttet.append({**r, "fra_del": k})
+                    continue
+            behold.append(r)
+        sig[k] = behold
+    finn_motparter(conn, [r for k in ("folgeliste", "flinke", "topp10") for r in sig[k]])
+    flyttet.sort(key=lambda r: -abs(r.get("belop_mnok") or 0))
+    sig["hendelser"] = flyttet
+    if flyttet:
+        _LOG.info("Handler-varsel %s til %s: %d signaler flyttet til selskapshendelser (%s)",
+                  sig["fra"], sig["til"], len(flyttet), ", ".join(sorted({r["isin"] for r in flyttet})))
+    return sig
+
+
+# =========================================================
 # Signaler
 # =========================================================
 def finn_signaler(conn, fra: dt.date, til: dt.date, cfg: Innstillinger | None = None) -> dict:
@@ -598,18 +749,24 @@ def finn_signaler(conn, fra: dt.date, til: dt.date, cfg: Innstillinger | None = 
         return [r for r in df.drop(columns=["_p", "_b"]).to_dict("records") if not ekskludert(r["investor_id"])]
 
     folg_rader.sort(key=lambda r: -abs(r["belop_mnok"]))
-    return {
+    sig = {
         "fra": fra.isoformat(), "til": til.isoformat(),
         "innstillinger": cfg,
         "folgeliste": berik(folg_rader),
         "flinke": berik(sorter(fl_sig)),
         "topp10": berik(sorter(t10_sig)),
+        "hendelser": [],
         "antall_flinke_fulgt": len(flinke),
         "antall_folgeliste": len(folg_ids),
         "lister": brukte_lister or cfg.lister,
         "beste_filter": beste_filter,
         "topp10_filter": t10_filter,
     }
+    try:
+        _rens_stoy(sig, conn)
+    except Exception:
+        _LOG.warning("Støyfilter for handler-varsel feilet, sender signalene uten", exc_info=True)
+    return sig
 
 
 def lenke(investor_id: str, label: str, isin: str, start: str, til: dt.date) -> str:
@@ -637,7 +794,7 @@ def topp10_filter_tekst(sig: dict) -> str:
 
 
 def antall_signaler(sig: dict) -> int:
-    return len(sig["folgeliste"]) + len(sig["flinke"]) + len(sig["topp10"])
+    return len(sig["folgeliste"]) + len(sig["flinke"]) + len(sig["topp10"]) + len(sig.get("hendelser") or [])
 
 
 # =========================================================
@@ -677,6 +834,9 @@ def vis_rad(r: dict, ekstra: str = "") -> dict:
         detaljer.append(f"{int(dager)} handelsdager")
     if ekstra:
         detaljer.append(ekstra)
+    for k in ("motpart_txt", "hendelse_txt"):
+        if r.get(k) and r[k] != ekstra:
+            detaljer.append(str(r[k]))
     kjop = r["antall"] > 0
     return {
         **r,
@@ -818,6 +978,11 @@ def seksjoner(sig: dict) -> list[dict]:
                        f"for minst {_fmt(cfg.topp10_min_salg_mnok, 0)} MNOK og minst "
                        f"{_fmt(cfg.topp10_min_andel * 100, 0)} % av beholdningen i perioden.",
          "rader": sig["topp10"], "ekstra": _rang_tekst},
+        {"nokkel": "hendelser", "tittel": "Trolige selskapshendelser",
+         "forklaring": f"Minst {HENDELSE_MIN_UT} eiere helt ute av samme aksje samme dag, med til sammen minst "
+                       f"{_fmt(HENDELSE_MIN_ANDEL_AKSJER * 100, 0)} % av aksjene (oppkjøp, innløsning, fusjon o.l.). "
+                       "Tatt ut av delene over fordi det sjelden er investeringsbeslutninger.",
+         "rader": sig.get("hendelser") or [], "ekstra": None},
     ]
 
 
@@ -848,6 +1013,8 @@ def emne(sig: dict) -> str:
         deler.append(f"{viktige} fra Viktige")
     if len(sig["folgeliste"]) > viktige:
         deler.append(f"{len(sig['folgeliste']) - viktige} fra Beste")
+    if sig.get("hendelser"):
+        deler.append(f"{len(sig['hendelser'])} i selskapshendelser")
     return f"📈 Handler Oslo Børs {sig['til']}: " + ", ".join(deler)
 
 
@@ -1004,7 +1171,8 @@ def kjor(fra: dt.date, til: dt.date, send: bool = True, db_path: str | None = No
             except Exception:
                 _LOG.warning("Klarte ikke starte handler-redaksjon", exc_info=True)
         resultat = {"kilde": kilde, "fra": fra.isoformat(), "til": til.isoformat(), "signaler": n, "sendt": False,
-                    "folgeliste": len(sig["folgeliste"]), "flinke": len(sig["flinke"]), "topp10": len(sig["topp10"])}
+                    "folgeliste": len(sig["folgeliste"]), "flinke": len(sig["flinke"]), "topp10": len(sig["topp10"]),
+                    "hendelser": len(sig.get("hendelser") or [])}
         if not n:
             resultat["grunn"] = "Ingen signaler i perioden"
         elif not send:
@@ -1068,6 +1236,7 @@ def kjor_etter_opplasting(datoer_for: dt.date | None, datoer_etter: dt.date | No
 _SIG_PATH = Path(hd.HANDLER_LIST_CACHE_DIR) / "handler_varsel_signaler.json"
 _SIG_LOCK = threading.Lock()
 _SIG_MAKS_PERIODER = 10
+_SIG_VERSJON = 2   # økes når signallogikken endres, så lagrede signaler regnes ut på nytt
 
 
 def _fingeravtrykk(conn, cfg: Innstillinger) -> str | None:
@@ -1079,7 +1248,7 @@ def _fingeravtrykk(conn, cfg: Innstillinger) -> str | None:
         return None
     if not maks_rad:
         return None
-    return f"{sider}:{maks_rad}:" + json.dumps(asdict(cfg), sort_keys=True, default=str)
+    return f"v{_SIG_VERSJON}:{sider}:{maks_rad}:" + json.dumps(asdict(cfg), sort_keys=True, default=str)
 
 
 def _les_signaler() -> dict:
@@ -1178,8 +1347,8 @@ def main(argv: list[str] | None = None) -> int:
     finally:
         conn.close()
     print(emne(sig) if antall_signaler(sig) else "Ingen signaler.")
-    for k in ("folgeliste", "flinke", "topp10"):
-        for r in sig[k]:
+    for k in ("folgeliste", "flinke", "topp10", "hendelser"):
+        for r in sig.get(k) or []:
             print(f"  [{k}] {r['investor']} | {r['ticker']} | {_fmt_antall(r['antall'])} | "
                   f"{_fmt(r['belop_mnok'])} MNOK | {TYPE_TEKST.get(r.get('type'), r.get('type') or '')}")
     if a.html:

@@ -38,3 +38,5 @@ jobs:
       run: python -m pytest -q tests/test_prisfall_vakt.py tests/test_prisfall_time.py tests/test_kupp_vakt.py tests/test_kupp_vakt_tier.py tests/test_kupp_favoritter.py tests/test_favoritt_spor.py tests/test_bil_favoritter.py
     - name: Test skattelister (/skatt)
       run: python -m pytest -q tests/test_skatt_routes.py
+    - name: Test handlervarsel og støyfilter (/handler-oslo-bors)
+      run: python -m pytest -q tests/test_handler_varsel.py tests/test_handler_stoyfilter.py tests/test_handler_redaksjon.py

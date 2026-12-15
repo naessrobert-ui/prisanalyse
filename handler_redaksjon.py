@@ -34,6 +34,7 @@ SEKSJONER = {
     "topp10": ("T", "Topp 10-eier begynner å selge"),
     "flinke": ("S", "Flinke investorer som snur"),
     "folgeliste": ("F", "Følgelisten"),
+    "hendelser": ("H", "Trolige selskapshendelser"),
 }
 
 SYSTEM = """Du er børsjournalist i en norsk finansredaksjon. Du får dagens handelssignaler fra
@@ -46,6 +47,10 @@ Slik vurderer du hva som er viktig:
 - Store beløp, solgt helt ut, ny posisjon og høy andel av beholdningen veier mer enn små justeringer.
 - Flere investorer i samme aksje, eller samme investor i flere aksjer, er ofte en egen sak.
 - Handler fra «Viktige investorer» følges alltid tett: ta med de største av dem selv om beløpet er moderat.
+- «Trolige selskapshendelser» er dager der mange eiere gikk helt ut samtidig (oppkjøp, innløsning, fusjon o.l.).
+  Nevn dem høyst kort og samlet per aksje, aldri som at investorene har valgt å selge.
+- Har et signal «motpart», er det trolig én handel mellom partene: skriv det som én sak, ikke som et kjøp
+  og et salg hver for seg.
 
 Regler:
 - Bruk bare tall og fakta som står i dataene. Ikke finn på kurser, motiver, nyheter eller bakgrunn.
@@ -112,6 +117,8 @@ def fakta(sig: dict) -> list[dict]:
                 "forste_handel_paa_dager": _tall(r.get("pause_dager"), 0),
                 "handelsdager": int(_tall(r.get("handelsdager")) or 1),
                 "rang_blant_eiere": _tall(r.get("rang"), 0),
+                "motpart": r.get("motpart_txt") or None,
+                "selskapshendelse": r.get("hendelse_txt") or None,
                 "fra": r.get("start"), "til": r.get("siste"),
                 "lenke": r.get("lenke"),
             })
