@@ -2,8 +2,55 @@
   "mode": "live",
   "generation": "newsroom-2026-10-21-v2",
   "source": "NewsWeb – automatisk fra Raspberry Pi",
-  "generated_at": "2026-12-16T09:00:30+00:00",
+  "generated_at": "2026-12-16T10:00:20+00:00",
   "items": [
+    {
+      "id": "689102",
+      "market": "XOSL",
+      "ticker": "CLOUD",
+      "issuer": "Cloudberry Clean Energy ASA",
+      "title": "Financial calendar",
+      "headline": "",
+      "lead": "",
+      "published_at": "2026-12-16T09:40:50.571000+00:00",
+      "url": "https://newsweb.oslobors.no/message/689102",
+      "summary": "Filtrert bort",
+      "reason": "Rutinemelding",
+      "score": 0,
+      "skipped": true,
+      "direction": "nøytral",
+      "assessment_source": "Regelfilter"
+    },
+    {
+      "id": "689101",
+      "market": "XOSL",
+      "ticker": "CLOUD",
+      "issuer": "Cloudberry Clean Energy ASA",
+      "title": "Finansiell kalender",
+      "headline": "",
+      "lead": "",
+      "published_at": "2026-12-16T09:40:50.350000+00:00",
+      "url": "https://newsweb.oslobors.no/message/689101",
+      "summary": "Finansiell kalender",
+      "reason": "Nøkkelordbasert test, ikke AI. Undersøk størrelse og forventninger.",
+      "score": 60,
+      "skipped": false,
+      "direction": "uklar",
+      "assessment_source": "REGLER – AI feilet, prøves igjen",
+      "number_keys": [
+        "03fa07",
+        "1b6453",
+        "3514fd",
+        "356a19",
+        "64e0cf",
+        "7429ef",
+        "77de68",
+        "aee655",
+        "ba0ab7",
+        "d4ce5e",
+        "d5ce0b"
+      ]
+    },
     {
       "id": "689098",
       "market": "XOSL",
@@ -1021,7 +1068,7 @@
       "title": "Euronext Oslo Børs - NORWEGIAN PROPERTY ASA - Received application for listing of bonds",
       "headline": "",
       "lead": "",
-      "published_at": "2026-12-15T15:28:39.469000+00:00",
+      "published_at": "2026-12-15T15:28:39.497000+00:00",
       "url": "https://newsweb.oslobors.no/message/689053",
       "summary": "Euronext Oslo Børs - NORWEGIAN PROPERTY ASA - Received application for listing of bonds",
       "reason": "Nøkkelordbasert test, ikke AI. Undersøk størrelse og forventninger.",
@@ -1031,6 +1078,22 @@
       "assessment_source": "REGLER – AI feilet, prøves igjen",
       "number_keys": [
         "d928b2"
+      ],
+      "language_versions": [
+        {
+          "id": "689054",
+          "title": "Euronext Oslo Børs - NORWEGIAN PROPERTY ASA - Mottatt søknad om notering av obligasjonslån",
+          "url": "https://newsweb.oslobors.no/message/689054",
+          "published_at": "2026-12-15T15:28:39.497000+00:00",
+          "language": "Norsk"
+        },
+        {
+          "id": "689053",
+          "title": "Euronext Oslo Børs - NORWEGIAN PROPERTY ASA - Received application for listing of bonds",
+          "url": "https://newsweb.oslobors.no/message/689053",
+          "published_at": "2026-12-15T15:28:39.469000+00:00",
+          "language": "Engelsk"
+        }
       ]
     },
     {
@@ -1089,6 +1152,22 @@
       "assessment_source": "REGLER – AI feilet, prøves igjen",
       "number_keys": [
         "43cec8"
+      ],
+      "language_versions": [
+        {
+          "id": "689051",
+          "title": "Euronext Oslo Børs - NORWEGIAN PROPERTY ASA - Received application for listing of bonds",
+          "url": "https://newsweb.oslobors.no/message/689051",
+          "published_at": "2026-12-15T15:26:24.702000+00:00",
+          "language": "Engelsk"
+        },
+        {
+          "id": "689050",
+          "title": "Euronext Oslo Børs - NORWEGIAN PROPERTY ASA - Mottatt søknad om notering av obligasjonslån",
+          "url": "https://newsweb.oslobors.no/message/689050",
+          "published_at": "2026-12-15T15:26:24.665000+00:00",
+          "language": "Norsk"
+        }
       ]
     },
     {
@@ -1099,7 +1178,7 @@
       "title": "Euronext Oslo Børs - NORWEGIAN PROPERTY ASA - Received application for listing of bonds",
       "headline": "",
       "lead": "",
-      "published_at": "2026-12-15T15:23:49.073000+00:00",
+      "published_at": "2026-12-15T15:23:49.139000+00:00",
       "url": "https://newsweb.oslobors.no/message/689048",
       "summary": "Euronext Oslo Børs - NORWEGIAN PROPERTY ASA - Received application for listing of bonds",
       "reason": "Nøkkelordbasert test, ikke AI. Undersøk størrelse og forventninger.",
@@ -1109,6 +1188,22 @@
       "assessment_source": "REGLER – AI feilet, prøves igjen",
       "number_keys": [
         "c9b57b"
+      ],
+      "language_versions": [
+        {
+          "id": "689049",
+          "title": "Euronext Oslo Børs - NORWEGIAN PROPERTY ASA - Mottatt søknad om notering av obligasjonslån",
+          "url": "https://newsweb.oslobors.no/message/689049",
+          "published_at": "2026-12-15T15:23:49.139000+00:00",
+          "language": "Norsk"
+        },
+        {
+          "id": "689048",
+          "title": "Euronext Oslo Børs - NORWEGIAN PROPERTY ASA - Received application for listing of bonds",
+          "url": "https://newsweb.oslobors.no/message/689048",
+          "published_at": "2026-12-15T15:23:49.073000+00:00",
+          "language": "Engelsk"
+        }
       ]
     },
     {
@@ -6030,76 +6125,22 @@
           "language": "Engelsk"
         }
       ]
-    },
-    {
-      "id": "688667",
-      "market": "XOSL",
-      "ticker": "LIFE",
-      "issuer": "Lifecare ASA",
-      "title": "Lifecare ASA: Mandatory notification of trade",
-      "headline": "",
-      "lead": "",
-      "published_at": "2026-12-10T13:05:08.226000+00:00",
-      "url": "https://newsweb.oslobors.no/message/688667",
-      "summary": "Lifecare ASA: Mandatory notification of trade",
-      "reason": "Nøkkelordbasert test, ikke AI. Undersøk størrelse og forventninger.",
-      "score": 20,
-      "skipped": false,
-      "direction": "uklar",
-      "assessment_source": "REGLER – AI feilet, prøves igjen",
-      "attachment_key": "0b2b41093fce5c0d",
-      "number_keys": [
-        "1f1362",
-        "28a5c2",
-        "2d0c8a",
-        "4d134b",
-        "7b5200",
-        "7d69d3",
-        "827bfc",
-        "8ee51c",
-        "ac3478",
-        "aee655",
-        "af3e13",
-        "b1d578",
-        "c66c65",
-        "d87f59",
-        "d8cd7d",
-        "fa35e1",
-        "fe5dbb"
-      ]
-    },
-    {
-      "id": "688664",
-      "market": "XOSL",
-      "ticker": "SBNOR",
-      "issuer": "Sparebanken Norge",
-      "title": "Ny rente",
-      "headline": "",
-      "lead": "",
-      "published_at": "2026-12-10T13:02:16.990000+00:00",
-      "url": "https://newsweb.oslobors.no/message/688664",
-      "summary": "Filtrert bort",
-      "reason": "Rutinemelding",
-      "score": 0,
-      "skipped": true,
-      "direction": "nøytral",
-      "assessment_source": "Regelfilter"
     }
   ],
   "indirect": [],
-  "last_checked_at": "2026-12-16T09:00:30+00:00",
+  "last_checked_at": "2026-12-16T10:00:20+00:00",
   "monitor_stats": {
-    "fetched": 213,
+    "fetched": 215,
     "recent": 103,
-    "already_seen": 41,
+    "already_seen": 37,
     "eligible": 62,
-    "filtered": 0,
+    "filtered": 4,
     "analyzed": 0,
     "ai_failed": 62,
     "details_failed": 0,
     "capped": 0,
-    "recovered_unpublished": 0,
-    "source_latest_at": "2026-12-16T08:30:06.230000+00:00",
+    "recovered_unpublished": 3,
+    "source_latest_at": "2026-12-16T09:40:50.571000+00:00",
     "indirect": 0
   }
 }
