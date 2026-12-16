@@ -2,8 +2,86 @@
   "mode": "live",
   "generation": "newsroom-2026-10-21-v2",
   "source": "NewsWeb – automatisk fra Raspberry Pi",
-  "generated_at": "2026-12-16T07:00:28+00:00",
+  "generated_at": "2026-12-16T07:50:40+00:00",
   "items": [
+    {
+      "id": "689094",
+      "market": "XOSL",
+      "ticker": "PEXIP",
+      "issuer": "Pexip Holding ASA",
+      "title": "Financial calendar",
+      "headline": "",
+      "lead": "",
+      "published_at": "2026-12-16T07:35:38.738000+00:00",
+      "url": "https://newsweb.oslobors.no/message/689094",
+      "summary": "Filtrert bort",
+      "reason": "Rutinemelding",
+      "score": 0,
+      "skipped": true,
+      "direction": "nøytral",
+      "assessment_source": "Regelfilter"
+    },
+    {
+      "id": "689093",
+      "market": "XOSL",
+      "ticker": "PEXIP",
+      "issuer": "Pexip Holding ASA",
+      "title": "Financial calendar",
+      "headline": "",
+      "lead": "",
+      "published_at": "2026-12-16T07:32:16.771000+00:00",
+      "url": "https://newsweb.oslobors.no/message/689093",
+      "summary": "Filtrert bort",
+      "reason": "Rutinemelding",
+      "score": 0,
+      "skipped": true,
+      "direction": "nøytral",
+      "assessment_source": "Regelfilter"
+    },
+    {
+      "id": "689092",
+      "market": "XOSL",
+      "ticker": "BORR",
+      "issuer": "Borr Drilling Limited",
+      "title": "NOTIFICATION OF MAJOR HOLDINGS",
+      "headline": "",
+      "lead": "",
+      "published_at": "2026-12-16T07:09:16.660000+00:00",
+      "url": "https://newsweb.oslobors.no/message/689092",
+      "summary": "NOTIFICATION OF MAJOR HOLDINGS",
+      "reason": "Nøkkelordbasert test, ikke AI. Undersøk størrelse og forventninger.",
+      "score": 20,
+      "skipped": false,
+      "direction": "uklar",
+      "assessment_source": "REGLER – AI feilet, prøves igjen",
+      "attachment_key": "efec50a211389bb5"
+    },
+    {
+      "id": "689091",
+      "market": "XOSL",
+      "ticker": "NORG",
+      "issuer": "NorgesGruppen ASA",
+      "title": "NORG NorgesGruppen ASA emisjon av sertifikatlån",
+      "headline": "",
+      "lead": "",
+      "published_at": "2026-12-16T07:07:38.684000+00:00",
+      "url": "https://newsweb.oslobors.no/message/689091",
+      "summary": "NORG NorgesGruppen ASA emisjon av sertifikatlån",
+      "reason": "Nøkkelordbasert test, ikke AI. Undersøk størrelse og forventninger.",
+      "score": 80,
+      "skipped": false,
+      "direction": "uklar",
+      "assessment_source": "REGLER – AI feilet, prøves igjen",
+      "number_keys": [
+        "3b69df",
+        "3b7cc1",
+        "3b9f6e",
+        "4ebc20",
+        "564301",
+        "5f7b59",
+        "e26973"
+      ]
+    },
     {
       "id": "689090",
       "market": "XOSL",
@@ -911,7 +989,7 @@
       "title": "Euronext Oslo Børs - NORWEGIAN PROPERTY ASA - Received application for listing of bonds",
       "headline": "",
       "lead": "",
-      "published_at": "2026-12-15T15:28:39.497000+00:00",
+      "published_at": "2026-12-15T15:28:39.469000+00:00",
       "url": "https://newsweb.oslobors.no/message/689053",
       "summary": "Euronext Oslo Børs - NORWEGIAN PROPERTY ASA - Received application for listing of bonds",
       "reason": "Nøkkelordbasert test, ikke AI. Undersøk størrelse og forventninger.",
@@ -921,22 +999,6 @@
       "assessment_source": "REGLER – AI feilet, prøves igjen",
       "number_keys": [
         "d928b2"
-      ],
-      "language_versions": [
-        {
-          "id": "689054",
-          "title": "Euronext Oslo Børs - NORWEGIAN PROPERTY ASA - Mottatt søknad om notering av obligasjonslån",
-          "url": "https://newsweb.oslobors.no/message/689054",
-          "published_at": "2026-12-15T15:28:39.497000+00:00",
-          "language": "Norsk"
-        },
-        {
-          "id": "689053",
-          "title": "Euronext Oslo Børs - NORWEGIAN PROPERTY ASA - Received application for listing of bonds",
-          "url": "https://newsweb.oslobors.no/message/689053",
-          "published_at": "2026-12-15T15:28:39.469000+00:00",
-          "language": "Engelsk"
-        }
       ]
     },
     {
@@ -995,22 +1057,6 @@
       "assessment_source": "REGLER – AI feilet, prøves igjen",
       "number_keys": [
         "43cec8"
-      ],
-      "language_versions": [
-        {
-          "id": "689051",
-          "title": "Euronext Oslo Børs - NORWEGIAN PROPERTY ASA - Received application for listing of bonds",
-          "url": "https://newsweb.oslobors.no/message/689051",
-          "published_at": "2026-12-15T15:26:24.702000+00:00",
-          "language": "Engelsk"
-        },
-        {
-          "id": "689050",
-          "title": "Euronext Oslo Børs - NORWEGIAN PROPERTY ASA - Mottatt søknad om notering av obligasjonslån",
-          "url": "https://newsweb.oslobors.no/message/689050",
-          "published_at": "2026-12-15T15:26:24.665000+00:00",
-          "language": "Norsk"
-        }
       ]
     },
     {
@@ -1021,7 +1067,7 @@
       "title": "Euronext Oslo Børs - NORWEGIAN PROPERTY ASA - Received application for listing of bonds",
       "headline": "",
       "lead": "",
-      "published_at": "2026-12-15T15:23:49.139000+00:00",
+      "published_at": "2026-12-15T15:23:49.073000+00:00",
       "url": "https://newsweb.oslobors.no/message/689048",
       "summary": "Euronext Oslo Børs - NORWEGIAN PROPERTY ASA - Received application for listing of bonds",
       "reason": "Nøkkelordbasert test, ikke AI. Undersøk størrelse og forventninger.",
@@ -1031,22 +1077,6 @@
       "assessment_source": "REGLER – AI feilet, prøves igjen",
       "number_keys": [
         "c9b57b"
-      ],
-      "language_versions": [
-        {
-          "id": "689049",
-          "title": "Euronext Oslo Børs - NORWEGIAN PROPERTY ASA - Mottatt søknad om notering av obligasjonslån",
-          "url": "https://newsweb.oslobors.no/message/689049",
-          "published_at": "2026-12-15T15:23:49.139000+00:00",
-          "language": "Norsk"
-        },
-        {
-          "id": "689048",
-          "title": "Euronext Oslo Børs - NORWEGIAN PROPERTY ASA - Received application for listing of bonds",
-          "url": "https://newsweb.oslobors.no/message/689048",
-          "published_at": "2026-12-15T15:23:49.073000+00:00",
-          "language": "Engelsk"
-        }
       ]
     },
     {
@@ -6039,105 +6069,22 @@
       "skipped": true,
       "direction": "nøytral",
       "assessment_source": "Regelfilter"
-    },
-    {
-      "id": "688662",
-      "market": "XOSL",
-      "ticker": "SB1NO",
-      "issuer": "SpareBank 1 Sør-Norge ASA",
-      "title": "Ny rente",
-      "headline": "",
-      "lead": "",
-      "published_at": "2026-12-10T12:58:36.140000+00:00",
-      "url": "https://newsweb.oslobors.no/message/688662",
-      "summary": "Filtrert bort",
-      "reason": "Rutinemelding",
-      "score": 0,
-      "skipped": true,
-      "direction": "nøytral",
-      "assessment_source": "Regelfilter"
-    },
-    {
-      "id": "688659",
-      "market": "XOSL",
-      "ticker": "SBNOR",
-      "issuer": "Sparebanken Norge",
-      "title": "Ny rente",
-      "headline": "",
-      "lead": "",
-      "published_at": "2026-12-10T12:52:38.429000+00:00",
-      "url": "https://newsweb.oslobors.no/message/688659",
-      "summary": "Filtrert bort",
-      "reason": "Rutinemelding",
-      "score": 0,
-      "skipped": true,
-      "direction": "nøytral",
-      "assessment_source": "Regelfilter"
-    },
-    {
-      "id": "688658",
-      "market": "XOSL",
-      "ticker": "ITERA",
-      "issuer": "Itera ASA",
-      "title": "Finansiell kalender for Itera ASA",
-      "headline": "",
-      "lead": "",
-      "published_at": "2026-12-10T12:51:37.716000+00:00",
-      "url": "https://newsweb.oslobors.no/message/688658",
-      "summary": "Finansiell kalender for Itera ASA",
-      "reason": "Nøkkelordbasert test, ikke AI. Undersøk størrelse og forventninger.",
-      "score": 60,
-      "skipped": false,
-      "direction": "uklar",
-      "assessment_source": "REGLER – AI feilet, prøves igjen",
-      "number_keys": [
-        "1b6453",
-        "2eaf4b",
-        "356a19",
-        "64e0cf",
-        "77de68",
-        "aee655",
-        "ba0ab7",
-        "bb62f5",
-        "c5e6bd",
-        "e1ab9f",
-        "e4709e",
-        "f51ae0",
-        "fe5dc8"
-      ]
-    },
-    {
-      "id": "688657",
-      "market": "XOSL",
-      "ticker": "ITERA",
-      "issuer": "Itera ASA",
-      "title": "Financial calendar for Itera ASA",
-      "headline": "",
-      "lead": "",
-      "published_at": "2026-12-10T12:51:37.685000+00:00",
-      "url": "https://newsweb.oslobors.no/message/688657",
-      "summary": "Filtrert bort",
-      "reason": "Rutinemelding",
-      "score": 0,
-      "skipped": true,
-      "direction": "nøytral",
-      "assessment_source": "Regelfilter"
     }
   ],
   "indirect": [],
-  "last_checked_at": "2026-12-16T07:00:28+00:00",
+  "last_checked_at": "2026-12-16T07:50:40+00:00",
   "monitor_stats": {
-    "fetched": 208,
-    "recent": 99,
-    "already_seen": 36,
-    "eligible": 59,
-    "filtered": 4,
+    "fetched": 212,
+    "recent": 103,
+    "already_seen": 40,
+    "eligible": 61,
+    "filtered": 2,
     "analyzed": 0,
-    "ai_failed": 59,
+    "ai_failed": 61,
     "details_failed": 0,
     "capped": 0,
-    "recovered_unpublished": 3,
-    "source_latest_at": "2026-12-16T07:00:27.204000+00:00",
+    "recovered_unpublished": 0,
+    "source_latest_at": "2026-12-16T07:35:38.738000+00:00",
     "indirect": 0
   }
 }
