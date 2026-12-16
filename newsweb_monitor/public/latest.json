@@ -2,8 +2,48 @@
   "mode": "live",
   "generation": "newsroom-2026-10-21-v2",
   "source": "NewsWeb – automatisk fra Raspberry Pi",
-  "generated_at": "2026-12-16T10:00:20+00:00",
+  "generated_at": "2026-12-16T11:00:38+00:00",
   "items": [
+    {
+      "id": "689104",
+      "market": "XOSL",
+      "ticker": "STANE",
+      "issuer": "Statnett SF",
+      "title": "Financial calendar",
+      "headline": "",
+      "lead": "",
+      "published_at": "2026-12-16T10:07:23.615000+00:00",
+      "url": "https://newsweb.oslobors.no/message/689104",
+      "summary": "Filtrert bort",
+      "reason": "Rutinemelding",
+      "score": 0,
+      "skipped": true,
+      "direction": "nøytral",
+      "assessment_source": "Regelfilter"
+    },
+    {
+      "id": "689103",
+      "market": "XOSL",
+      "ticker": "STANE",
+      "issuer": "Statnett SF",
+      "title": "Finansiell kalender",
+      "headline": "",
+      "lead": "",
+      "published_at": "2026-12-16T10:07:23.388000+00:00",
+      "url": "https://newsweb.oslobors.no/message/689103",
+      "summary": "Finansiell kalender",
+      "reason": "Nøkkelordbasert test, ikke AI. Undersøk størrelse og forventninger.",
+      "score": 20,
+      "skipped": false,
+      "direction": "uklar",
+      "assessment_source": "REGLER – AI feilet, prøves igjen",
+      "number_keys": [
+        "05d313",
+        "64e0cf",
+        "aee655",
+        "c49bc0"
+      ]
+    },
     {
       "id": "689102",
       "market": "XOSL",
@@ -1068,7 +1108,7 @@
       "title": "Euronext Oslo Børs - NORWEGIAN PROPERTY ASA - Received application for listing of bonds",
       "headline": "",
       "lead": "",
-      "published_at": "2026-12-15T15:28:39.497000+00:00",
+      "published_at": "2026-12-15T15:28:39.469000+00:00",
       "url": "https://newsweb.oslobors.no/message/689053",
       "summary": "Euronext Oslo Børs - NORWEGIAN PROPERTY ASA - Received application for listing of bonds",
       "reason": "Nøkkelordbasert test, ikke AI. Undersøk størrelse og forventninger.",
@@ -1078,22 +1118,6 @@
       "assessment_source": "REGLER – AI feilet, prøves igjen",
       "number_keys": [
         "d928b2"
-      ],
-      "language_versions": [
-        {
-          "id": "689054",
-          "title": "Euronext Oslo Børs - NORWEGIAN PROPERTY ASA - Mottatt søknad om notering av obligasjonslån",
-          "url": "https://newsweb.oslobors.no/message/689054",
-          "published_at": "2026-12-15T15:28:39.497000+00:00",
-          "language": "Norsk"
-        },
-        {
-          "id": "689053",
-          "title": "Euronext Oslo Børs - NORWEGIAN PROPERTY ASA - Received application for listing of bonds",
-          "url": "https://newsweb.oslobors.no/message/689053",
-          "published_at": "2026-12-15T15:28:39.469000+00:00",
-          "language": "Engelsk"
-        }
       ]
     },
     {
@@ -1152,22 +1176,6 @@
       "assessment_source": "REGLER – AI feilet, prøves igjen",
       "number_keys": [
         "43cec8"
-      ],
-      "language_versions": [
-        {
-          "id": "689051",
-          "title": "Euronext Oslo Børs - NORWEGIAN PROPERTY ASA - Received application for listing of bonds",
-          "url": "https://newsweb.oslobors.no/message/689051",
-          "published_at": "2026-12-15T15:26:24.702000+00:00",
-          "language": "Engelsk"
-        },
-        {
-          "id": "689050",
-          "title": "Euronext Oslo Børs - NORWEGIAN PROPERTY ASA - Mottatt søknad om notering av obligasjonslån",
-          "url": "https://newsweb.oslobors.no/message/689050",
-          "published_at": "2026-12-15T15:26:24.665000+00:00",
-          "language": "Norsk"
-        }
       ]
     },
     {
@@ -1178,7 +1186,7 @@
       "title": "Euronext Oslo Børs - NORWEGIAN PROPERTY ASA - Received application for listing of bonds",
       "headline": "",
       "lead": "",
-      "published_at": "2026-12-15T15:23:49.139000+00:00",
+      "published_at": "2026-12-15T15:23:49.073000+00:00",
       "url": "https://newsweb.oslobors.no/message/689048",
       "summary": "Euronext Oslo Børs - NORWEGIAN PROPERTY ASA - Received application for listing of bonds",
       "reason": "Nøkkelordbasert test, ikke AI. Undersøk størrelse og forventninger.",
@@ -1188,22 +1196,6 @@
       "assessment_source": "REGLER – AI feilet, prøves igjen",
       "number_keys": [
         "c9b57b"
-      ],
-      "language_versions": [
-        {
-          "id": "689049",
-          "title": "Euronext Oslo Børs - NORWEGIAN PROPERTY ASA - Mottatt søknad om notering av obligasjonslån",
-          "url": "https://newsweb.oslobors.no/message/689049",
-          "published_at": "2026-12-15T15:23:49.139000+00:00",
-          "language": "Norsk"
-        },
-        {
-          "id": "689048",
-          "title": "Euronext Oslo Børs - NORWEGIAN PROPERTY ASA - Received application for listing of bonds",
-          "url": "https://newsweb.oslobors.no/message/689048",
-          "published_at": "2026-12-15T15:23:49.073000+00:00",
-          "language": "Engelsk"
-        }
       ]
     },
     {
@@ -6075,72 +6067,22 @@
         "437603",
         "9cfdad"
       ]
-    },
-    {
-      "id": "688670",
-      "market": "XOSL",
-      "ticker": "SBNOR",
-      "issuer": "Sparebanken Norge",
-      "title": "Rentefastsettelse",
-      "headline": "",
-      "lead": "",
-      "published_at": "2026-12-10T13:16:15.176000+00:00",
-      "url": "https://newsweb.oslobors.no/message/688670",
-      "summary": "Filtrert bort",
-      "reason": "Rutinemelding",
-      "score": 0,
-      "skipped": true,
-      "direction": "nøytral",
-      "assessment_source": "Regelfilter"
-    },
-    {
-      "id": "688669",
-      "market": "XOSL",
-      "ticker": "CADLR",
-      "issuer": "Cadeler A/S",
-      "title": "Mottatt søknad om strykning",
-      "headline": "",
-      "lead": "",
-      "published_at": "2026-12-10T13:13:04.264000+00:00",
-      "url": "https://newsweb.oslobors.no/message/688669",
-      "summary": "Mottatt søknad om strykning",
-      "reason": "Nøkkelordbasert test, ikke AI. Undersøk størrelse og forventninger.",
-      "score": 20,
-      "skipped": false,
-      "direction": "uklar",
-      "assessment_source": "REGLER – AI feilet, prøves igjen",
-      "language_versions": [
-        {
-          "id": "688669",
-          "title": "Mottatt søknad om strykning",
-          "url": "https://newsweb.oslobors.no/message/688669",
-          "published_at": "2026-12-10T13:13:04.264000+00:00",
-          "language": "Norsk"
-        },
-        {
-          "id": "688668",
-          "title": "Received application for delisting",
-          "url": "https://newsweb.oslobors.no/message/688668",
-          "published_at": "2026-12-10T13:13:04.236000+00:00",
-          "language": "Engelsk"
-        }
-      ]
     }
   ],
   "indirect": [],
-  "last_checked_at": "2026-12-16T10:00:20+00:00",
+  "last_checked_at": "2026-12-16T11:00:38+00:00",
   "monitor_stats": {
-    "fetched": 215,
-    "recent": 103,
-    "already_seen": 37,
-    "eligible": 62,
-    "filtered": 4,
+    "fetched": 217,
+    "recent": 105,
+    "already_seen": 41,
+    "eligible": 63,
+    "filtered": 1,
     "analyzed": 0,
-    "ai_failed": 62,
+    "ai_failed": 63,
     "details_failed": 0,
     "capped": 0,
-    "recovered_unpublished": 3,
-    "source_latest_at": "2026-12-16T09:40:50.571000+00:00",
+    "recovered_unpublished": 0,
+    "source_latest_at": "2026-12-16T10:07:23.615000+00:00",
     "indirect": 0
   }
 }
