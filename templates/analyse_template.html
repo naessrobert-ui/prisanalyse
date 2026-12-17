@@ -386,8 +386,16 @@ async function fetchInitialData() {
 
                 if (resetView && boligData.length > 0) {
                     const valgtFylke = elements.fylkeSelect.value;
-                    if (!isLeisureMap && valgtFylke && valgtFylke !== 'Alle' && fylkeKoordinater[valgtFylke]) {
-                        const fylke = fylkeKoordinater[valgtFylke];
+                    // Vis valgt fylke med kjent startutsnitt, uavhengig av eventuelle GPS-avvik.
+                    // Normaliser også fylkesnavn uten norske bokstaver i eldre data.
+                    const normalizeFylke = name => name.toLowerCase().normalize('NFD')
+                        .replace(/[\u0300-\u036f]/g, '').replace(/ø/g, 'o').trim();
+                    const fylkeKey = Object.keys(fylkeKoordinater).find(
+                        key => normalizeFylke(key) === normalizeFylke(valgtFylke)
+                    );
+                    const nearMe = document.getElementById('near-me-input').checked;
+                    if (!nearMe && fylkeKey) {
+                        const fylke = fylkeKoordinater[fylkeKey];
                         map.setView([fylke.lat, fylke.lng], fylke.zoom);
                     } else {
                         const bounds = markerLayer.getBounds();
