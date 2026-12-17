@@ -99,6 +99,7 @@
             <div class="form-group"><label for="color-by-select">Fargelegg etter:</label><select id="color-by-select"><option value="totalpris" selected>Totalpris</option><option value="M2-pris">M²-pris</option><option value="dager_paa_markedet">Dager på markedet</option></select></div>
             <div class="form-group"><label for="low-threshold-input">Grønn hvis verdi &lt;=</label><input type="number" id="low-threshold-input"></div>
             <div class="form-group"><label for="high-threshold-input">Rød hvis verdi &gt;=</label><input type="number" id="high-threshold-input"></div>
+            <div class="form-group"><label for="map-display-select">Kartvisning</label><select id="map-display-select"><option value="points">Enkeltpunkter</option><option value="clusters">Klynger</option></select></div>
             <button id="update-map-btn">Oppdater kart</button>
             <div id="map-stats-container" style="display: none;">
                 <div id="map-stats-avg" class="map-stats-box">
@@ -123,13 +124,17 @@
     <script>
         let map;
         let boligData = [];
-        let markerClusterGroup;
+        let markerLayer;
+        let markerLayerMode;
+        let pointRenderer;
+        const isLeisureMap = window.location.pathname.includes('/fritidsbolig');
 
         const elements = {
             startBtn: document.getElementById('start-analysis-btn'),
             updateBtn: document.getElementById('update-map-btn'),
             homeBtn: document.getElementById('home-btn'),
             colorBySelect: document.getElementById('color-by-select'),
+            mapDisplaySelect: document.getElementById('map-display-select'),
             lowThresholdInput: document.getElementById('low-threshold-input'),
             highThresholdInput: document.getElementById('high-threshold-input'),
             loadingOverlay: document.getElementById('loading-overlay'),
@@ -151,6 +156,11 @@
             'Østfold': { lat: 59.3, lng: 11.3, zoom: 9 }
         };
 
+        // Start med alle hytteprikkene synlige. Behold klynger som standard for boligkartet.
+        elements.mapDisplaySelect.value = isLeisureMap ? 'points' : 'clusters';
+        elements.mapDisplaySelect.addEventListener('change', () => {
+            if (map) drawMarkers(false);
+        });
         elements.startBtn.addEventListener('click', fetchInitialData);
         elements.updateBtn.addEventListener('click', () => { drawMarkers(false); closeMobileMenu(); });
         elements.colorBySelect.addEventListener('change', updateThresholdPlaceholders);
@@ -245,6 +255,9 @@ async function fetchInitialData() {
 
                 if (!map) {
                     map = L.map('map').setView([65.0, 15.0], 5);
+                    // Bruk Canvas bare for enkeltprikker; klyngevisningen forblir som før.
+                    pointRenderer = L.canvas();
+                    map.on('zoomend', updatePointSizes);
                     L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
                         attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
                     }).addTo(map);
@@ -310,14 +323,38 @@ async function fetchInitialData() {
             }
         }
 
+        function pointRadius(zoom) {
+            if (zoom <= 5) return 2.5;
+            if (zoom <= 7) return 3.5;
+            if (zoom <= 9) return 4.5;
+            if (zoom <= 11) return 5.5;
+            return 7;
+        }
+
+        function updatePointSizes() {
+            if (!map || !markerLayer || markerLayerMode !== 'points') return;
+            const radius = pointRadius(map.getZoom());
+            markerLayer.eachLayer(marker => {
+                if (marker.getRadius() !== radius) marker.setRadius(radius);
+            });
+        }
+
         function drawMarkers(resetView = false) {
             showLoading("Tegner kart...");
             elements.updateBtn.disabled = true;
             setTimeout(() => {
-                if (markerClusterGroup) { markerClusterGroup.clearLayers(); } else {
-                    markerClusterGroup = L.markerClusterGroup({ disableClusteringAtZoom: 13 });
-                    map.addLayer(markerClusterGroup);
+                const displayMode = elements.mapDisplaySelect.value;
+                if (markerLayer && markerLayerMode === displayMode) {
+                    markerLayer.clearLayers();
+                } else {
+                    if (markerLayer) map.removeLayer(markerLayer);
+                    markerLayer = displayMode === 'points'
+                        ? L.featureGroup()
+                        : L.markerClusterGroup({ disableClusteringAtZoom: 13 });
+                    markerLayerMode = displayMode;
+                    map.addLayer(markerLayer);
                 }
+                const radius = displayMode === 'points' ? pointRadius(map.getZoom()) : 7;
                 const colorBy = elements.colorBySelect.value;
                 const lowValue = parseFloat(elements.lowThresholdInput.value);
                 const highValue = parseFloat(elements.highThresholdInput.value);
@@ -339,19 +376,25 @@ async function fetchInitialData() {
                     }
                     const finnUrl = `https://www.finn.no/realestate/${finnPath}/ad.html?finnkode=${bolig.finnkode}`;
                     const popupHtml = `<b>${bolig.full_title || ''}</b><br><hr><b>Totalpris:</b> ${totalprisMNOK} MNOK<br><b>M²-pris:</b> ${m2prisKTNOK === 'N/A' ? 'N/A' : m2prisKTNOK + ' 000 kr'}<br><b>Dager på markedet:</b> ${bolig.dager_paa_markedet != null ? bolig.dager_paa_markedet : 'N/A'}<br><b>Finnkode:</b> <a href="${finnUrl}" target="_blank">${bolig.finnkode}</a>`;
-                    const circle = L.circleMarker([bolig.latitude, bolig.longitude], { radius: 7, color: color, fillColor: color, fillOpacity: 0.7 }).bindPopup(popupHtml);
-                    markerClusterGroup.addLayer(circle);
+                    const circle = L.circleMarker([bolig.latitude, bolig.longitude], {
+                        radius, color, fillColor: color, fillOpacity: displayMode === 'points' ? 0.78 : 0.7,
+                        weight: displayMode === 'points' ? 1 : 3,
+                        ...(displayMode === 'points' && pointRenderer ? { renderer: pointRenderer } : {})
+                    }).bindPopup(popupHtml);
+                    markerLayer.addLayer(circle);
                 });
 
                 if (resetView && boligData.length > 0) {
                     const valgtFylke = elements.fylkeSelect.value;
-                    if (valgtFylke && valgtFylke !== 'Alle' && fylkeKoordinater[valgtFylke]) {
+                    if (!isLeisureMap && valgtFylke && valgtFylke !== 'Alle' && fylkeKoordinater[valgtFylke]) {
                         const fylke = fylkeKoordinater[valgtFylke];
                         map.setView([fylke.lat, fylke.lng], fylke.zoom);
                     } else {
-                        const bounds = markerClusterGroup.getBounds();
+                        const bounds = markerLayer.getBounds();
                         if (bounds.isValid()) {
-                            map.fitBounds(bounds, { padding: [50, 50] });
+                            map.fitBounds(bounds, isLeisureMap
+                                ? { padding: [30, 30], maxZoom: 12 }
+                                : { padding: [50, 50] });
                         } else {
                             map.setView([65.0, 15.0], 5);
                         }
@@ -359,7 +402,8 @@ async function fetchInitialData() {
                 } else if (resetView) {
                     map.setView([65.0, 15.0], 5);
                 }
-                elements.boligCountEl.textContent = `Viser ${boligData.length} boliger.`;
+                updatePointSizes();
+                elements.boligCountEl.textContent = `Viser ${boligData.length} ${isLeisureMap ? 'fritidsboliger' : 'boliger'}.`;
                 hideLoading();
                 elements.updateBtn.disabled = false;
             }, 50);
@@ -369,7 +413,9 @@ async function fetchInitialData() {
             elements.analysisView.style.display = 'none';
             elements.landingView.style.display = 'flex';
             if (map) { map.remove(); map = null; }
-            if (markerClusterGroup) { markerClusterGroup = null; }
+            markerLayer = null;
+            markerLayerMode = null;
+            pointRenderer = null;
             boligData = [];
             window.location.href = "/";
         }
