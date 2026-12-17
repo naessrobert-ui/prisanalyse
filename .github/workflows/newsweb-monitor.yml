@@ -14,7 +14,7 @@ on:
       - 'newsweb_routes.py'
       - 'templates/newsweb_dashboard.html'
       - '.github/workflows/newsweb-monitor.yml'
-  # Render is the sole automatic clock; avoid duplicate scheduled analyses.
+  # Pi sends scheduled=true. Set NEWSWEB_AUTO_ENABLED=true to resume after fixing API access.
   workflow_dispatch:
     inputs:
       mode:
@@ -43,6 +43,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   schedule_guard:
+    if: github.event_name != 'workflow_dispatch' || !inputs.scheduled || vars.NEWSWEB_AUTO_ENABLED == 'true'
     runs-on: ubuntu-latest
     outputs:
       should_run: ${{ steps.window.outputs.should_run }}
@@ -91,7 +92,7 @@ jobs:
       LOOKBACK_HOURS: '36'
       INDEX_HOURS: '48'
       MAX_MESSAGES: '120'
-      HISTORY_QUARTERS: ${{ github.event_name == 'workflow_dispatch' && inputs.history_backfill && '4' || github.event_name == 'push' && '4' || needs.schedule_guard.outputs.history_run == 'true' && '4' || '0' }}
+      HISTORY_QUARTERS: ${{ github.event_name == 'workflow_dispatch' && inputs.history_backfill && '4' || needs.schedule_guard.outputs.history_run == 'true' && '4' || '0' }}
       FEED_FORMAT: ${{ vars.FEED_FORMAT || 'json' }}
       OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
       OPENAI_MODEL: ${{ vars.OPENAI_MODEL || 'gpt-4.1-mini' }}
@@ -123,15 +124,17 @@ jobs:
         if: github.event_name == 'pull_request'
         run: python -m newsweb_monitor.smoke
       - uses: actions/cache/restore@v4
+        if: github.event_name != 'push'
         with:
           path: newsweb_monitor/.cache/state.json
           key: newsweb-state-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
             newsweb-state-
       - name: Analyser meldinger
+        if: github.event_name != 'push'
         run: python -m newsweb_monitor.monitor
       - name: Skriv oppsummering
-        if: always()
+        if: always() && github.event_name != 'push'
         run: |
           if [ -f newsweb_monitor/reports/latest.md ]; then
             cat newsweb_monitor/reports/latest.md >> "$GITHUB_STEP_SUMMARY"
@@ -139,15 +142,15 @@ jobs:
             echo 'Ingen rapport generert. Se loggene.' >> "$GITHUB_STEP_SUMMARY"
           fi
       - uses: actions/cache/save@v4
-        if: always()
+        if: always() && github.event_name != 'push'
         with:
           path: newsweb_monitor/.cache/state.json
           key: newsweb-state-${{ github.run_id }}-${{ github.run_attempt }}
       - name: Bygg offentlig nyhetsoversikt
-        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch'
         run: python -m newsweb_monitor.publish_site
       - name: Oppdater dashboard-data i GitHub
-        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch'
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
@@ -159,10 +162,10 @@ jobs:
             echo "Ingen nye meldinger for dashboardet"
           fi
       - name: NewsWeb kildekontroll og ferskhetsvarsel
-        if: always() && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        if: always() && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch'
         run: python -m newsweb_monitor.healthcheck
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: always() && github.event_name != 'push'
         with:
           name: newsweb-rapport-${{ github.run_id }}
           path: newsweb_monitor/reports/
