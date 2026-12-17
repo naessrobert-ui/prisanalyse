@@ -156,8 +156,7 @@
             'Østfold': { lat: 59.3, lng: 11.3, zoom: 9 }
         };
 
-        // Start med alle hytteprikkene synlige. Behold klynger som standard for boligkartet.
-        elements.mapDisplaySelect.value = isLeisureMap ? 'points' : 'clusters';
+        elements.mapDisplaySelect.value = 'points';
         elements.mapDisplaySelect.addEventListener('change', () => {
             if (map) drawMarkers(false);
         });
@@ -400,9 +399,7 @@ async function fetchInitialData() {
                     } else {
                         const bounds = markerLayer.getBounds();
                         if (bounds.isValid()) {
-                            map.fitBounds(bounds, isLeisureMap
-                                ? { padding: [30, 30], maxZoom: 12 }
-                                : { padding: [50, 50] });
+                            map.fitBounds(bounds, { padding: [30, 30], maxZoom: 12 });
                         } else {
                             map.setView([65.0, 15.0], 5);
                         }
