@@ -1,0 +1,188 @@
+{% extends "base.html" %}
+{% block title %}Liggetid i boligmarkedet – prisanalyse.no{% endblock %}
+{% block content %}
+<style>
+.lig-page{max-width:1360px;margin:20px auto 50px;color:#edf3f7}
+.lig-page [hidden]{display:none!important}
+.lig-page h1{font-size:clamp(1.6rem,3vw,2.5rem);margin-bottom:8px}
+.lig-muted{color:#bbcbd6;font-size:.9rem}
+.lig-filter{display:flex;align-items:end;flex-wrap:wrap;gap:16px;margin:22px 0 16px}
+.lig-filter label{display:block;font-size:.86rem;color:#bbcbd6;margin:0 0 6px}
+.lig-filter select{min-width:175px;padding:9px 12px;border-radius:8px;border:1px solid #53636e;background:#182f3a;color:#fff}
+.lig-panel{background:#142b36;border:1px solid #415661;border-radius:14px;padding:19px;margin:0 0 18px}
+.lig-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:12px;margin:0 0 18px}
+.lig-stat{margin:0;padding:17px;border-radius:12px;background:#142b36;border:1px solid #415661}
+.lig-stat strong{display:block;font-size:clamp(1.65rem,3vw,2.15rem);font-weight:650;font-variant-numeric:tabular-nums;line-height:1.25;margin-top:7px}
+.lig-stat small{font-size:.85rem;color:#bbcbd6}
+.lig-charts{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);gap:14px}
+.lig-chart{height:320px;position:relative}
+.lig-page h2{font-size:1.15rem;font-weight:650;margin-bottom:8px}
+.lig-status{min-height:22px;margin:0 0 14px;color:#bbcbd6;line-height:1.5}
+.lig-status[data-kind="error"]{color:#ffd08f}
+.lig-table{overflow:auto}
+.lig-table table{white-space:nowrap;font-variant-numeric:tabular-nums;margin-bottom:0}
+.lig-table th:not(:first-child),.lig-table td:not(:first-child){text-align:right}
+.lig-table button{border:0;padding:0;background:transparent;color:#075290;text-decoration:underline;text-align:left;cursor:pointer}
+.lig-table tr.selected td{background:#dbeafe!important}
+@media(max-width:850px){.lig-charts{grid-template-columns:1fr}.lig-chart{height:275px}.lig-panel{padding:14px}}
+</style>
+
+<div class="lig-page">
+  <a href="/bolig/" class="lig-muted">← Boliganalyse</a>
+  <h1>Liggetid i boligmarkedet</h1>
+  <p class="lig-muted">Utvikling i beholdningen av aktive bruktboligannonser, basert på daglige øyeblikksbilder fra FINN.</p>
+  <div class="lig-filter">
+    <div><label for="lig-region">Fylke</label><select id="lig-region"><option>Hele Norge</option></select></div>
+    <div><label for="lig-period">Periode</label><select id="lig-period">
+      <option value="90">3 måneder</option><option value="180">6 måneder</option>
+      <option value="365" selected>12 måneder</option><option value="all">Hele historikken</option>
+    </select></div>
+  </div>
+  <div class="lig-status" id="lig-status" role="status">Henter historikk …</div>
+  <div class="lig-kpis" id="lig-kpis" hidden>
+    <div class="lig-stat"><small>Median liggetid</small><strong id="k-median">–</strong><small>dager</small></div>
+    <div class="lig-stat"><small>Minst 90 dager</small><strong id="k-p90">–</strong><small id="k-n90">–</small></div>
+    <div class="lig-stat"><small>Minst 180 dager</small><strong id="k-p180">–</strong><small id="k-n180">–</small></div>
+    <div class="lig-stat"><small>Minst 365 dager</small><strong id="k-p365">–</strong><small id="k-n365">–</small></div>
+    <div class="lig-stat"><small>Aktive annonser</small><strong id="k-total">–</strong><small id="k-coverage">–</small></div>
+  </div>
+  <div id="lig-visuals" hidden>
+    <div class="lig-charts">
+      <section class="lig-panel">
+        <h2>Andel lenge ute til salgs</h2>
+        <div class="lig-muted">Prosent av annonsene med kjent publiseringsdato</div>
+        <div class="lig-chart"><canvas id="lig-shares" aria-label="Historisk andel med liggetid minst 90 og 180 dager" role="img"></canvas></div>
+      </section>
+      <section class="lig-panel">
+        <h2>Median liggetid</h2><div class="lig-muted">Antall dager siden registrert publisering</div>
+        <div class="lig-chart"><canvas id="lig-median" aria-label="Historisk median liggetid i dager" role="img"></canvas></div>
+      </section>
+    </div>
+    <section class="lig-panel">
+      <h2>Fylkesoversikt <span id="lig-table-date" class="lig-muted"></span></h2>
+      <p class="lig-muted">Velg et fylke i tabellen for å se historisk utvikling. Andelene beregnes blant annonser med kjent dato.</p>
+      <div class="lig-table">
+      <table class="table table-sm">
+        <thead><tr><th>Fylke</th><th>Aktive</th><th>Median (dager)</th><th>≥ 90 dager</th><th>≥ 180 dager</th><th>≥ 365 dager</th><th>Datodekning</th></tr></thead>
+        <tbody id="lig-table-body"></tbody>
+      </table></div>
+    </section>
+  </div>
+  <details class="lig-panel">
+    <summary>Om tallene og datakvaliteten</summary>
+    <p class="lig-muted mt-3 mb-0">Hver dato bygger på de brukte boligannonsene som faktisk ble hentet den dagen, med én rad per FINN-kode. Liggetid måles i kalenderdager fra registrert publisering; datoer som mangler eller ligger i fremtiden, holdes utenfor median og andeler. Datodekningen viser andelen aktive annonser med gyldig publiseringsdato. Prosjekter registrert som bruktboliger kan forekomme, og en annonse kan ha vært avpublisert underveis. Dette er beholdningen av annonser, ikke gjennomsnittlig salgstid for solgte boliger. Historiske hull i innsamlingen fylles ikke ut med antatte tall.</p>
+  </details>
+</div>
+{% endblock %}
+{% block scripts %}
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
+<script>
+(() => {
+  const el = id => document.getElementById(id);
+  const number = new Intl.NumberFormat('nb-NO', {maximumFractionDigits:1});
+  const num = n => n == null ? '–' : number.format(n);
+  const pct = n => n == null ? '–' : num(n) + ' %';
+  const dfmt = new Intl.DateTimeFormat('nb-NO', {day:'numeric',month:'short',year:'numeric',timeZone:'UTC'});
+  const timestamp = day => Date.parse(day + 'T00:00:00Z');
+  const dayLabel = day => dfmt.format(timestamp(day));
+  const shortDate = new Intl.DateTimeFormat('nb-NO', {month:'short',year:'2-digit',timeZone:'UTC'});
+  const MILLI_DAY = 86400000;
+  const national = 'Hele Norge';
+  let data = [], state = {}, charts = [], totalLatest = null;
+  function updateRegions() {
+    const selected = el('lig-region').value;
+    const names = Array.from(new Set(data.map(r => r.region))).filter(n => n !== national).sort((a,b)=>a.localeCompare(b,'nb'));
+    el('lig-region').replaceChildren(...[national,...names].map(name => new Option(name,name)));
+    el('lig-region').value = [national,...names].includes(selected) ? selected : national;
+  }
+  function chartData(series, key) {
+    const out = [];
+    for (let i=0;i<series.length;i++) {
+      if (i && timestamp(series[i].day)-timestamp(series[i-1].day)>MILLI_DAY)
+        out.push({x:timestamp(series[i-1].day)+MILLI_DAY,y:null});
+      out.push({x:timestamp(series[i].day),y:series[i][key]});
+    }
+    return out;
+  }
+  function makeChart(id, series, specs, percentage) {
+    if (typeof Chart === 'undefined') return;
+    const datasets = specs.map(spec => ({
+      label:spec.label,data:chartData(series,spec.key),borderColor:spec.color,
+      backgroundColor:spec.color,pointRadius:series.length <= 2 ? 3 : 0,
+      pointHitRadius:8,borderWidth:2,tension:0,spanGaps:false
+    }));
+    const chart = new Chart(el(id), {type:'line',data:{datasets},options:{
+      responsive:true,maintainAspectRatio:false,animation:false,parsing:false,
+      interaction:{mode:'index',intersect:false},
+      plugins:{legend:{display:specs.length>1,labels:{color:'#e0eaf1',usePointStyle:true}},tooltip:{
+        callbacks:{title:items=>dfmt.format(items[0].parsed.x),label:ctx=>ctx.dataset.label + ': ' + num(ctx.parsed.y) + (percentage?' %':' dager') }
+      }},
+      scales:{x:{type:'linear',ticks:{color:'#b9cbd7',maxTicksLimit:7,callback:v=>shortDate.format(v)},grid:{color:'#2d4654'}},
+              y:{beginAtZero:true,...(percentage?{max:100}:{}),ticks:{color:'#b9cbd7',callback:v=>v+(percentage?' %':'')},grid:{color:'#2d4654'}}}
+    }});
+    charts.push(chart);
+  }
+  function selectRegion(name) {el('lig-region').value=name; render();}
+  function render() {
+    charts.forEach(c=>c.destroy()); charts=[];
+    if (!data.length) {el('lig-kpis').hidden=true;el('lig-visuals').hidden=true;return;}
+    const region=el('lig-region').value;
+    totalLatest=data.reduce((max,r)=>!max||r.day>max?r.day:max,null);
+    const selected=data.filter(r=>r.region===region);
+    const last=selected[selected.length-1];
+    if (!last) return;
+    el('lig-kpis').hidden=false;el('lig-visuals').hidden=false;
+    el('k-median').textContent=num(last.median);
+    ['90','180','365'].forEach(k=>{
+      el('k-p'+k).textContent=pct(last['p'+k]);
+      el('k-n'+k).textContent=num(last['n'+k])+' annonser';
+    });
+    el('k-total').textContent=num(last.total);
+    el('k-coverage').textContent='Kjent dato: '+pct(last.coverage);
+    const status=el('lig-status'), complete=Number(state.done||0), expected=Number(state.expected||0);
+    let progress=state.status==='running' ? ' · Oppdaterer historikken'+(expected?' ('+complete+' av '+expected+' dagsfiler)':'')+' …'
+        : state.status==='partial' ? ' · '+num(Number(state.errors||0))+' eller flere dagsfiler kunne ikke leses. Prøver igjen senere.'
+        : state.status==='error' ? ' · Oppdatering feilet. Viser sist tilgjengelige data.':'';
+    status.textContent=region+' · '+dayLabel(last.day)+progress;
+    status.dataset.kind=['error','partial'].includes(state.status)?'error':'';
+    const period=el('lig-period').value;
+    const cutoff=period==='all'?-Infinity:timestamp(totalLatest)-(Number(period)-1)*MILLI_DAY;
+    const viewed=selected.filter(r=>timestamp(r.day)>=cutoff);
+    makeChart('lig-shares',viewed,[{key:'p90',label:'Minst 90 dager',color:'#6cb9ff'},{key:'p180',label:'Minst 180 dager',color:'#ffbc72'}],true);
+    makeChart('lig-median',viewed,[{key:'median',label:'Median',color:'#77d9bc'}],false);
+    const tbody=el('lig-table-body');
+    tbody.replaceChildren();
+    el('lig-table-date').textContent='– '+dayLabel(totalLatest);
+    const rows=data.filter(r=>r.day===totalLatest).sort((a,b)=>
+      a.region===national?-1:b.region===national?1:(b.p180??-1)-(a.p180??-1)||a.region.localeCompare(b.region,'nb'));
+    rows.forEach(r=>{
+      const tr=document.createElement('tr');if(r.region===region)tr.className='selected';
+      const first=tr.insertCell();const button=document.createElement('button');button.type='button';button.textContent=r.region;
+      button.onclick=()=>selectRegion(r.region);first.appendChild(button);
+      [num(r.total),num(r.median),pct(r.p90),pct(r.p180),pct(r.p365),pct(r.coverage)].forEach(value=>{tr.insertCell().textContent=value;});
+      tbody.appendChild(tr);
+    });
+  }
+  let timeout;
+  async function load() {
+    try {
+      const response=await fetch({{ url_for('bolig.bolig_liggetid_data')|tojson }},{cache:'no-store'});
+      if (!response.ok) throw new Error('Kunne ikke hente data');
+      const payload=await response.json();
+      data=payload.rows||[];state=payload.state||{};
+      updateRegions(); render();
+      if(!data.length) {
+        el('lig-status').textContent=state.status==='error'
+          ? 'Kunne ikke lese dagsfilene fra lagringen. Prøver igjen senere.'
+          : 'Bygger historikken fra dagsfilene. De nyeste tallene vises først, og eldre datoer legges til fortløpende.';
+      }
+    } catch(e) {el('lig-status').textContent='Kunne ikke hente liggetid nå. Prøver igjen …';}
+    clearTimeout(timeout);
+    timeout=setTimeout(load,!data.length||state.status==='running'?10000:300000);
+  }
+  el('lig-region').addEventListener('change',render);
+  el('lig-period').addEventListener('change',render);
+  load();
+})();
+</script>
+{% endblock %}
