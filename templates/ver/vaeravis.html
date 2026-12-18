@@ -64,6 +64,24 @@ header nav{font-size:14px;gap:9px 15px;padding:10px 12px}header nav a:last-child
 .mast small{font-size:12px}.forside,.strip{grid-template-columns:1fr;gap:14px}.lead{border:0;padding:0}.news p{font-size:16px}
 .side .news{border-top:1px solid #ccc;padding-top:14px}.side svg{aspect-ratio:2.4}
 .strip .news{padding:15px}.news h1{font-size:clamp(34px,9.8vw,50px)}}
+.ticker{display:flex;gap:0;align-items:stretch;margin:14px 0 18px;border:1px solid #d6dee2;background:#fff;overflow:hidden}
+.ticker b{background:#c32d22;color:#fff;font:850 12px system-ui;letter-spacing:.06em;text-transform:uppercase;padding:10px 12px;display:flex;align-items:center;white-space:nowrap}
+.ticker ol{display:flex;gap:22px;list-style:none;margin:0;padding:9px 14px;overflow-x:auto;scrollbar-width:none;white-space:nowrap}
+.ticker li a{color:#0b2638;font-weight:600;text-decoration:none}.ticker li a:hover{text-decoration:underline}.ticker time{color:#c32d22;font-weight:800;margin-right:6px}
+.more-news{display:grid;grid-template-columns:repeat(4,1fr);gap:18px;border-top:1px solid #c6cfd3;margin-top:22px;padding-top:16px}
+.more-news .news h2{font-size:clamp(19px,1.6vw,23px)}.more-news .news p{font-size:15px}
+.kick{font:850 12px system-ui;letter-spacing:.05em;text-transform:uppercase;color:#c32d22}
+.desk-vind{color:#4b5d6b}.desk-nedbor{color:#1f63a6}.desk-sol{color:#b77900}.desk-sno{color:#2f7fb0}.desk-temp{color:#c32d22}
+.byer{border-top:4px solid #0b2638;margin-top:28px;padding-top:16px}
+.bytab{width:100%;border-collapse:collapse;font-size:15px}.bytab th{font:800 12px system-ui;text-transform:uppercase;letter-spacing:.05em;color:#506673;text-align:right;padding:6px 8px;border-bottom:2px solid #0b2638}
+.bytab th:first-child,.bytab td:first-child{text-align:left}.bytab td{padding:8px;border-bottom:1px solid #e1e8ea;text-align:right;white-space:nowrap}
+.bytab td small{display:block;font-size:12px}.bytab .hi{background:#e6f1fb;font-weight:800}.bytab .ice{background:#eef6fb;font-weight:800;color:#185f8c}
+.rundt{display:grid;grid-template-columns:repeat(5,1fr);gap:14px;border-top:4px solid #0b2638;margin-top:28px;padding-top:16px}
+.rundt .news{padding:14px;background:#f2f5f6;border-top:3px solid #0b2638}.rundt .news h2{font-size:19px}.rundt .news p{font-size:14px}
+.strom{list-style:none;padding:0;margin:0;columns:2;column-gap:28px}.strom li{break-inside:avoid;border-top:1px solid #e1e8ea;padding:8px 0}.strom time{font-weight:800;color:#c32d22;margin-right:8px}
+.strom a{color:#0b2638;font-weight:600}.strom .opp{font:700 11px system-ui;text-transform:uppercase;color:#506673;margin-left:6px}
+@media(max-width:900px){.more-news{grid-template-columns:1fr 1fr}.rundt{grid-template-columns:1fr 1fr}}
+@media(max-width:600px){.more-news,.rundt{grid-template-columns:1fr}.strom{columns:1}.bytab .opt{display:none}}
 </style>
 {% macro scene(kind,uid) %}
 {% set sun=kind in ('sol','varm') %}{% set cold=kind in ('kald','sno') %}
@@ -127,6 +145,8 @@ header nav{font-size:14px;gap:9px 15px;padding:10px 12px}header nav a:last-child
 <span style="font:14px system-ui">Fram til {{regn.tid}}{% if regn.timer < 24 %} · {{regn.timer}} av 24 timer målt{% endif %} · Se kartet →</span>
 </a>
 {% endif %}
+{% if strom %}<div class="ticker" aria-label="Siste nytt"><b>Siste nytt</b><ol>
+{% for x in strom[:6] %}<li><a href="{{x.lenke}}"><time>{{x.tid}}</time>{{x.overskrift}}</a></li>{% endfor %}</ol></div>{% endif %}
 <div class="forside" id="forsiden">
 {% if saker %}
 {% set s=saker[0] %}
@@ -137,6 +157,25 @@ header nav{font-size:14px;gap:9px 15px;padding:10px 12px}header nav a:last-child
 {% for s in saker[1:3] %}<a class="news" href="#{{s.id}}"><div class="art">{{scene(s.type,loop.index)}}<span class="tag">{{s.label}}</span></div><h2>{{s.title}}</h2><small>{{s.time}} · Les saken →</small></a>{% endfor %}
 {% if saker|length < 3 %}<a class="news" href="/ver/ferieplanlegger"><span class="tag">Reise</span><h2>Hvor finner du sol de neste dagene?</h2><p>Utforsk ferieplanleggeren →</p></a>{% endif %}
 </div></div>
+{% if saker|length > 3 %}<div class="more-news">
+{% for s in saker[3:7] %}<a class="news" href="#{{s.id}}"><span class="kick desk-{{s.desk}}">{{s.label}}</span><h2>{{s.title}}</h2><p>{{s.intro|truncate(140)}}</p></a>{% endfor %}
+</div>{% endif %}
+{% if rundt %}<section class="rundt" aria-labelledby="rundt-t"><h2 id="rundt-t" style="grid-column:1/-1;margin:0">Landet rundt</h2>
+{% for del_,s in rundt %}<a class="news" href="#{{s.id}}"><span class="kick">{{del_}}</span><h2>{{s.title}}</h2><p>{{s.intro|truncate(110)}}</p></a>{% endfor %}
+</section>{% endif %}
+{% if byer %}<section class="byer" id="byene"><div class="kicker">Neste 24 timer · Yr</div><h2>Været i byene</h2>
+<table class="bytab"><thead><tr><th>By</th><th>Maks</th><th>Min</th><th>Nedbør</th><th>Vindkast</th><th>Sol</th><th>Nysnø</th><th class="opt">Nedbør 7 døgn</th><th class="opt">Målt i går</th></tr></thead><tbody>
+{% for b in byer %}{% set n=b.neste %}<tr><td><a href="/ver/varsel/{{b.by|lower}}">{{b.by}}</a><small>{{b.landsdel}}</small></td>
+<td>{% if n.tmax is defined %}{{tall(n.tmax)}}°{% endif %}</td><td>{% if n.tmin is defined %}{{tall(n.tmin)}}°{% endif %}</td>
+<td{% if (n.nedbor or 0) >= 15 %} class="hi"{% endif %}>{{tall(n.nedbor or 0)}} mm</td>
+<td>{% if n.kast is defined %}{{tall(n.kast)}} m/s{% endif %}</td><td>{{tall(n.sol or 0)}} t</td>
+<td{% if (n.sno or 0) >= 1 %} class="ice"{% endif %}>{% if (n.sno or 0) >= 1 %}{{n.sno|round|int}} cm{% else %}–{% endif %}</td>
+<td class="opt">{% if b.uke_nedbor is not none %}{{b.uke_nedbor|round|int}} mm{% endif %}</td>
+<td class="opt">{% if b.sist_nedbor is not none %}{{tall(b.sist_nedbor)}} mm{% endif %}</td></tr>{% endfor %}
+</tbody></table><small>Varsel for bykoordinaten fra Yr. «Målt i går» er nedbør ved nærmeste målestasjon (Frost).</small></section>{% endif %}
+{% if strom|length > 1 %}<section id="nytt"><div class="kicker">Oppdateres fortløpende</div><h2>Siste nytt fra værredaksjonen</h2>
+<ol class="strom">{% for x in strom %}<li><time>{{x.tid}}</time><a href="{{x.lenke}}">{{x.overskrift}}</a>{% if x.oppdatert %}<span class="opp">Oppdatert</span>{% endif %}</li>{% endfor %}</ol>
+<p><small>{% if red_kilde == 'ai' %}Sakene er valgt og skrevet av en AI-redaksjon med én reporter for vind, nedbør, sol, snø og temperatur, ut fra tallene fra Yr og Frost.{% else %}Sakene er valgt automatisk ut fra tallene fra Yr og Frost.{% endif %} Sist oppdatert {{red_tid}}.</small></p></section>{% endif %}
 <div class="strip">
 <a class="news" href="#guide"><span class="tag">Fast spalte · Guide</span><h2>Slik bruker du Blir det fint</h2><p>Finn et opphold mellom bygene, sammenlign steder og se hva som faktisk ble målt. →</p></a>
 <a class="news" href="#quiz"><span class="tag">Dagens værquiz</span><h2>Klarer du fem av fem?</h2><p>Test deg selv på dagens spørsmål, eller velg vanskelighetsgrad. →</p></a>
@@ -151,7 +190,7 @@ header nav{font-size:14px;gap:9px 15px;padding:10px 12px}header nav a:last-child
 <h3>Var det rekord?</h3><p>En førsteplass i går er ikke nødvendigvis en rekord. <a href="#historie">Rekordjakten</a> sammenligner samme dato på Bergen–Florida med minst 20 tidligere måleår. I <a href="/ver/historikk/bergen">Bergens værhistorie</a> kan du selv velge en periode.</p>
 <h3>Kan jeg konkurrere?</h3><p>Alle får fem spørsmål i <a href="#quiz">dagens quiz</a>. I <a href="#tips">værtippingen</a> gjetter du høyeste og laveste temperatur og nedbør på Florida. Lever før kl. 21 dagen før. Åpne avisen igjen i samme nettleser for å se poengene når målingene er klare.</p>
 <h3>Hvor kommer tallene fra?</h3><p>Vi lager sakene automatisk fra Yr og Frost. Tidspunktet viser når vi hentet tallene. Illustrasjonene viser stemningen og er ikke bilder fra målestedene. Sjekk <a href="https://www.yr.no/nb/farevarsler">offisielle farevarsler</a> før turen.</p></div></template>
-{% for s in saker %}<template id="read-{{s.id}}">{{scene(s.type,'open')}}<div class="copy"><span class="tag">{{s.label}}</span><small>{{s.time}}</small>
+{% for s in lesbare %}<template id="read-{{s.id}}">{{scene(s.type,'open')}}<div class="copy"><span class="tag">{{s.label}}</span><small>{{s.time}}</small>
 <h2 id="readtitle">{{s.title}}</h2><p><b>{{s.intro}}</b></p><p>{{s.text}}</p>
 <h3>{{s.heading}}</h3>
 {% for sted,verdi in s.rows %}<div class="row"><span>{{loop.index}}. {{sted}}</span><b>{{tall(verdi)}} {{s.unit}}</b></div>{% endfor %}
