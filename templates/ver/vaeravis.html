@@ -83,60 +83,10 @@ header nav{font-size:14px;gap:9px 15px;padding:10px 12px}header nav a:last-child
 @media(max-width:900px){.more-news{grid-template-columns:1fr 1fr}.rundt{grid-template-columns:1fr 1fr}}
 @media(max-width:600px){.more-news,.rundt{grid-template-columns:1fr}.strom{columns:1}.bytab .opt{display:none}}
 </style>
-{% macro scene(kind,uid) %}
-{% set sun=kind in ('sol','varm') %}{% set cold=kind in ('kald','sno') %}
-<svg viewBox="0 0 800 390" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
-<defs>
-<linearGradient id="sky{{uid}}" x2="0" y2="1"><stop stop-color="{{'#234d79' if cold else '#177f9e' if sun else '#23394e'}}"/><stop offset=".72" stop-color="{{'#f6c4b8' if cold else '#ffe4a4' if sun else '#a3b8c0'}}"/></linearGradient>
-<linearGradient id="sea{{uid}}" x2="0" y2="1"><stop stop-color="#86b3bd"/><stop offset="1" stop-color="#153e57"/></linearGradient>
-<pattern id="rain{{uid}}" width="53" height="83" patternUnits="userSpaceOnUse"><path d="M15 3L1 32M46 40L36 61M31 21l-4 9" stroke="#fff" opacity=".38"/></pattern>
-<g id="tree{{uid}}"><path d="M0 0L-7 23H-4L-12 38H-7L-16 54H16L7 38H12L4 23H7Z" fill="#092b3b"/>{% if cold %}<path d="M0 0L-7 23L0 19 7 23ZM-4 23L-12 38L0 33 12 38 4 23 0 28Z" fill="#dceef2"/>{% endif %}</g>
-</defs>
-<path fill="url(#sky{{uid}})" d="M0 0H800V390H0Z"/>
-{% if kind in ('vaat','vind') %}
-<path fill="#354e63" d="M0 80Q132 115 231 86T480 88T800 67V160L0 189Z"/>
-<path fill="#203949" d="M0 132Q172 80 300 160T800 112V350H0Z"/>
-{% for i in range(10) %}
-<g transform="translate({{86*i-28}} {{175+i*47%51}})">
-<path fill="{{['#be5945','#ffcf7f','#98634b','#e4c8a6','#8e3331'][i%5]}}" d="M0 0L42 -40 84 0V165H0Z"/>
-<path fill="none" stroke="#0c2437" stroke-width="9" d="M-5 2L42 -43 89 2"/>
-{% for j in range(3) %}<path fill="{{'#ffedaf' if (i+j)%3==0 else '#354b5a'}}" d="M10 {{j*36+7}}h15v21H10Z M35 {{j*36+7}}h15v21H35Z M60 {{j*36+7}}h15v21H60Z"/>{% endfor %}
-</g>{% endfor %}
-<path fill="url(#sea{{uid}})" d="M0 328H800V390H0Z"/>
-<path fill="url(#rain{{uid}})" d="M0 0H800V390H0Z"/>
-{% elif sun %}
-<circle cx="280" cy="164" r="82" fill="#fff4b8"/>
-<path fill="#3b8d9c" d="M0 229H800V390H0Z"/>
-{% for i in range(19) %}<path stroke="#fff2bb" stroke-width="3" opacity=".85" d="M{{180+i*79%110}} {{234+i*7}}h{{i*37%150+52}}"/>{% endfor %}
-<path fill="#124052" d="M200 390L432 303 502 298 579 242 694 259 800 211V390Z"/>
-<path fill="#fff8df" d="M560 264L574 132H614L629 264Z"/>
-<path fill="#c23626" d="M568 191L573 149H617L622 191Z M554 110L594 80 634 110Z"/>
-<path fill="#153545" d="M565 135V109H623V135Z M585 208H600V234H585Z"/>
-<path fill="#ffdd72" d="M571 114H616V129H571Z"/>
-<path fill="none" stroke="#234357" stroke-width="4" d="M72 137q17 -7 32 8q12 -17 30 -15M382 117q20 -6 33 10q12 -20 32 -19"/>
-{% else %}
-{% if sun or cold %}<circle cx="539" cy="148" r="86" fill="#ffdd98" opacity=".25"/><circle cx="539" cy="148" r="61" fill="#fff0ba"/>
-{% else %}<path fill="#152a40" opacity=".55" d="M0 0H800V93Q735 121 668 91T545 99Q412 166 305 105Q155 147 0 102Z"/>{% endif %}
-<path fill="#849aa9" d="M0 230L177 104 251 197 340 132 439 224 520 173 582 203 679 125 800 209V330H0"/>
-<path fill="#f3eee3" d="M103 157L177 104 217 154 176 134 150 153 150 141ZM298 163L340 132 402 190 333 155Z"/>
-<path fill="#385775" d="M0 184L119 117 158 124 253 40 302 99 321 105 414 206 504 253 402 285H0Z"/>
-<path fill="#173d57" d="M253 40L226 151 182 167 129 260 0 275V184L119 117 158 124Z"/>
-<path fill="#e7f3f8" d="M106 125L119 117 158 124 253 40 302 99 321 105 382 172 314 132 302 140 286 110 271 123 248 85 204 156 210 118 163 150Z"/>
-<path fill="#f4c5a8" d="M253 40L302 99 321 105 382 172 309 119 285 98 278 109Z"/>
-<path fill="#1e465b" d="M800 80L726 147 690 151 653 187 564 230 408 269 800 306Z"/>
-<path fill="#f8f0de" d="M800 80L726 147 690 151 653 187 710 162 735 165 750 139 761 145 800 109Z"/>
-<path fill="url(#sea{{uid}})" d="M0 257H800V390H0Z"/>
-{% for i in range(26) %}<path stroke="#fff6dd" opacity=".36" d="M{{i*131%800}} {{263+i*13%117}}h{{12+i*37%100}}"/>{% endfor %}
-<path fill="#113344" d="M800 190L752 219 631 242 516 265 800 282ZM0 183L99 210 181 247 355 270 0 286Z"/>
-<path fill="{{'#d4e6ed' if cold else '#264d54'}}" d="M0 301Q167 274 323 356L534 390H0Z"/>
-{% for i in range(18) %}<use href="#tree{{uid}}" transform="translate({{i*15}},{{225+i*4-i*19%52}}) scale({{1.5+i%4/4}})"/>{% endfor %}
-<g transform="translate(266 284)"><path fill="#b93e2e" d="M0 21L25 0 50 21V59H0Z"/><path fill="#762e2e" d="M50 21H112V59H50Z"/><path fill="#fff1d8" d="M-6 23L25 -5H91L119 23H48L25 4 3 23Z"/><path fill="#ffdc70" d="M12 30H22V43H12ZM65 31H76V43H65ZM90 31H101V43H90Z"/></g>
-<path fill="#0a2635" d="M800 266Q705 262 650 324L464 390H800Z"/>
-{% for i in range(12) %}<use href="#tree{{uid}}" transform="translate({{640+i*16}},{{274-i*6-i*27%44}}) scale(1.8)"/>{% endfor %}
-{% endif %}</svg>
-{% endmacro %}
-<header><div class="mast"><a class="logo" href="#forsiden">Blir det <em>fint?</em></a><small><b>Væravisen</b><br>{{dag.strftime('%d.%m.%Y')}}</small></div>
-<nav><a href="#forsiden">Forsiden</a><a href="/ver/varsel/bergen">Lokalt vær</a><a href="#tall">Topplister</a><a href="#historie">Rekorder</a><a href="#quiz">Quiz</a><a href="#tips">Værtipping</a><a href="#guide">Slik bruker du siden →</a></nav></header>
+{% include 'ver/avisfoto.html' %}
+{% macro scene(kind,uid) %}<div class="avisfoto f-{{kind}}" aria-label="AI-generert illustrasjon" role="img"></div>{% endmacro %}
+<header><div class="mast"><a class="logo" href="#forsiden"><svg width="61" height="49" viewBox="0 0 61 49"><circle cx="37" cy="18" r="16" fill="#ffca3f"/><path d="M14 45a11 11 0 1 1 1-22A15 15 0 0 1 44 25a10 10 0 1 1 2 20Z" fill="#fafaf7" stroke="#10233a" stroke-width="4"/></svg>Blir det fint?</a><small><b>Væravisen</b><br>{{dag.strftime('%d.%m.%Y')}}</small></div>
+<nav><a href="#forsiden">Forsiden</a><a href="#vaerkart">Værkart</a><a href="/ver/varsel/bergen">Lokalt vær</a><a href="#tall">Topplister</a><a href="#historie">Rekorder</a><a href="#quiz">Quiz</a><a href="#tips">Værtipping</a><a href="#guide">Slik bruker du siden →</a></nav></header>
 <main>
 {% if regn and regn.mm > 0 %}
 <a href="/ver/nedbor" style="display:flex;flex-wrap:wrap;align-items:center;gap:6px 16px;padding:12px 16px;margin:12px 0;background:#e6f3fb;color:#103857;border-left:4px solid #1976a1;text-decoration:none">
@@ -153,13 +103,21 @@ header nav{font-size:14px;gap:9px 15px;padding:10px 12px}header nav a:last-child
 <a class="news lead" href="#{{s.id}}"><div class="art">{{scene(s.type,'h')}}<span class="tag">{{s.label}}</span></div>
 <h1>{{s.title}}</h1><p>{{s.intro}}</p><small>{{s.time}} · Les hele saken →</small></a>
 {% else %}<a class="news lead" href="#guide"><div class="art">{{scene('sol','h')}}</div><h1>Slik finner du finværet</h1><p>Vi venter på ferske tall. I mellomtiden kan du utforske kart, historikk og værquiz.</p></a>{% endif %}
-<div class="side">
-{% for s in saker[1:3] %}<a class="news" href="#{{s.id}}"><div class="art">{{scene(s.type,loop.index)}}<span class="tag">{{s.label}}</span></div><h2>{{s.title}}</h2><small>{{s.time}} · Les saken →</small></a>{% endfor %}
-{% if saker|length < 3 %}<a class="news" href="/ver/ferieplanlegger"><span class="tag">Reise</span><h2>Hvor finner du sol de neste dagene?</h2><p>Utforsk ferieplanleggeren →</p></a>{% endif %}
-</div></div>
-{% if saker|length > 3 %}<div class="more-news">
-{% for s in saker[3:7] %}<a class="news" href="#{{s.id}}"><span class="kick desk-{{s.desk}}">{{s.label}}</span><h2>{{s.title}}</h2><p>{{s.intro|truncate(140)}}</p></a>{% endfor %}
-</div>{% endif %}
+{% include 'ver/aviskart.html' %}</div>
+{% if saker|length > 1 %}<h2 class="avisny">Flere værsaker</h2><div class="avisgrid">
+{% for s in saker[1:4] %}{% if loop.index==2 and byer %}{% set bykart=sider['neste'][0].get('byer',[]) if 'neste' in sider else [] %}
+{% set regnby=bykart|selectattr('verdier.nedbor','defined')|sort(attribute='verdier.nedbor',reverse=true)|list %}
+{% if regnby and regnby[0].verdier.nedbor>0 %}
+<a class="news" href="#byene">
+<svg viewBox="0 0 360 200" role="img" aria-label="Mest nedbør blant byene neste døgn" style="border-radius:10px;background:#dcece8">
+<g font-size="14" fill="#123545"><text x="16" y="28" font-weight="bold">Nedbør neste døgn · mm</text>
+{% for b in regnby[:5] %}{% set y=56+30*loop.index0 %}{% set w=180*b.verdier.nedbor/regnby[0].verdier.nedbor %}
+<text x="16" y="{{y}}">{{b.by}}</text><rect x="117" y="{{y-13}}" width="{{w}}" height="15" rx="3" fill="{{'#00675e' if loop.first else '#449890'}}"/><text x="{{124+w}}" y="{{y}}">{{tall(b.verdier.nedbor)}}</text>{% endfor %}</g></svg>
+<div class="kicker" style="margin:12px 0 0">Byvarsel · Yr</div><h2>{{regnby[0].by}} topper nedbørslisten blant byene</h2><p>Se hele byvarselet →</p></a>
+{% endif %}
+{% endif %}<a class="news" href="#{{s.id}}"><div class="art">{{scene(s.type,loop.index)}}</div><span class="kicker">{{s.label}}</span><h2>{{s.title}}</h2><p>{{s.intro|truncate(125)}}</p></a>{% endfor %}</div>{% endif %}
+{% if saker|length > 4 %}<div class="more-news">
+{% for s in saker[4:7] %}<a class="news" href="#{{s.id}}"><span class="kick desk-{{s.desk}}">{{s.label}}</span><h2>{{s.title}}</h2><p>{{s.intro|truncate(140)}}</p></a>{% endfor %}</div>{% endif %}
 {% if rundt %}<section class="rundt" aria-labelledby="rundt-t"><h2 id="rundt-t" style="grid-column:1/-1;margin:0">Landet rundt</h2>
 {% for del_,s in rundt %}<a class="news" href="#{{s.id}}"><span class="kick">{{del_}}</span><h2>{{s.title}}</h2><p>{{s.intro|truncate(110)}}</p></a>{% endfor %}
 </section>{% endif %}
@@ -189,7 +147,7 @@ header nav{font-size:14px;gap:9px 15px;padding:10px 12px}header nav a:last-child
 <h3>Hvor i Norge blir det varmest?</h3><p>Gå til <a href="#tall">topplistene</a>, velg «Neste døgn» og åpne «Varmest». Bytt til «Siste målinger» for å se hvor det faktisk ble varmest. Varslene gjelder et utvalg steder, og målestasjonene kan ligge andre steder.</p>
 <h3>Var det rekord?</h3><p>En førsteplass i går er ikke nødvendigvis en rekord. <a href="#historie">Rekordjakten</a> sammenligner samme dato på Bergen–Florida med minst 20 tidligere måleår. I <a href="/ver/historikk/bergen">Bergens værhistorie</a> kan du selv velge en periode.</p>
 <h3>Kan jeg konkurrere?</h3><p>Alle får fem spørsmål i <a href="#quiz">dagens quiz</a>. I <a href="#tips">værtippingen</a> gjetter du høyeste og laveste temperatur og nedbør på Florida. Lever før kl. 21 dagen før. Åpne avisen igjen i samme nettleser for å se poengene når målingene er klare.</p>
-<h3>Hvor kommer tallene fra?</h3><p>Vi lager sakene automatisk fra Yr og Frost. Tidspunktet viser når vi hentet tallene. Illustrasjonene viser stemningen og er ikke bilder fra målestedene. Sjekk <a href="https://www.yr.no/nb/farevarsler">offisielle farevarsler</a> før turen.</p></div></template>
+<h3>Hvor kommer tallene fra?</h3><p>Vi lager sakene automatisk fra Yr og Frost. Tidspunktet viser når vi hentet tallene. De AI-genererte illustrasjonene viser stemningen og er ikke bilder fra målestedene. Sjekk <a href="https://www.yr.no/nb/farevarsler">offisielle farevarsler</a> før turen.</p></div></template>
 {% for s in lesbare %}<template id="read-{{s.id}}">{{scene(s.type,'open')}}<div class="copy"><span class="tag">{{s.label}}</span><small>{{s.time}}</small>
 <h2 id="readtitle">{{s.title}}</h2><p><b>{{s.intro}}</b></p><p>{{s.text}}</p>
 <h3>{{s.heading}}</h3>
@@ -246,7 +204,7 @@ header nav{font-size:14px;gap:9px 15px;padding:10px 12px}header nav a:last-child
 <p>Vi har sett på årene {{fakta.fra}}–{{fakta.til}}. Det tilsvarer {{(100*fakta.vaate/fakta.antall)|round|int}} prosent av måledagene på denne datoen.</p></div>{% endif %}
 <a href="/ver/historikk/bergen">Utforsk Bergens værhistorie →</a></section>
 </main>
-<footer>Kilder: <a href="https://www.met.no/">MET Norge</a> · Yr og Frost · <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>. Automatiske sammendrag av utvalgte steder. Måletidspunkt kan variere mellom værtyper. Se <a href="https://www.yr.no/nb/farevarsler">offisielle farevarsler</a>.</footer>
+<footer>AI-genererte illustrasjonsbilder. Kartgrunnlag fra Natural Earth. Punktvarsler fra Yr. Kilder: <a href="https://www.met.no/">MET Norge</a> · Yr og Frost · <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>. Automatiske sammendrag av utvalgte steder. Måletidspunkt kan variere mellom værtyper. Se <a href="https://www.yr.no/nb/farevarsler">offisielle farevarsler</a>.</footer>
 <script>
 const el=id=>document.getElementById(id);
 document.querySelectorAll('[data-key]').forEach(b=>b.onclick=()=>{
@@ -408,3 +366,4 @@ document.addEventListener('click',e=>{
 addEventListener('hashchange',readStory);
 readStory();
 </script></html>
+

@@ -896,6 +896,24 @@ def _hent_yr(lat: float, lon: float) -> Optional[list[dict[str, Any]]]:
         return _fetch_yr_timeseries(lat, lon, s)
 
 
+def _avistimer(ts, naa):
+    """Yr punktvarsel. Manglende timesnedbør skal ikke tolkes som opphold."""
+    timer = [None] * 16
+    for it in ts:
+        try:
+            tid = datetime.fromisoformat(it["time"].replace("Z", "+00:00"))
+            i = (tid - naa).total_seconds() / 3600
+            if not (0 <= i < len(timer) and i.is_integer()):
+                continue
+            d = it["data"]
+            inst = d["instant"]["details"]
+            mm = ((d.get("next_1_hours") or {}).get("details") or {}).get("precipitation_amount")
+            timer[int(i)] = [_f(inst.get("wind_speed_of_gust")), _f(mm), _f(inst.get("air_temperature"))]
+        except (KeyError, ValueError, TypeError, AttributeError):
+            continue
+    return timer
+
+
 def bygg_varsel(stasjoner: list[dict[str, Any]], naa: Optional[datetime] = None,
                 hent: Callable[[float, float], Optional[list]] | None = None
                 ) -> tuple[dict[str, Any], dict[str, Any]]:
@@ -908,16 +926,22 @@ def bygg_varsel(stasjoner: list[dict[str, Any]], naa: Optional[datetime] = None,
     vinduer = {"neste": (naa, naa + timedelta(hours=24), 20), "uke": (naa, naa + timedelta(days=7), 150)}
     res: dict[str, dict[str, dict[str, float]]] = {"neste": {}, "uke": {}}
 
-    def en(s: dict[str, Any]) -> tuple[str, dict[str, dict[str, float]]]:
+    kart = {}
+    punkter = {s["id"]: s for s in utvalg + bypunkter}
+
+    def en(s):
         ts = hent(s["lat"], s["lon"])
         if not ts:
-            return s["id"], {}
-        return s["id"], {k: _varsel_for(ts, s["lat"], s["lon"], fra, til) for k, (fra, til, _) in vinduer.items()}
+            return s["id"], {}, []
+        return s["id"], {k: _varsel_for(ts, s["lat"], s["lon"], fra, til) for k, (fra, til, _) in vinduer.items()}, _avistimer(ts, naa)
 
     with ThreadPoolExecutor(max_workers=_VARSEL_TRAADER) as ex:
         for fut in as_completed([ex.submit(en, s) for s in utvalg + bypunkter]):
             try:
-                sid, r = fut.result()
+                sid, r, serie = fut.result()
+                if any(serie):
+                    punkt = punkter[sid]
+                    kart[sid] = [punkt["lon"], punkt["lat"], serie]
             except Exception:
                 continue
             for k, v in r.items():
@@ -967,6 +991,7 @@ def bygg_varsel(stasjoner: list[dict[str, Any]], naa: Optional[datetime] = None,
         p["fakta"] = _fakta(felt("tmin"), felt("tmax"), felt("nedbor"), "av stedene får frost",
                             "får minst 1 mm nedbør", varm_tekst="steder over 10°")
         ut.append(_fyll_spenn(p))
+    ut[0]["aviskart"] = {"start": int(naa.timestamp()), "punkt": kart}
     return ut[0], ut[1]
 
 
@@ -1061,7 +1086,7 @@ def oppfrisk(tving: bool = False) -> dict[str, Any]:
             versjoner = data["_versjon"] = {}
 
         def trenger(del_: str) -> bool:
-            return tving or versjoner.get(del_) != VERSJON or _alder(data, del_) > MAKS_ALDER[del_]
+            return (del_ == "neste" and "aviskart" not in (data.get(del_) or {})) or tving or versjoner.get(del_) != VERSJON or _alder(data, del_) > MAKS_ALDER[del_]
 
         def kjor(del_: str, fn: Callable[[], None]) -> None:
             nonlocal endret
@@ -1167,3 +1192,4 @@ if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO)
     d = oppfrisk(tving=True)
     print(json.dumps(offentlig(d), ensure_ascii=False, indent=1)[:4000])
+
