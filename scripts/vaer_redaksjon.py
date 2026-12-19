@@ -143,7 +143,7 @@ def fakta(data: dict[str, Any]) -> list[dict[str, Any]]:
         desk = {"varm": "temp", "kald": "temp", "vaat": "nedbor", "sol": "nedbor"}.get(a.get("type"), "temp")
         legg(desk, type="uvanlig", periode="mnd", sted=a["sted"], tekst=a["tekst"], tag=a.get("tag", ""))
     regn = data.get("regn24")
-    if regn and regn.get("mm", 0) > 0 and time.time() - regn.get("slutt", 0) < 5400:
+    if regn and regn.get("mm", 0) > 0 and 0 <= time.time() - regn.get("slutt", 0) < 5400:
         legg("nedbor", type="live", periode="live", sted=regn["sted"], verdi=regn["mm"], enhet="mm",
              timer=regn.get("timer"))
     for v, sted in _sno48():
@@ -692,9 +692,21 @@ def _signatur(saker: list[dict]) -> str:
     return hashlib.sha1("|".join(deler).encode()).hexdigest()[:16]
 
 
+def _regnstatus(data):
+    """Ikke vis en lagret regnsak etter at målingen er utløpt eller avvist."""
+    regn = data.get("regn24") or {}
+    live = None
+    if regn and 0 <= time.time() - regn.get("slutt", 0) < 5400:
+        live = [regn.get("sted"), regn.get("mm"), regn.get("timer")]
+    return [live] + [(data.get(p) or {}).get("vaat") for p in ("sist", "mnd", "aar")]
+
+
 def _strom(forrige: Optional[dict], forside: dict, naa: datetime) -> list[dict]:
     """Nyhetsstrømmen: nye saker og nye tall i kjente saker, nyeste først."""
-    gammel = list((forrige or {}).get("strom") or [])
+    # Målte nedbørstopper kan trekkes tilbake også etter publisering.
+    gammel = [x for x in (forrige or {}).get("strom") or []
+              if not x["id"].startswith(("nedbor-live-", "nedbor-sist-", "nedbor-mnd-", "nedbor-aar-"))
+              or forside["saker"].get(x["id"], {}).get("overskrift") == x["overskrift"]]
     kjent = {(x["id"], x["overskrift"]) for x in gammel}
     sist_per_id = {}
     for x in gammel:
@@ -729,7 +741,7 @@ def bygg(data: dict[str, Any], forrige: Optional[dict] = None, *, bruk_ai: bool 
         valg = rediger(saker, forrige)
     alle = {s["id"]: s for s in saker}
     brukt = set(valg["rekkefolge"]) | set(valg["landet_rundt"].values())
-    forside = {**valg, "saker": {i: alle[i] for i in brukt if i in alle}, "signatur": sig,
+    forside = {**valg, "regnstatus": _regnstatus(data), "saker": {i: alle[i] for i in brukt if i in alle}, "signatur": sig,
                "kilde": kilde, "feil": feil, "begrunnelse": begrunnelse,
                "laget": naa.timestamp(), "laget_tekst": naa.strftime("%d.%m kl. %H.%M"),
                "modell": REDAKTOR_MODELL if kilde == "ai" else None,
@@ -811,7 +823,8 @@ def oppdater(data: Optional[dict[str, Any]] = None, tving: bool = False) -> Opti
         naa = datetime.now(OSLO)
         sig = _signatur(kandidater(fakta(data), naa))
         alder = time.time() - (forrige.get("laget") or 0)
-        if not tving and forrige.get("signatur") == sig and alder < MAKS_ALDER - 600:
+        if (not tving and forrige.get("signatur") == sig and alder < MAKS_ALDER - 600
+                and forrige.get("regnstatus") == _regnstatus(data)):
             return forrige
         bruk_ai = _ai_aktiv() and (tving or time.time() - (forrige.get("ai_laget") or 0) >= MIN_INTERVALL)
         forside = bygg(data, forrige, bruk_ai=bruk_ai, naa=naa)
@@ -825,6 +838,7 @@ def oppdater(data: Optional[dict[str, Any]] = None, tving: bool = False) -> Opti
 def forside(data: dict[str, Any]) -> dict[str, Any]:
     """Det siden viser: lagret forside hvis den er fersk, ellers regelbasert nå."""
     lagret = les()
-    if lagret.get("rekkefolge") and time.time() - (lagret.get("laget") or 0) < MAKS_ALDER:
+    if (lagret.get("rekkefolge") and time.time() - (lagret.get("laget") or 0) < MAKS_ALDER
+            and lagret.get("regnstatus") == _regnstatus(data)):
         return lagret
     return bygg(data, lagret or None)

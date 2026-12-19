@@ -14,9 +14,9 @@ h1,h2,p{margin:0}h1{font-size:26px}h2{font-size:18px}p,#status{color:#50657b;lin
 .top,.line{justify-content:space-between}
 form{margin:12px 0;align-items:end}
 label{font-weight:600;font-size:13px}
-button,select,input,a{font:inherit;border:1px solid #ccd9e5;background:white;color:#154368;border-radius:9px;padding:8px;cursor:pointer}
+button,select,input,#curve{font:inherit;border:1px solid #ccd9e5;background:white;color:#154368;border-radius:9px;padding:8px;cursor:pointer}
 select,input{display:block;margin-top:4px;font-size:14px;max-width:100%;height:38px}
-button:hover{background:#eef6ff}a,button[type=submit]{background:#115891;color:#fff;text-decoration:none;padding:9px 14px;font-weight:600;border:none}
+button:hover{background:#eef6ff}#curve,button[type=submit]{background:#115891;color:#fff;text-decoration:none;padding:9px 14px;font-weight:600;border:none}
 section{display:grid;grid-template-columns:minmax(0,1fr) 365px;height:clamp(620px,74vh,950px)}
 #map{min-height:0;background:#dbeef4}
 aside{padding:16px;display:flex;flex-direction:column;min-height:0;gap:10px}
@@ -35,6 +35,13 @@ small{color:#4a667f;font-size:12px}
 @media(max-width:780px){main{padding:0 6px;margin:6px auto}header{padding:12px;margin-bottom:8px}h1{font-size:21px}section{grid-template-columns:100%;grid-template-rows:54vh 580px;height:auto}form label{max-width:100%}select{font-size:13px}aside{padding:12px}#map{height:54vh}}
 #scale{display:flex;flex-wrap:wrap;align-items:center;gap:5px;margin:8px 0;font-size:12px}
 #scale span{border-radius:5px;padding:3px 9px;font-weight:700;box-shadow:inset 0 0 0 1px #17324c26}
+#review{background:#fff6dc;border-left:4px solid #bb6406;padding:8px 10px;color:#733700;max-height:170px;overflow:auto;flex-shrink:0}
+#review summary{cursor:pointer;font-weight:700}
+#review button{display:flex;gap:8px;justify-content:space-between;background:none;border:0;border-top:1px solid #e6d4ab;border-radius:0;width:100%;text-align:left;color:inherit;padding:8px 0;font-size:13px}
+#review button:hover{text-decoration:underline}
+#review b{white-space:nowrap}
+#labels .suspect,.warning{color:#602900;background:#ffdf86;border:2px solid #964600}
+.warning{margin:6px 0;padding:6px 8px;border-width:0 0 0 3px;background:#fff4d5;line-height:1.45}
 </style></head>
 <body><main>
 <header><div class="top"><h1>Nedbør i Norge</h1><a id="curve" href="nedbor-kurve">Akkumulert nedbør ↗</a></div>
@@ -55,6 +62,11 @@ small{color:#4a667f;font-size:12px}
 <div class="line"><h2 id="title">Mest nedbør</h2><button id="reset">Vis hele kartet</button></div>
 <p>Større sirkler betyr mer nedbør. Fargene følger skalaen over kartet. Listen følger kartet når du zoomer eller flytter det.</p>
 <input type="search" id="search" aria-label="Søk etter stasjon" placeholder="Søk i kartutsnittet">
+<details id="review" hidden>
+<summary id="review-title"></summary>
+<div id="review-list"></div>
+<small>Markert med ! på kartet. Trykk på navnet for å se målingen og begrunnelsen.</small>
+</details>
 <div class="line"><strong id="total"></strong><strong>mm</strong></div>
 <div id="list"></div>
 <button id="more" hidden>Vis flere</button>
@@ -67,6 +79,7 @@ const $=id=>document.getElementById(id),counties={{ counties|tojson }};
 const map=L.map('map',{preferCanvas:true,zoomSnap:0.25}).fitBounds([[57.7,4.5],[71.3,31.2]]);
 L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'}).addTo(map);
 const layer=L.layerGroup().addTo(map);
+if(map.getSize().x<460)map.zoomControl.setPosition('bottomleft');
 const labels=L.DomUtil.create('div','',map.getContainer());labels.id='labels';
 const fmt=n=>n.toLocaleString('nb-NO',{maximumFractionDigits:n>10?0:1});
 // Absolute breakpoints in mm stay fixed while the viewport changes.
@@ -95,7 +108,7 @@ function scale(){
     const tag=document.createElement('span');tag.textContent=text;shade(tag,i);root.append(tag);
   });
 }
-let rows=[],ranked=[],shown=[],limit=50,version=0,peak=1,frame=0,loaded=0,failed=[],goal=0;
+let rows=[],ranked=[],shown=[],review=[],displayed=[],limit=50,version=0,peak=1,frame=0,loaded=0,failed=[],goal=0;
 const cache=new Map(),selected=new Map();
 let abort;
 function reset(){
@@ -105,14 +118,17 @@ function reset(){
 function numbers(){
   labels.replaceChildren();
   const used=new Set(),size=map.getSize();
-  for(const s of shown){
+  for(const s of [...review,...shown]){
     const p=map.latLngToContainerPoint([s.lat,s.lon]);
     if(p.x<18||p.y<10||p.x>size.x-18||p.y>size.y-18)continue;
     const x=Math.floor(p.x/24),y=Math.floor(p.y/12);
     if(used.has(x+','+y))continue;
     for(let a=x-2;a<=x+2;a++)for(let b=y-1;b<=y+1;b++)used.add(a+','+b);
     const tag=L.DomUtil.create('span','',labels);
-    tag.style.left=p.x+'px';tag.style.top=p.y+'px';tag.textContent=fmt(s.value);shade(tag,rainBand(s.value));
+    tag.style.left=p.x+'px';tag.style.top=p.y+'px';
+    if(s.quality_note){
+      tag.className='suspect';tag.textContent='! '+fmt(s.value);
+    }else{tag.textContent=fmt(s.value);shade(tag,rainBand(s.value))}
   }
 }
 map.on('movestart zoomstart',()=>labels.replaceChildren());
@@ -125,11 +141,17 @@ function popup(s){
   const box=document.createElement('div'),name=document.createElement('strong');
   name.textContent=s.name;box.append(name);
   const add=t=>box.append(document.createElement('br'),t);
-  add((s.expected?'Målt ':'Varslet ')+fmt(s.value)+' mm');
+  add((s.expected?'Målt ':'Varslet ')+s.value.toLocaleString('nb-NO',{maximumFractionDigits:1})+' mm');
   if(s.expected)add(s.count+' av '+s.expected+($('mode').value==='last24h'?' timer':' døgn'));
+  if(s.quality_note){
+    const warning=document.createElement('div');warning.className='warning';
+    const heading=document.createElement('strong');heading.textContent='Usikker måling';
+    warning.append(heading,document.createElement('br'),s.quality_note,' Ikke med i rangeringen.');
+    box.append(warning);
+  }
   if(s.wet_days!=null)add(s.wet_days+' døgn med minst 0,1 mm');
   if(s.value_min!=null&&s.value_max!=null)add('Intervall '+fmt(s.value_min)+'–'+fmt(s.value_max)+' mm');
-  if(s.referenceTime)add('Referansetid '+new Date(s.referenceTime).toLocaleString('nb-NO'));
+  if(s.referenceTime)add('Referansetid '+new Date(s.referenceTime).toLocaleString('nb-NO',{timeZone:'Europe/Oslo',dateStyle:'short',timeStyle:'short'}));
   return box;
 }
 function updateCurve(){
@@ -144,7 +166,20 @@ function updateCurve(){
   $('curve').href='nedbor-kurve?'+params;
   $('curve').textContent=selected.size?'Sammenlign nedbør ('+selected.size+') ↗':'Akkumulert nedbør ↗';
 }
+function focusStation(s){
+  map.setView([s.lat,s.lon],Math.max(map.getZoom(),10),{animate:false});
+  s.marker.openPopup();
+  if(matchMedia('(max-width:780px)').matches)$('map').scrollIntoView({block:'center'});
+}
 function list(){
+  $('review').hidden=!review.length;
+  $('review-title').textContent=review.length+(review.length===1?' usikker måling':' usikre målinger')+' · utenfor rangeringen';
+  const checks=$('review-list');checks.replaceChildren();
+  for(const s of review){
+    const b=document.createElement('button'),v=document.createElement('b');
+    v.textContent=s.value.toLocaleString('nb-NO',{maximumFractionDigits:1})+' mm';
+    b.append(s.name,v);b.onclick=()=>focusStation(s);checks.append(b);
+  }
   const root=$('list');root.replaceChildren();
   for(const [i,s] of shown.slice(0,limit).entries()){
     const row=document.createElement('div');row.className='row';
@@ -152,16 +187,16 @@ function list(){
     c.setAttribute('aria-label','Sammenlign '+s.name);c.disabled=!c.checked&&selected.size>=6;
     c.onchange=()=>{if(c.checked)selected.set(s.baseId,s.name);else selected.delete(s.baseId);updateCurve();list()};
     const b=document.createElement('button');b.textContent=(i+1)+'. '+s.name;
-    b.onclick=()=>{map.setView([s.lat,s.lon],Math.max(map.getZoom(),10),{animate:false});s.marker.openPopup()};
+    b.onclick=()=>focusStation(s);
     const track=document.createElement('span');track.className='track';
     const bar=document.createElement('i');bar.style.width=100*s.value/peak+'%';bar.style.backgroundColor=palette[rainBand(s.value)];
     track.append(bar);b.append(track);
     const value=document.createElement('b');value.textContent=fmt(s.value)+(s.count<s.expected?'*':'');
     row.append(c,b,value);root.append(row);
   }
-  if(!shown.length&&ranked.length)root.textContent='Ingen treff her. Zoom ut eller velg «Vis hele kartet».';
+  if(!shown.length&&rows.length)root.textContent=review.length?'Ingen rangerte målinger i utvalget.':'Ingen treff her. Zoom ut eller velg «Vis hele kartet».';
   $('more').hidden=shown.length<=limit;
-  $('total').textContent=shown.length+(shown.length===1?' stasjon':' stasjoner')+' i kartutsnittet';
+  $('total').textContent=shown.length+(shown.length===1?' stasjon':' stasjoner')+(review.length?' i rangeringen':' i kartutsnittet');
 }
 function draw(fit=false){
   const asc=$('rank').value==='min',q=$('search').value.toLowerCase().trim();
@@ -175,17 +210,26 @@ function draw(fit=false){
 }
 function updateViewport(){
   const bounds=map.getBounds();
-  const previous=shown;
-  shown=ranked.filter(s=>bounds.contains([s.lat,s.lon])).slice(0,Number($('top').value)||undefined);
-  const visible=new Set(shown);
+  const previous=displayed;
+  const inView=ranked.filter(s=>bounds.contains([s.lat,s.lon]));
+  const top=Number($('top').value);
+  review=top?[]:inView.filter(s=>s.quality_note);
+  shown=inView.filter(s=>!s.quality_note).slice(0,top||undefined);
+  displayed=[...shown,...review];
+  const visible=new Set(displayed);
   for(const s of previous){
     if(!visible.has(s)&&s.marker)layer.removeLayer(s.marker);
   }
   peak=shown.reduce((v,s)=>Math.max(v,s.value),0)||1;
-  for(const s of shown){
+  for(const s of displayed){
     const f=s.value/peak;
-    const style={radius:s.value?18*Math.sqrt(f):3,color:'#1d5386',weight:1,fillOpacity:.95,fillColor:palette[rainBand(s.value)]};
-    if(!s.marker)s.marker=L.circleMarker([s.lat,s.lon],style).bindPopup(()=>popup(s));
+    const style=s.quality_note?
+      {radius:12,color:'#964600',weight:2,fillOpacity:1,fillColor:'#ffdf86'}:
+      {radius:s.value?18*Math.sqrt(f):3,color:'#1d5386',weight:1,fillOpacity:.95,fillColor:palette[rainBand(s.value)]};
+    if(!s.marker)s.marker=L.circleMarker([s.lat,s.lon],style).bindPopup(()=>popup(s),{
+      maxWidth:Math.max(150,Math.min(300,map.getSize().x-72)),
+      maxHeight:Math.max(125,map.getSize().y-95)
+    });
     else s.marker.setStyle(style).setRadius(style.radius);
     if(!layer.hasLayer(s.marker))s.marker.addTo(layer);
   }

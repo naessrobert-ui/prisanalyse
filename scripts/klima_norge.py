@@ -30,6 +30,8 @@ from zoneinfo import ZoneInfo
 
 import requests
 
+from scripts import precip_quality as qc
+
 log = logging.getLogger(__name__)
 
 OSLO = ZoneInfo("Europe/Oslo")
@@ -59,6 +61,8 @@ _FROST_BATCH = 60
 TOPP_N = 10
 # Økes når payloaden endrer form, så lagrede tall bygges på nytt med en gang.
 VERSJON = 4
+# Kun målte perioder må fornyes ved endringer i nedbørskontrollen.
+MAALT_VERSJON = 5
 
 _S3_KEY = os.getenv("KLIMA_NORGE_S3_KEY", "klima-norge/payload.json")
 _LOKAL = Path(__file__).resolve().parents[1] / "data" / "klima_norge.json"
@@ -248,7 +252,8 @@ def _frost_hent(ids: list[str], elementer: list[str], referencetime: str,
                     v = _f(obs.get("value"))
                     if v is not None:
                         ut.append({"id": sid, "el": obs.get("elementId"),
-                                   "t": obs.get("referenceTime") or t, "v": v})
+                                   "t": obs.get("referenceTime") or t, "v": v,
+                                   "quality": obs.get("qualityCode")})
     return ut
 
 
@@ -300,6 +305,8 @@ def _rydd(rader: Iterable[dict[str, Any]]) -> dict[str, dict[str, dict[Any, floa
         v = r["v"]
         grense = {"tmax": "temp", "tmin": "temp", "tmid": "temp", "nedbor": "nedbor_dogn",
                   "kast": "kast", "sol": "sol_dogn", "sno": "sno"}[typ]
+        if typ == "nedbor" and (_f(r.get("quality")) or 0) >= 4:
+            continue
         if "P1M" in r["el"]:
             if typ == "nedbor" and not 0 <= v <= 3000:
                 continue
@@ -484,6 +491,14 @@ def _siste_dato(per_stasjon: dict[str, dict[Any, float]], foer: Optional[date] =
     return max(d for d, n in teller.items() if n >= topp * 0.6)
 
 
+def _kontroller_dogn(serier, meta, fra, til):
+    """Sjekk samme måledøgn for alle stasjoner før rangering eller summering."""
+    pos = {k: (s["lat"], s["lon"]) for k, s in meta.items()}
+    utvalg = {k: {d: v for d, v in serie.items() if fra <= d <= til}
+              for k, serie in serier.items()}
+    return qc.assess(utvalg, pos)
+
+
 def bygg_sist(stasjoner: list[dict[str, Any]], naa: Optional[datetime] = None) -> dict[str, Any]:
     naa = naa or datetime.now(timezone.utc)
     meta = {s["id"]: s for s in stasjoner}
@@ -514,6 +529,9 @@ def bygg_sist(stasjoner: list[dict[str, Any]], naa: Optional[datetime] = None) -
     d_tmax, tmax = paa_dato("tmax")
     d_tmin, tmin = paa_dato("tmin")
     d_ned, ned = paa_dato("nedbor")
+    if d_ned:
+        for sid in _kontroller_dogn(data["nedbor"], meta, d_ned, d_ned):
+            ned.pop(sid, None)
     d_kast, kast = paa_dato("kast")
     d_sol, sol = paa_dato("sol")
     d_sno, sno = paa_dato("sno")
@@ -609,6 +627,12 @@ def bygg_mnd(stasjoner: list[dict[str, Any]], naa: Optional[datetime] = None
                         f"{fra.strftime('%Y-%m-%dT%H:%M:%SZ')}/{naa.strftime('%Y-%m-%dT%H:%M:%SZ')}")
     data = _rydd(rader)
     agg = _mnd_agg(data, start)
+    avvist = set(_kontroller_dogn(data.get("nedbor", {}), meta, start, slutt_dato))
+    avvist.update(r["id"] for r in rader if _type(r["el"]) == "nedbor"
+                  and (_f(r.get("quality")) or 0) >= 4 and start <= _dag(r["t"]) <= slutt_dato)
+    # Et tvilsomt døgn skal ikke bli en kunstig lav månedssum.
+    for sid in avvist:
+        agg.get("nedbor", {}).pop(sid, None)
     mnavn = MAANEDER[start.month - 1]
     dager_gaatt = (slutt_dato - start).days + 1
     normal = _normaler()
@@ -667,7 +691,7 @@ def bygg_mnd(stasjoner: list[dict[str, Any]], naa: Optional[datetime] = None
     p["dager"] = dager_gaatt
 
     uvanlig = _uvanlig(agg, meta, start, dager_gaatt, normal)
-    return p, uvanlig, {"maaned": start.strftime("%Y-%m"), "agg": {
+    return p, uvanlig, {"maaned": start.strftime("%Y-%m"), "avvist_nedbor": sorted(avvist), "agg": {
         typ: {sid: [v, d.isoformat() if isinstance(d, date) else d] for sid, (v, d) in serier.items()}
         for typ, serier in agg.items() if typ != "tmid"}}
 
@@ -748,11 +772,15 @@ def bygg_aar(stasjoner: list[dict[str, Any]], mnd_agg: Optional[dict[str, Any]],
     lokal = naa.astimezone(OSLO).date()
     meta = {s["id"]: s for s in stasjoner}
     mnd_start = lokal.replace(day=1)
-    agg_mnd = (mnd_agg or {}).get("agg", {}) if (mnd_agg or {}).get("maaned") == mnd_start.strftime("%Y-%m") else {}
+    gjeldende = mnd_agg if mnd_agg and mnd_agg.get("maaned") == mnd_start.strftime("%Y-%m") else {}
+    agg_mnd = gjeldende.get("agg", {})
 
     per: dict[str, dict[str, tuple[float, str]]] = {}
+    avvist = set(gjeldende.get("avvist_nedbor", []))
     if lokal.month > 1:
         rader = _frost_hent(list(meta), _MAANED_ELEMENTER, f"{lokal.year}-01-01/{mnd_start.isoformat()}")
+        avvist.update(r["id"] for r in rader if _type(r["el"]) == "nedbor"
+                      and (_f(r.get("quality")) or 0) >= 4)
         for typ, serier in _rydd(rader).items():
             for sid, serie in serier.items():
                 for mnd, v in serie.items():
@@ -774,6 +802,8 @@ def bygg_aar(stasjoner: list[dict[str, Any]], mnd_agg: Optional[dict[str, Any]],
     mnd_tall = lokal.month
     ned = {sid: (sum(v for v, _ in li), "") for sid, li in per.get("nedbor", {}).items()
            if len(li) >= mnd_tall - 1}
+    for sid in avvist:
+        ned.pop(sid, None)
     sol = {sid: (sum(v for v, _ in li), "") for sid, li in per.get("sol", {}).items()
            if len(li) >= mnd_tall - 1}
 
@@ -1015,6 +1045,29 @@ def _s3() -> Optional[tuple[Any, str]]:
 
 
 def _les_lagret() -> dict[str, Any]:
+    data = _les_payload()
+    if not data:
+        return {}
+    # Gamle summer mangler kontrollen. Ikke bruk dem i mellomtiden, heller
+    # ikke hvis første henting etter oppstart mislykkes. Behold øvrig vær.
+    versjoner = data["_versjon"] if isinstance(data.get("_versjon"), dict) else {}
+    if versjoner.get("regn24") != MAALT_VERSJON:
+        data.pop("regn24", None)
+    for periode in ("sist", "mnd", "aar"):
+        if versjoner.get(periode) == MAALT_VERSJON:
+            continue
+        side = data.get(periode) or {}
+        side.pop("vaat", None)
+        for by in side.get("byer", []):
+            for felt in ("nedbor", "nedbor_pst"):
+                by.get("verdier", {}).pop(felt, None)
+        if periode == "mnd":
+            data.pop("_mnd_agg", None)
+            data["uvanlig"] = [a for a in data.get("uvanlig", []) if a.get("type") != "vaat"]
+    return data
+
+
+def _les_payload() -> dict[str, Any]:
     s3 = _s3()
     try:
         if s3 is not None:
@@ -1064,7 +1117,10 @@ def bygg_regn24():
 
 
 def regntopp(rader, naa):
-    topp = min(rader, key=lambda r: (-r["value"], r.get("name") or r["baseId"]))
+    godkjente = [r for r in rader if not r.get("quality_note")]
+    if not godkjente:
+        return None
+    topp = min(godkjente, key=lambda r: (-r["value"], r.get("name") or r["baseId"]))
     return {"sted": (topp.get("name") or topp["baseId"]).title(),
             "mm": round(topp["value"], 1), "timer": topp["count"],
             "slutt": naa.replace(minute=0, second=0, microsecond=0).timestamp()}
@@ -1085,15 +1141,18 @@ def oppfrisk(tving: bool = False) -> dict[str, Any]:
         if not isinstance(versjoner, dict):
             versjoner = data["_versjon"] = {}
 
+        def versjon(del_: str) -> int:
+            return VERSJON if del_ in ("neste", "uke") else MAALT_VERSJON
+
         def trenger(del_: str) -> bool:
-            return (del_ == "neste" and "aviskart" not in (data.get(del_) or {})) or tving or versjoner.get(del_) != VERSJON or _alder(data, del_) > MAKS_ALDER[del_]
+            return (del_ == "neste" and "aviskart" not in (data.get(del_) or {})) or tving or versjoner.get(del_) != versjon(del_) or _alder(data, del_) > MAKS_ALDER[del_]
 
         def kjor(del_: str, fn: Callable[[], None]) -> None:
             nonlocal endret
             try:
                 fn()
                 data["_oppdatert"][del_] = time.time()
-                versjoner[del_] = VERSJON
+                versjoner[del_] = versjon(del_)
                 endret = True
             except Exception as exc:  # behold forrige versjon
                 log.warning("klima_norge: %s feilet: %s", del_, exc)
