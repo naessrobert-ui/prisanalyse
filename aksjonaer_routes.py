@@ -492,6 +492,121 @@ def _apply_regnskap_to_rows(
 # ---------------------------------------------------------------------------
 # Route
 # ---------------------------------------------------------------------------
+def _text_expr(column_name: str | None) -> sql.Composable:
+    """Trimmet tekst uten NULL, slik at ' ', '' og NULL behandles likt på tvers av år."""
+    if not column_name:
+        return sql.SQL("''")
+    return sql.SQL("btrim(COALESCE({c}::text, ''))").format(c=sql.Identifier(column_name))
+
+
+def _load_year_range(cur, table_ref: sql.Composable, aar_col: str | None) -> list[int]:
+    if not aar_col:
+        return []
+    cur.execute(
+        sql.SQL("SELECT MIN({a}), MAX({a}) FROM {t}").format(a=sql.Identifier(aar_col), t=table_ref)
+    )
+    lo, hi = cur.fetchone()
+    if lo is None or hi is None:
+        return []
+    return list(range(int(hi), int(lo) - 1, -1))
+
+
+def _add(total, value, present: bool = False):
+    """Summerer og lar None stå hvis det ikke finnes noen verdi."""
+    if value is None:
+        return 0 if (present and total is None) else total
+    return (total or 0) + value
+
+
+def _change_status(current, previous) -> str:
+    if previous is None and current is not None:
+        return "Ny"
+    if current is None and previous is not None:
+        return "Ute"
+    if current is None:
+        return ""
+    if current > previous:
+        return "Økt"
+    if current < previous:
+        return "Redusert"
+    return "Uendret"
+
+
+def _merge_years(
+    raw_rows: list[dict[str, object]],
+    key_fields: tuple[str, ...],
+    selected_year: int | None,
+    previous_year: int | None,
+) -> list[dict[str, object]]:
+    """
+    Slår sammen rader for valgt år og året før til én rad per nøkkel med
+    beholdning i begge år og endring. Uten årskolonne returneres radene som før.
+    """
+    if selected_year is None:
+        return raw_rows
+
+    merged: dict[tuple, dict[str, object]] = {}
+    for row in raw_rows:
+        key = tuple(row.get(f) or "" for f in key_fields)
+        entry = merged.get(key)
+        row_year = row.get("aar")
+        if entry is None:
+            entry = dict(row)
+            entry.update(
+                shares_count=None,
+                ownership_pct=None,
+                shares_prev=None,
+                ownership_pct_prev=None,
+            )
+            merged[key] = entry
+        if row_year == selected_year:
+            # Gjeldende år styrer navn/adresse o.l.
+            for k, v in row.items():
+                if k not in {"shares_count", "ownership_pct", "aar"}:
+                    entry[k] = v
+            entry["shares_count"] = _add(entry["shares_count"], row.get("shares_count"), present=True)
+            entry["ownership_pct"] = _add(entry["ownership_pct"], row.get("ownership_pct"))
+        elif row_year == previous_year:
+            entry["shares_prev"] = _add(entry["shares_prev"], row.get("shares_count"), present=True)
+            entry["ownership_pct_prev"] = _add(entry["ownership_pct_prev"], row.get("ownership_pct"))
+
+    result = []
+    for entry in merged.values():
+        cur_shares = entry["shares_count"]
+        prev_shares = entry["shares_prev"]
+        entry["status"] = _change_status(cur_shares, prev_shares) if previous_year else ""
+        entry["shares_change"] = (
+            (cur_shares or 0) - (prev_shares or 0) if previous_year and (cur_shares or prev_shares) else None
+        )
+        if previous_year and (entry["ownership_pct"] is not None or entry["ownership_pct_prev"] is not None):
+            entry["pct_change"] = round(float(entry["ownership_pct"] or 0) - float(entry["ownership_pct_prev"] or 0), 2)
+        else:
+            entry["pct_change"] = None
+        entry["aar"] = selected_year
+        result.append(entry)
+
+    result.sort(
+        key=lambda r: (
+            r["shares_count"] is None,
+            -(float(r["ownership_pct"] or 0)),
+            -(float(r["shares_count"] or 0)),
+            -(float(r["shares_prev"] or 0)),
+        )
+    )
+    return result
+
+
+def _change_summary(rows: list[dict[str, object]], previous_year: int | None) -> dict[str, int] | None:
+    if not previous_year:
+        return None
+    summary = {"Ny": 0, "Ute": 0, "Økt": 0, "Redusert": 0, "Uendret": 0}
+    for row in rows:
+        status = row.get("status")
+        if status in summary:
+            summary[status] += 1
+    return summary
+
+
 @aksjonaer_bp.route("/aksjonaer")
 def aksjonaer_sok():
     q = (request.args.get("q") or "").strip()
@@ -516,11 +631,20 @@ def aksjonaer_sok():
     company_filter = (request.args.get("company_filter") or "").strip()
     owner_filter = (request.args.get("owner_filter") or "").strip()
 
+    requested_year_raw = (request.args.get("aar") or "").strip()
+    requested_year = int(requested_year_raw) if requested_year_raw.isdigit() else None
+
     persons: list[dict[str, object]] = []
     companies: list[dict[str, object]] = []
     rows: list[dict[str, object]] = []
     owners: list[dict[str, object]] = []
     person_totals: dict[str, object] | None = None
+    rows_summary: dict[str, int] | None = None
+    owners_summary: dict[str, int] | None = None
+
+    available_years: list[int] = []
+    selected_year: int | None = None
+    previous_year: int | None = None
 
     debug_info: dict[str, object] = {
         "enabled": debug_enabled,
@@ -583,6 +707,7 @@ def aksjonaer_sok():
                         ["company_shares_count", "company_total_shares"],
                     )
                     snapshot_col = _find_first_column(columns, ["snapshot_date"])
+                    aar_col = _find_first_column(columns, ["aar"])
                     identifier_col = _find_first_column(
                         columns,
                         ["shareholder_identifier", "fodselsaar_orgnr", "shareholder_birth_year_or_orgnr"],
@@ -593,7 +718,45 @@ def aksjonaer_sok():
                     if not shareholder_col:
                         raise RuntimeError("Kolonnen shareholder_name mangler i aksjonærtabellen.")
 
+                    identifier_expr = _text_expr(identifier_col)
+                    postal_expr = _text_expr(postal_col)
+                    country_expr = _text_expr(country_col)
+
                     with conn.cursor() as cur:
+                        # ---------------------------------------------------
+                        # År: valgt år (standard siste) og året før
+                        # ---------------------------------------------------
+                        available_years = _load_year_range(cur, shareholder_table_ref, aar_col)
+                        if available_years:
+                            selected_year = (
+                                requested_year if requested_year in available_years else available_years[0]
+                            )
+                            previous_year = selected_year - 1 if (selected_year - 1) in available_years else None
+
+                        if aar_col and selected_year is not None:
+                            aar_ident = sql.Identifier(aar_col)
+                            years_in_scope = [selected_year] + ([previous_year] if previous_year else [])
+                            year_scope_where = sql.SQL("{a} = ANY(%s)").format(a=aar_ident)
+                            year_scope_params: list[object] = [years_in_scope]
+                            is_current = sql.SQL("{a} = {y}").format(a=aar_ident, y=sql.Literal(selected_year))
+                            is_previous = (
+                                sql.SQL("{a} = {y}").format(a=aar_ident, y=sql.Literal(previous_year))
+                                if previous_year
+                                else sql.SQL("FALSE")
+                            )
+                            aar_select = aar_ident
+                        else:
+                            year_scope_where = sql.SQL("TRUE")
+                            year_scope_params = []
+                            is_current = sql.SQL("TRUE")
+                            is_previous = sql.SQL("FALSE")
+                            aar_select = sql.SQL("NULL::int")
+
+                        if debug_enabled:
+                            debug_info["available_years"] = available_years
+                            debug_info["selected_year"] = selected_year
+                            debug_info["previous_year"] = previous_year
+
                         # ---------------------------------------------------
                         # Personsøk
                         # ---------------------------------------------------
@@ -614,28 +777,33 @@ def aksjonaer_sok():
                                     {identifier} AS shareholder_identifier,
                                     {postal} AS postal_place,
                                     {country} AS country_code,
-                                    COUNT(DISTINCT {orgnr}) AS company_count,
-                                    SUM(COALESCE({shares}, 0)) AS total_shares,
+                                    COUNT(DISTINCT {orgnr}) FILTER (WHERE {is_current}) AS company_count,
+                                    SUM(COALESCE({shares}, 0)) FILTER (WHERE {is_current}) AS total_shares,
+                                    COUNT(DISTINCT {orgnr}) FILTER (WHERE {is_previous}) AS company_count_prev,
+                                    SUM(COALESCE({shares}, 0)) FILTER (WHERE {is_previous}) AS total_shares_prev,
                                     MAX({snapshot}) AS latest_snapshot_date
                                 FROM {table}
-                                WHERE {person_where}
+                                WHERE ({person_where}) AND {year_scope}
                                 GROUP BY 1, 2, 3, 4
                                 ORDER BY {shareholder}, total_shares DESC NULLS LAST
                                 LIMIT 200;
                                 """
                             ).format(
                                 shareholder=sql.Identifier(shareholder_col),
-                                identifier=_qualified_column(identifier_col),
-                                postal=_qualified_column(postal_col),
-                                country=_qualified_column(country_col),
+                                identifier=identifier_expr,
+                                postal=postal_expr,
+                                country=country_expr,
                                 orgnr=_qualified_column(orgnr_col),
                                 shares=_qualified_column(shares_col, fallback_literal="0"),
                                 snapshot=_qualified_column(snapshot_col),
+                                is_current=is_current,
+                                is_previous=is_previous,
                                 table=shareholder_table_ref,
                                 person_where=person_where,
+                                year_scope=year_scope_where,
                             )
 
-                            cur.execute(person_query, person_params)
+                            cur.execute(person_query, [*person_params, *year_scope_params])
                             person_columns = [desc.name for desc in cur.description]
                             persons = [dict(zip(person_columns, row)) for row in cur.fetchall()]
 
@@ -658,15 +826,19 @@ def aksjonaer_sok():
                             company_query = sql.SQL(
                                 """
                                 SELECT
-                                    {company} AS selskap,
+                                    COALESCE(
+                                        MAX({company}) FILTER (WHERE {is_current}),
+                                        MAX({company})
+                                    ) AS selskap,
                                     {orgnr} AS orgnr,
-                                    COUNT(DISTINCT {shareholder}) AS owner_count,
-                                    SUM(COALESCE({shares}, 0)) AS total_shares,
+                                    COUNT(DISTINCT {shareholder}) FILTER (WHERE {is_current}) AS owner_count,
+                                    SUM(COALESCE({shares}, 0)) FILTER (WHERE {is_current}) AS total_shares,
+                                    COUNT(DISTINCT {shareholder}) FILTER (WHERE {is_previous}) AS owner_count_prev,
                                     MAX({snapshot}) AS latest_snapshot_date
                                 FROM {table}
-                                WHERE ({company_where}) OR {orgnr}::text ILIKE %s
-                                GROUP BY 1, 2
-                                ORDER BY total_shares DESC NULLS LAST, {company}
+                                WHERE (({company_where}) OR {orgnr}::text ILIKE %s) AND {year_scope}
+                                GROUP BY {orgnr}
+                                ORDER BY total_shares DESC NULLS LAST, selskap
                                 LIMIT 200;
                                 """
                             ).format(
@@ -675,39 +847,38 @@ def aksjonaer_sok():
                                 shareholder=sql.Identifier(shareholder_col),
                                 shares=_qualified_column(shares_col, fallback_literal="0"),
                                 snapshot=_qualified_column(snapshot_col),
+                                is_current=is_current,
+                                is_previous=is_previous,
                                 table=shareholder_table_ref,
                                 company_where=company_where,
+                                year_scope=year_scope_where,
                             )
 
-                            cur.execute(company_query, [*company_params, f"%{q}%"])
+                            cur.execute(company_query, [*company_params, f"%{q}%", *year_scope_params])
                             company_columns = [desc.name for desc in cur.description]
                             companies = [dict(zip(company_columns, row)) for row in cur.fetchall()]
 
                         # ---------------------------------------------------
-                        # Beholdning for valgt person
+                        # Beholdning for valgt person (valgt år mot året før)
                         # ---------------------------------------------------
                         if selected_person:
                             filters = [
                                 sql.SQL("{shareholder} = %s").format(
                                     shareholder=sql.Identifier(shareholder_col)
-                                )
+                                ),
+                                year_scope_where,
                             ]
-                            params: list[object] = [selected_person]
+                            params: list[object] = [selected_person, *year_scope_params]
 
                             if identifier_col and selected_identifier:
-                                filters.append(
-                                    sql.SQL("COALESCE({identifier}::text, '') = %s").format(
-                                        identifier=sql.Identifier(identifier_col)
-                                    )
-                                )
+                                filters.append(sql.SQL("{e} = %s").format(e=identifier_expr))
                                 params.append(selected_identifier)
 
-                            if postal_col and selected_postal_place:
-                                filters.append(
-                                    sql.SQL("COALESCE({postal}::text, '') = %s").format(
-                                        postal=sql.Identifier(postal_col)
-                                    )
-                                )
+                            # Med år: poststed filtreres i Python per år, slik at personer
+                            # som har flyttet mellom årene ikke får alt merket som nytt.
+                            postal_in_python = bool(postal_col and selected_postal_place and selected_year)
+                            if postal_col and selected_postal_place and not postal_in_python:
+                                filters.append(sql.SQL("{e} = %s").format(e=postal_expr))
                                 params.append(selected_postal_place)
 
                             if company_filter and company_col:
@@ -725,6 +896,7 @@ def aksjonaer_sok():
 
                             holdings_query = sql.SQL(
                                 """
+                                WITH base AS (
                                 SELECT
                                     {shareholder} AS shareholder_name,
                                     {identifier} AS shareholder_identifier,
@@ -740,32 +912,67 @@ def aksjonaer_sok():
                                           OR {company_total} = 0
                                           OR {shares} IS NULL
                                         THEN NULL
-                                        ELSE ROUND(({shares}::numeric / {company_total}::numeric) * 100, 2)
+                                        ELSE ROUND(({shares}::numeric / {company_total}::numeric) * 100, 4)
                                     END AS ownership_pct,
-                                    {snapshot} AS snapshot_date
+                                    {snapshot} AS snapshot_date,
+                                    {aar} AS aar
                                 FROM {table}
                                 WHERE {where_clause}
-                                ORDER BY {snapshot} DESC NULLS LAST, {shares} DESC NULLS LAST
-                                LIMIT 500;
+                                ),
+                                ranked AS (
+                                    SELECT orgnr, aksjeklasse,
+                                           ROW_NUMBER() OVER (
+                                               PARTITION BY aar ORDER BY shares_count DESC NULLS LAST
+                                           ) AS rn
+                                    FROM base
+                                ),
+                                topkeys AS (
+                                    -- Topp 500 i hvert år, og begge år hentes for disse
+                                    SELECT DISTINCT orgnr, aksjeklasse FROM ranked WHERE rn <= 500
+                                )
+                                SELECT b.*
+                                FROM base b
+                                JOIN topkeys k ON k.orgnr IS NOT DISTINCT FROM b.orgnr AND k.aksjeklasse IS NOT DISTINCT FROM b.aksjeklasse;
                                 """
                             ).format(
                                 shareholder=sql.Identifier(shareholder_col),
-                                identifier=_qualified_column(identifier_col),
-                                postal=_qualified_column(postal_col),
-                                country=_qualified_column(country_col),
+                                identifier=identifier_expr,
+                                postal=postal_expr,
+                                country=country_expr,
                                 orgnr=_qualified_column(orgnr_col),
                                 company=_qualified_column(company_col),
                                 share_class=_qualified_column(share_class_col),
                                 shares=_qualified_column(shares_col, fallback_literal="NULL"),
                                 company_total=_qualified_column(company_total_col, fallback_literal="NULL"),
                                 snapshot=_qualified_column(snapshot_col),
+                                aar=aar_select,
                                 table=shareholder_table_ref,
                                 where_clause=sql.SQL(" AND ").join(filters),
                             )
 
                             cur.execute(holdings_query, params)
                             holding_columns = [desc.name for desc in cur.description]
-                            rows = [dict(zip(holding_columns, row)) for row in cur.fetchall()]
+                            raw_rows = [dict(zip(holding_columns, row)) for row in cur.fetchall()]
+                            if postal_in_python:
+                                kept: list[dict[str, object]] = []
+                                for year in {r.get("aar") for r in raw_rows}:
+                                    year_rows = [r for r in raw_rows if r.get("aar") == year]
+                                    same_place = [
+                                        r for r in year_rows if r.get("postal_place") == selected_postal_place
+                                    ]
+                                    kept.extend(same_place or year_rows)
+                                if debug_enabled:
+                                    debug_info["postal_filter_rows_before_after"] = [len(raw_rows), len(kept)]
+                                raw_rows = kept
+                            for raw in raw_rows:
+                                raw["orgnr_key"] = _normalize_orgnr(raw.get("orgnr"))
+                            rows = _merge_years(
+                                raw_rows,
+                                ("orgnr_key", "aksjeklasse"),
+                                selected_year,
+                                previous_year,
+                            )
+                            rows_summary = _change_summary(rows, previous_year)
 
                             selected_orgnrs = sorted(
                                 {
@@ -806,21 +1013,24 @@ def aksjonaer_sok():
                             person_totals = _apply_regnskap_to_rows(rows, regnskap_map)
 
                         # ---------------------------------------------------
-                        # Eiere i valgt selskap
+                        # Eiere i valgt selskap (valgt år mot året før)
                         # ---------------------------------------------------
                         if selected_company and company_col:
-                            company_filters = [
-                                sql.SQL("{company} = %s").format(company=sql.Identifier(company_col))
-                            ]
-                            company_params: list[object] = [selected_company]
+                            orgnr_digits = _normalize_orgnr(selected_company_orgnr)
+                            if orgnr_col and orgnr_digits:
+                                # Orgnr alene, slik at navneendringer mellom år ikke gir tomt forrige år
+                                company_filters = [
+                                    sql.SQL("{orgnr} = %s").format(orgnr=sql.Identifier(orgnr_col))
+                                ]
+                                company_params: list[object] = [orgnr_digits]
+                            else:
+                                company_filters = [
+                                    sql.SQL("{company} = %s").format(company=sql.Identifier(company_col))
+                                ]
+                                company_params = [selected_company]
 
-                            if orgnr_col and selected_company_orgnr:
-                                company_filters.append(
-                                    sql.SQL("COALESCE({orgnr}::text, '') = %s").format(
-                                        orgnr=sql.Identifier(orgnr_col)
-                                    )
-                                )
-                                company_params.append(selected_company_orgnr)
+                            company_filters.append(year_scope_where)
+                            company_params.extend(year_scope_params)
 
                             if owner_filter and shareholder_col:
                                 owner_filter_where, owner_filter_params = _build_token_search_where(
@@ -836,40 +1046,65 @@ def aksjonaer_sok():
 
                             owners_query = sql.SQL(
                                 """
+                                WITH base AS (
                                 SELECT
                                     {shareholder} AS shareholder_name,
                                     {identifier} AS shareholder_identifier,
                                     {postal} AS postal_place,
                                     {country} AS country_code,
+                                    {share_class} AS aksjeklasse,
                                     {shares} AS shares_count,
                                     CASE
                                         WHEN {company_total} IS NULL
                                           OR {company_total} = 0
                                           OR {shares} IS NULL
                                         THEN NULL
-                                        ELSE ROUND(({shares}::numeric / {company_total}::numeric) * 100, 2)
+                                        ELSE ROUND(({shares}::numeric / {company_total}::numeric) * 100, 4)
                                     END AS ownership_pct,
-                                    {snapshot} AS snapshot_date
+                                    {snapshot} AS snapshot_date,
+                                    {aar} AS aar
                                 FROM {table}
                                 WHERE {where_clause}
-                                ORDER BY {snapshot} DESC NULLS LAST, {shares} DESC NULLS LAST
-                                LIMIT 500;
+                                ),
+                                ranked AS (
+                                    SELECT shareholder_name, shareholder_identifier, aksjeklasse,
+                                           ROW_NUMBER() OVER (
+                                               PARTITION BY aar ORDER BY shares_count DESC NULLS LAST
+                                           ) AS rn
+                                    FROM base
+                                ),
+                                topkeys AS (
+                                    -- Topp 500 i hvert år, og begge år hentes for disse
+                                    SELECT DISTINCT shareholder_name, shareholder_identifier, aksjeklasse FROM ranked WHERE rn <= 500
+                                )
+                                SELECT b.*
+                                FROM base b
+                                JOIN topkeys k ON k.shareholder_name = b.shareholder_name AND k.shareholder_identifier = b.shareholder_identifier AND k.aksjeklasse IS NOT DISTINCT FROM b.aksjeklasse;
                                 """
                             ).format(
                                 shareholder=sql.Identifier(shareholder_col),
-                                identifier=_qualified_column(identifier_col),
-                                postal=_qualified_column(postal_col),
-                                country=_qualified_column(country_col),
+                                identifier=identifier_expr,
+                                postal=postal_expr,
+                                country=country_expr,
+                                share_class=_qualified_column(share_class_col),
                                 shares=_qualified_column(shares_col, fallback_literal="NULL"),
                                 company_total=_qualified_column(company_total_col, fallback_literal="NULL"),
                                 snapshot=_qualified_column(snapshot_col),
+                                aar=aar_select,
                                 table=shareholder_table_ref,
                                 where_clause=sql.SQL(" AND ").join(company_filters),
                             )
 
                             cur.execute(owners_query, company_params)
                             owner_columns = [desc.name for desc in cur.description]
-                            owners = [dict(zip(owner_columns, row)) for row in cur.fetchall()]
+                            raw_owners = [dict(zip(owner_columns, row)) for row in cur.fetchall()]
+                            owners = _merge_years(
+                                raw_owners,
+                                ("shareholder_name", "shareholder_identifier", "aksjeklasse"),
+                                selected_year,
+                                previous_year,
+                            )
+                            owners_summary = _change_summary(owners, previous_year)
 
             except Exception as exc:
                 error = f"Klarte ikke hente aksjonærdata: {exc}"
@@ -890,6 +1125,11 @@ def aksjonaer_sok():
         company_filter=company_filter,
         owner_filter=owner_filter,
         person_totals=person_totals,
+        rows_summary=rows_summary,
+        owners_summary=owners_summary,
+        available_years=available_years,
+        selected_year=selected_year,
+        previous_year=previous_year,
         debug_info=debug_info,
         error=error,
     )

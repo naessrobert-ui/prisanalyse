@@ -14,7 +14,7 @@
     }
 
     .wrap {
-      max-width: 1100px;
+      max-width: 1320px;
       margin: 0 auto;
       padding: 32px 16px;
     }
@@ -96,10 +96,42 @@
     a {
       color: #111827;
     }
+
+    select.year {
+      flex: 0 0 110px;
+    }
+
+    .pos { color: #047857; }
+    .neg { color: #b91c1c; }
+
+    .badge {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 600;
+      background: #f3f4f6;
+      color: #374151;
+      white-space: nowrap;
+    }
+    .badge.ny, .badge.okt { background: #d1fae5; color: #065f46; }
+    .badge.ute, .badge.redusert { background: #fee2e2; color: #991b1b; }
+
+    .summary {
+      margin: 8px 0 0;
+    }
+
+    tr.ute td { color: #9ca3af; }
   </style>
 </head>
 
 <body>
+  {% macro num(v) %}{% if v is not none %}{{ "{:,}".format(v|int).replace(",", " ") }}{% endif %}{% endmacro %}
+  {% macro delta(v) %}{% if v is not none and v != 0 %}<span class="{{ 'pos' if v > 0 else 'neg' }}">{{ "{:+,}".format(v|int).replace(",", " ") }}</span>{% elif v == 0 %}0{% endif %}{% endmacro %}
+  {% macro pct(v) %}{% if v is not none %}{% set f = v|float %}{{ ("{:.4f}" if 0 < f < 0.01 else "{:.2f}").format(f).replace(".", ",") }} %{% endif %}{% endmacro %}
+  {% macro pp(v) %}{% if v is not none and v != 0 %}<span class="{{ 'pos' if v > 0 else 'neg' }}">{% set f = v|float %}{{ ("{:+.4f}" if -0.01 < f < 0.01 else "{:+.2f}").format(f).replace(".", ",") }} pp</span>{% endif %}{% endmacro %}
+  {% macro status(s) %}{% if s %}<span class="badge {{ {'Ny':'ny','Ute':'ute','Økt':'okt','Redusert':'redusert'}.get(s, '') }}">{{ s }}</span>{% endif %}{% endmacro %}
+  {% macro summary(s) %}{% if s and previous_year %}<p class="muted summary">Endring {{ previous_year }} → {{ selected_year }}: <strong>{{ s['Ny'] }}</strong> nye, <strong>{{ s['Ute'] }}</strong> ute, <strong>{{ s['Økt'] }}</strong> økt, <strong>{{ s['Redusert'] }}</strong> redusert, {{ s['Uendret'] }} uendret</p>{% endif %}{% endmacro %}
   <div class="wrap">
     <div class="card">
       <p><a href="/">← Til forsiden</a></p>
@@ -118,6 +150,22 @@
           <option value="company" {% if mode == "company" %}selected{% endif %}>Selskap</option>
           <option value="combined" {% if mode == "combined" %}selected{% endif %}>Kombinert</option>
         </select>
+        {% if available_years %}
+          <select name="aar" class="year" title="Velg år">
+            {% for y in available_years %}
+              <option value="{{ y }}" {% if y == selected_year %}selected{% endif %}>{{ y }}</option>
+            {% endfor %}
+          </select>
+        {% endif %}
+        {% if selected_person %}
+          <input type="hidden" name="person" value="{{ selected_person }}">
+          <input type="hidden" name="pid" value="{{ selected_identifier }}">
+          <input type="hidden" name="pplace" value="{{ selected_postal_place }}">
+        {% endif %}
+        {% if selected_company %}
+          <input type="hidden" name="company" value="{{ selected_company }}">
+          <input type="hidden" name="corgnr" value="{{ selected_company_orgnr }}">
+        {% endif %}
         <input
           type="search"
           name="q"
@@ -135,6 +183,7 @@
       {% if q and not error %}
         <p class="muted">
           Viser treff for: <strong>{{ q }}</strong>
+          {% if selected_year %} · Aksjonærregisteret per 31.12.{{ selected_year }}{% if previous_year %}, sammenlignet med {{ previous_year }}{% endif %}{% endif %}
         </p>
       {% endif %}
 
@@ -147,9 +196,11 @@
               <th>Fødselsår/orgnr</th>
               <th>Postnr/sted</th>
               <th>Landkode</th>
-              <th class="right">Antall selskaper</th>
-              <th class="right">Sum aksjer</th>
-              <th>Sist oppdatert</th>
+              {% if previous_year %}<th class="right">Selskaper {{ previous_year }}</th>{% endif %}
+              <th class="right">Selskaper{% if selected_year %} {{ selected_year }}{% endif %}</th>
+              {% if previous_year %}<th class="right">Sum aksjer {{ previous_year }}</th>{% endif %}
+              <th class="right">Sum aksjer{% if selected_year %} {{ selected_year }}{% endif %}</th>
+              {% if not selected_year %}<th>Sist oppdatert</th>{% endif %}
               <th>Handling</th>
             </tr>
           </thead>
@@ -160,15 +211,13 @@
                 <td>{{ person.shareholder_identifier or "" }}</td>
                 <td>{{ person.postal_place or "" }}</td>
                 <td>{{ person.country_code or "" }}</td>
+                {% if previous_year %}<td class="right">{{ person.company_count_prev or 0 }}</td>{% endif %}
                 <td class="right">{{ person.company_count or 0 }}</td>
-                <td class="right">
-                  {% if person.total_shares is not none %}
-                    {{ "{:,}".format(person.total_shares).replace(",", " ") }}
-                  {% endif %}
-                </td>
-                <td>{{ person.latest_snapshot_date }}</td>
+                {% if previous_year %}<td class="right">{{ num(person.total_shares_prev) }}</td>{% endif %}
+                <td class="right">{{ num(person.total_shares) }}</td>
+                {% if not selected_year %}<td>{{ person.latest_snapshot_date }}</td>{% endif %}
                 <td>
-                  <a href="{{ url_for('aksjonaer.aksjonaer_sok', q=q, mode=mode, person=person.shareholder_name, pid=person.shareholder_identifier or '', pplace=person.postal_place or '', company=selected_company, corgnr=selected_company_orgnr, debug='1' if debug_info.enabled else None) }}">
+                  <a href="{{ url_for('aksjonaer.aksjonaer_sok', q=q, mode=mode, person=person.shareholder_name, pid=person.shareholder_identifier or '', pplace=person.postal_place or '', company=selected_company, corgnr=selected_company_orgnr, aar=selected_year, debug='1' if debug_info.enabled else None) }}">
                     Se beholdning
                   </a>
                 </td>
@@ -187,9 +236,10 @@
             <tr>
               <th>Selskap</th>
               <th>Orgnr</th>
-              <th class="right">Antall eiere</th>
-              <th class="right">Sum aksjer</th>
-              <th>Sist oppdatert</th>
+              {% if previous_year %}<th class="right">Eiere {{ previous_year }}</th>{% endif %}
+              <th class="right">Eiere{% if selected_year %} {{ selected_year }}{% endif %}</th>
+              <th class="right">Sum aksjer{% if selected_year %} {{ selected_year }}{% endif %}</th>
+              {% if not selected_year %}<th>Sist oppdatert</th>{% endif %}
               <th>Handling</th>
             </tr>
           </thead>
@@ -198,15 +248,12 @@
               <tr>
                 <td>{{ company.selskap or "" }}</td>
                 <td>{{ company.orgnr or "" }}</td>
+                {% if previous_year %}<td class="right">{{ company.owner_count_prev or 0 }}</td>{% endif %}
                 <td class="right">{{ company.owner_count or 0 }}</td>
-                <td class="right">
-                  {% if company.total_shares is not none %}
-                    {{ "{:,}".format(company.total_shares).replace(",", " ") }}
-                  {% endif %}
-                </td>
-                <td>{{ company.latest_snapshot_date }}</td>
+                <td class="right">{{ num(company.total_shares) }}</td>
+                {% if not selected_year %}<td>{{ company.latest_snapshot_date }}</td>{% endif %}
                 <td>
-                  <a href="{{ url_for('aksjonaer.aksjonaer_sok', q=q, mode=mode, company=company.selskap or '', corgnr=company.orgnr or '', person=selected_person, pid=selected_identifier, pplace=selected_postal_place, debug='1' if debug_info.enabled else None) }}">
+                  <a href="{{ url_for('aksjonaer.aksjonaer_sok', q=q, mode=mode, company=company.selskap or '', corgnr=company.orgnr or '', person=selected_person, pid=selected_identifier, pplace=selected_postal_place, aar=selected_year, debug='1' if debug_info.enabled else None) }}">
                     Se eiere
                   </a>
                 </td>
@@ -246,39 +293,42 @@
             </strong>
           </p>
         {% endif %}
+        {{ summary(rows_summary) }}
         <table>
           <thead>
             <tr>
               <th>Selskap</th>
               <th>Orgnr</th>
               <th>Aksjeklasse</th>
-              <th class="right">Aksjer</th>
-              <th class="right">Eierandel</th>
+              {% if previous_year %}<th class="right">Aksjer {{ previous_year }}</th>{% endif %}
+              <th class="right">Aksjer{% if selected_year %} {{ selected_year }}{% endif %}</th>
+              {% if previous_year %}<th class="right">Endring</th>{% endif %}
+              {% if previous_year %}<th class="right">Eierandel {{ previous_year }}</th>{% endif %}
+              <th class="right">Eierandel{% if selected_year %} {{ selected_year }}{% endif %}</th>
+              {% if previous_year %}<th>Status</th>{% endif %}
               <th class="right">Selskap årsresultat</th>
               <th class="right">Selskap egenkapital</th>
               <th class="right">Andel årsresultat</th>
               <th class="right">Andel egenkapital</th>
-              <th>Regnskap orgnr</th>
-              <th>Regnskap orgnr-type</th>
-              <th>Dato</th>
+              {% if debug_info and debug_info.enabled %}
+                <th>Regnskap orgnr</th>
+                <th>Regnskap orgnr-type</th>
+              {% endif %}
+              {% if not selected_year %}<th>Dato</th>{% endif %}
             </tr>
           </thead>
           <tbody>
             {% for row in rows %}
-              <tr>
+              <tr class="{{ 'ute' if row.get('status') == 'Ute' else '' }}">
                 <td>{{ row.selskap }}</td>
                 <td>{{ row.orgnr }}</td>
                 <td>{{ row.aksjeklasse or "" }}</td>
-                <td class="right">
-                  {% if row.shares_count is not none %}
-                    {{ "{:,}".format(row.shares_count).replace(",", " ") }}
-                  {% endif %}
-                </td>
-                <td class="right">
-                  {% if row.ownership_pct is not none %}
-                    {{ row.ownership_pct }} %
-                  {% endif %}
-                </td>
+                {% if previous_year %}<td class="right">{{ num(row.get('shares_prev')) }}</td>{% endif %}
+                <td class="right">{{ num(row.shares_count) }}</td>
+                {% if previous_year %}<td class="right">{{ delta(row.get('shares_change')) }}</td>{% endif %}
+                {% if previous_year %}<td class="right">{{ pct(row.get('ownership_pct_prev')) }}</td>{% endif %}
+                <td class="right">{{ pct(row.ownership_pct) }}{% if previous_year %}<br>{{ pp(row.get('pct_change')) }}{% endif %}</td>
+                {% if previous_year %}<td>{{ status(row.get('status')) }}</td>{% endif %}
                 <td class="right">
                   {% if row.get('company_aarsresultat') is not none %}
                     {{ "{:,.0f}".format(row.get('company_aarsresultat')).replace(",", " ") }}
@@ -299,15 +349,17 @@
                     {{ "{:,.0f}".format(row.get('owner_equity_share')).replace(",", " ") }}
                   {% endif %}
                 </td>
-                <td>
-                  {% if row.get('regnskap_orgnr_raw') %}
-                    {{ row.get('regnskap_orgnr_raw') }}
-                  {% else %}
-                    Ikke treff
-                  {% endif %}
-                </td>
-                <td>{{ row.get('regnskap_orgnr_type') or '' }}</td>
-                <td>{{ row.snapshot_date }}</td>
+                {% if debug_info and debug_info.enabled %}
+                  <td>
+                    {% if row.get('regnskap_orgnr_raw') %}
+                      {{ row.get('regnskap_orgnr_raw') }}
+                    {% else %}
+                      Ikke treff
+                    {% endif %}
+                  </td>
+                  <td>{{ row.get('regnskap_orgnr_type') or '' }}</td>
+                {% endif %}
+                {% if not selected_year %}<td>{{ row.snapshot_date }}</td>{% endif %}
               </tr>
             {% endfor %}
           </tbody>
@@ -321,6 +373,7 @@
         {% if selected_company_orgnr %}
           <p class="muted">Orgnr: <strong>{{ selected_company_orgnr }}</strong></p>
         {% endif %}
+        {{ summary(owners_summary) }}
         <table>
           <thead>
             <tr>
@@ -328,29 +381,31 @@
               <th>Fødselsår/orgnr</th>
               <th>Postnr/sted</th>
               <th>Landkode</th>
-              <th class="right">Aksjer</th>
-              <th class="right">Eierandel</th>
-              <th>Dato</th>
+              <th>Aksjeklasse</th>
+              {% if previous_year %}<th class="right">Aksjer {{ previous_year }}</th>{% endif %}
+              <th class="right">Aksjer{% if selected_year %} {{ selected_year }}{% endif %}</th>
+              {% if previous_year %}<th class="right">Endring</th>{% endif %}
+              {% if previous_year %}<th class="right">Eierandel {{ previous_year }}</th>{% endif %}
+              <th class="right">Eierandel{% if selected_year %} {{ selected_year }}{% endif %}</th>
+              {% if previous_year %}<th>Status</th>{% endif %}
+              {% if not selected_year %}<th>Dato</th>{% endif %}
             </tr>
           </thead>
           <tbody>
             {% for owner in owners %}
-              <tr>
+              <tr class="{{ 'ute' if owner.get('status') == 'Ute' else '' }}">
                 <td>{{ owner.shareholder_name }}</td>
                 <td>{{ owner.shareholder_identifier or "" }}</td>
                 <td>{{ owner.postal_place or "" }}</td>
                 <td>{{ owner.country_code or "" }}</td>
-                <td class="right">
-                  {% if owner.shares_count is not none %}
-                    {{ "{:,}".format(owner.shares_count).replace(",", " ") }}
-                  {% endif %}
-                </td>
-                <td class="right">
-                  {% if owner.ownership_pct is not none %}
-                    {{ owner.ownership_pct }} %
-                  {% endif %}
-                </td>
-                <td>{{ owner.snapshot_date }}</td>
+                <td>{{ owner.get('aksjeklasse') or "" }}</td>
+                {% if previous_year %}<td class="right">{{ num(owner.get('shares_prev')) }}</td>{% endif %}
+                <td class="right">{{ num(owner.shares_count) }}</td>
+                {% if previous_year %}<td class="right">{{ delta(owner.get('shares_change')) }}</td>{% endif %}
+                {% if previous_year %}<td class="right">{{ pct(owner.get('ownership_pct_prev')) }}</td>{% endif %}
+                <td class="right">{{ pct(owner.ownership_pct) }}{% if previous_year %}<br>{{ pp(owner.get('pct_change')) }}{% endif %}</td>
+                {% if previous_year %}<td>{{ status(owner.get('status')) }}</td>{% endif %}
+                {% if not selected_year %}<td>{{ owner.snapshot_date }}</td>{% endif %}
               </tr>
             {% endfor %}
           </tbody>
