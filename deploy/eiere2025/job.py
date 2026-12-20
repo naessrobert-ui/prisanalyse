@@ -177,8 +177,8 @@ def activate():
         i=html.index(first)
         end='\n};\n})();\n'
         j=html.index(end,i)+len(end)
-        if (html[i:j]!=js and hashlib.sha256(html[i:j].encode()).hexdigest()!='450eeeb84a100d155664cd643bb2544355ed97866e7b1c317bf5e1ade4e9a916'
-            or mod.read_bytes()!=(ROOT/'api.py').read_bytes() and hashlib.sha256(mod.read_bytes()).hexdigest()!='1ce171a9ee0a409998c97369c0816151a422bfe1a11e609c10654de2d422bbb8'):
+        if (html[i:j]!=js and hashlib.sha256(html[i:j].encode()).hexdigest() not in ('450eeeb84a100d155664cd643bb2544355ed97866e7b1c317bf5e1ade4e9a916','d6609e2e3bba817194b489c04f494285fa3bc0dc2a1396ee8a8c075c9646cf5f')
+            or mod.read_bytes()!=(ROOT/'api.py').read_bytes() and hashlib.sha256(mod.read_bytes()).hexdigest() not in ('1ce171a9ee0a409998c97369c0816151a422bfe1a11e609c10654de2d422bbb8','52a5403db74ec09fa70f0cb03f0736f0166becbec26b42bed9d46ba872d164e3')):
             raise RuntimeError('Lokale endringer i Norges eiere. Avbryter.')
         html=html[:i]+js+html[j:]
     else:

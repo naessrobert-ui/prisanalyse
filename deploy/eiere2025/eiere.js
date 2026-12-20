@@ -6,6 +6,25 @@ document.getElementById("sok").parentElement.before(start);
 const label={val:"Aksjeverdi 1 år",val3:"Aksjeverdi 3 år",profit:"Resultatandel",equity:"Bokført EK",sales:"Omsetningsandel",ebit:"Driftsresultat",avg3:"Snittresultat 3 år",gain:"Merverdi",scenario:"Formue + merverdi",wageplus:"Est. lønn + resultat",divs:"Utbytteandel"};
 const fmt=new Intl.NumberFormat("nb-NO",{maximumFractionDigits:0}),kr=x=>x==null?"–":fmt.format(x);
 const pct=x=>x==null?"–":Number(x).toLocaleString("nb-NO",{style:"percent",maximumFractionDigits:4});
+const accounts=[
+ ["sales","Omsetning"],["ebit","Driftsresultat"],["margin","Driftsmargin"],
+ ["profit","Årsresultat"],["equity","Bokført EK"],["divs","Utbytte"],
+ ["avg3","Snittresultat 2023–25"],["val","Modellverdi 1 år"],["val3","Modellverdi 3 år"]
+];
+const margin=new Intl.NumberFormat("nb-NO",{style:"percent",maximumFractionDigits:1});
+function companyTable(rows){
+ const head=accounts.map(([,name])=>'<th scope="col">'+name+'</th>').join('');
+ const body=rows.map(x=>{
+   const info=[esc(x.org),x.owns_other?'Eier aksjer i andre selskap':'',x.classes>1?'Flere klasser':'',x.enhetsjustert?'Enhetsjustert':''].filter(Boolean).join(' · ');
+   const cells=accounts.map(([k])=>{
+     if(k==='margin')return '<td>'+(x.margin==null?'–':margin.format(x.margin))+'</td>';
+     return '<td>'+kr(x['company_'+k])+'<small>'+kr(x[k])+'</small></td>';
+   }).join('');
+   return '<tr><td><b>'+esc(x.title||x.org)+'</b><small>'+info+'</small></td>'+
+     '<td>Hele selskapet<small>Eierandel '+pct(x.share)+'</small></td>'+cells+'</tr>';
+ }).join('');
+ return '<table class="n25accounts"><thead><tr><th scope="col">Selskap</th><th scope="col">Grunnlag</th>'+head+'</tr></thead><tbody>'+body+'</tbody></table>';
+}
 start.onclick=()=>{
  const d=document.createElement("dialog");
  d.id="norge25";document.body.append(d);
@@ -20,6 +39,10 @@ start.onclick=()=>{
  #norge25 th{position:sticky;top:0;background:#20394f;z-index:2}
  #norge25 td:first-child,#norge25 th:first-child{text-align:left;position:sticky;left:0;background:#182e42}
  #norge25 th:first-child{z-index:3}#norge25 small{display:block;color:#a8bed1}
+ #norge25 .n25accounts td{vertical-align:top;line-height:1.5}
+ #norge25 .n25accounts td:first-child{white-space:normal;min-width:145px;max-width:240px;overflow-wrap:anywhere}
+ #norge25 .n25accounts small{font-size:13px;color:#9bdfd2}
+ #norge25 .n25accounts td:first-child small{color:#a8bed1}
  #norge25 section{overflow:auto;max-height:52vh;margin:10px 0}
  #norge25 .n25bar{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
  #norge25 .n25part{color:#ffce7d}#norge25 summary{cursor:pointer}
@@ -33,7 +56,8 @@ start.onclick=()=>{
  <label><input type="checkbox" data-no> Landkode NO</label>
  <label><input type="checkbox" data-tax> Med skattetreff</label></div>
  <p>Geografi følger eierens registrerte norske postnummer. Et postnummer kan dekke flere kommuner. Uten geografisk filter vises også eiere uten kjent kommune.</p>
- <p data-message aria-live="polite"></p><section></section>
+ <p data-message aria-live="polite"></p>
+ <p data-guide hidden>Regnskap 2025 i kroner. Øverst ser du hele selskapet. <span style="color:#9bdfd2">Under ser du eierens andel av beløpene.</span> Driftsmarginen gjelder hele selskapet. Selskapene er sortert etter eierens ettårige modellverdi.</p><section></section>
  <div class="n25bar"><button data-back hidden>Tilbake til listen</button><button data-prev>Forrige</button><button data-next>Neste</button></div>
  <p>Beløp i kroner. Gult viser delsummer. Strek betyr manglende grunnlag. Rangeringen gjelder registrerte direkte aksjeposter. Den viser ikke samlet privat formue.</p>
  <details><summary>Metode, dekning og usikkerhet</summary><p>Personkandidater er gruppert på navn, fødselsår, poststed og land. Navnelike personer kan bli slått sammen. Ulike adresser kan dele én person. Skattetreff er mulige koblinger mot VG og BA ved entydig navn og fødselsår, med postnummerkontroll når tilgjengelig. Skattebeløp endrer aldri eierpostene.</p>
@@ -55,6 +79,7 @@ start.onclick=()=>{
  d.onclose=()=>{clearTimeout(timer);d.remove()};get('[data-close]').onclick=()=>d.close();
  async function draw(){
    const nr=++seq,key=get('[data-key]').value;
+   get("[data-guide]").hidden=!person;
    msg.textContent="Henter data …";next.disabled=prev.disabled=true;out.replaceChildren();
    try{
     const r=await fetch('/skatt/api/norges-eiere-2025',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({areas:!geo,county:county.value,town:town.value,page,sort:key,term:get('input').value,minimum:Number(get('[data-min]').value),partial:get('[data-part]').checked,no:get('[data-no]').checked,tax:get('[data-tax]').checked,id:person?.id,version})});
@@ -63,10 +88,18 @@ start.onclick=()=>{
     if(!geo&&a.areas){geo=a.areas;fill(county,Object.entries(geo.counties));towns()}
     get('[data-stats]').textContent='Hele registeret · '+kr(s.persons)+' personkandidater · '+kr(s.companies)+' selskaper · '+kr(s.majority)+' med minst 50 % · '+kr(s.complete)+' med full ettårsverdi · '+kr(s.skatt)+' mulige skattetreff';
     get('[data-details]').textContent='Oppdatert '+version.slice(0,16)+' · '+kr(s.via)+' eier via selskap med egne aksjeposter · '+kr(s.ambiguous)+' med flere stedstreff · '+kr(s.partial)+' med delvis verdsettelse · '+kr(s.three_years)+' med treårsverdi · '+kr(s.covered)+' selskaper med ettårsverdi.';
-    const keys=person?['val','val3','profit','equity','sales','ebit']:[key,...Object.keys(label).filter(k=>k!==key)];
-    const cells=(x,k)=>{const n=x['n_'+({scenario:'gain',wageplus:'profit'}[k]||k)];
-      return '<td class="'+(n!=null&&+n<+x.posts?'n25part':'')+'">'+kr(x[k])+(n==null?'':'<small>'+n+'/'+x.posts+'</small>')+'</td>'};
-    out.innerHTML='<table><thead><tr><th>'+(person?'Selskap':'Eierkandidat')+'</th><th>'+(person?'Eierandel':'Største andel')+'</th>'+keys.map(k=>'<th>'+label[k]+'</th>').join('')+(person?'':'<th>Nettoinntekt</th><th>Est. lønn</th><th>Nettoformue</th><th>Skattetreff</th>')+'</tr></thead><tbody>'+a.rows.map((x,i)=>'<tr><td>'+(person?esc(x.title||x.org)+'<small>'+esc(x.org)+(x.owns_other?' · Eier aksjer i andre selskap':'')+(x.classes>1?' · Flere klasser':'')+'</small>':'<button data-row="'+i+'">'+esc(x.n)+'</button><small>'+esc(x.ident)+' · '+esc(x.place)+' '+esc(x.country)+(x.locations>1?' · Flere steder':'')+'</small>')+'</td><td>'+pct(person?x.share:x.biggest)+'</td>'+keys.map(k=>cells(x,k)).join('')+(person?'':'<td>'+kr(x.income)+'</td><td>'+kr(x.wage)+'</td><td>'+kr(x.wealth)+'</td><td>'+esc(x.taxmatch||'–')+'</td>')+'</tr>').join('')+'</tbody></table>';
+    if(person){
+      out.innerHTML=companyTable(a.rows);
+    }else{
+      const keys=[key,...Object.keys(label).filter(k=>k!==key)];
+      const cells=(x,k)=>{const n=x['n_'+({scenario:'gain',wageplus:'profit'}[k]||k)];
+        return '<td class="'+(n!=null&&+n<+x.posts?'n25part':'')+'">'+kr(x[k])+(n==null?'':'<small>'+n+'/'+x.posts+'</small>')+'</td>'};
+      out.innerHTML='<table><thead><tr><th>Eierkandidat</th><th>Største andel</th>'+keys.map(k=>'<th>'+label[k]+'</th>').join('')+
+        '<th>Nettoinntekt</th><th>Est. lønn</th><th>Nettoformue</th><th>Skattetreff</th></tr></thead><tbody>'+
+        a.rows.map((x,i)=>'<tr><td><button data-row="'+i+'">'+esc(x.n)+'</button><small>'+esc(x.ident)+' · '+esc(x.place)+' '+esc(x.country)+
+        (x.locations>1?' · Flere steder':'')+'</small></td><td>'+pct(x.biggest)+'</td>'+keys.map(k=>cells(x,k)).join('')+
+        '<td>'+kr(x.income)+'</td><td>'+kr(x.wage)+'</td><td>'+kr(x.wealth)+'</td><td>'+esc(x.taxmatch||'–')+'</td></tr>').join('')+'</tbody></table>';
+    }
     msg.textContent=(person?person.n+' · '+person.posts+' selskaper':label[key]+' · høyest først'+(town.value?' · '+geo.towns[town.value]:county.value?' · '+geo.counties[county.value]:''))+' · Side '+(page+1)+(a.rows.length?'':' · Ingen treff');
     prev.disabled=!page;next.disabled=!a.more;out.scrollTop=out.scrollLeft=0;
     out.querySelectorAll('[data-row]').forEach(b=>b.onclick=()=>{saved=page;page=0;person=a.rows[+b.dataset.row];bar.style.display='none';back.hidden=false;draw()});

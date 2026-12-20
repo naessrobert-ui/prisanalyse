@@ -52,7 +52,13 @@ def register(bp):
                 rows=c.execute("""SELECT p.title,p.org,p.share,p.classes,p.lines,p.owns_other,
                     round(p.share*v.profit) profit,round(p.share*v.sales) sales,
                     round(p.share*v.ebit) ebit,round(p.share*v.equity) equity,
-                    round(p.share*v.val) val,round(p.share*v.val3) val3
+                    round(p.share*v.val) val,round(p.share*v.val3) val3,
+                    round(p.share*v.divs) divs,round(p.share*v.avg3) avg3,
+                    round(v.sales) company_sales,round(v.ebit) company_ebit,
+                    round(v.profit) company_profit,round(v.equity) company_equity,
+                    round(v.divs) company_divs,round(v.avg3) company_avg3,
+                    round(v.val) company_val,round(v.val3) company_val3,
+                    v.ebit/nullif(v.sales,0) margin,v.enhetsjustert
                     FROM eierskap.poster_2025 p LEFT JOIN eierskap.selskapsverdi_2025 v USING(org)
                     WHERE p.id=%s ORDER BY val DESC NULLS LAST,p.org LIMIT 51 OFFSET %s""",(detail,page*50)).fetchall()
             else:
