@@ -1,0 +1,16 @@
+.yrkeknapp,.yrkeboks button{cursor:pointer;border:1px solid var(--line);border-radius:8px;background:#183453;color:#eaf4ff;padding:8px 12px;font:inherit}
+.yrkeknapp:hover,.yrkeboks button:hover{background:#265384}
+.yrkeboks button:disabled{opacity:.42;cursor:default}
+.yrkevalg,.yrkesider{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:12px 0}
+.yrkevalg input{min-width:0;flex:1 1 225px}
+.yrkerutenett{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(215px,100%),1fr));gap:8px}
+.yrkerutenett button{display:flex;justify-content:space-between;gap:6px;text-align:left}
+.yrkerutenett b,.yrkeboks .yrkelink{color:#8ec9ff}
+.yrkeboks td:first-child,.yrkeboks td:nth-child(3){text-align:left;white-space:normal;min-width:145px;max-width:240px}
+.yrkeboks td small{display:block;color:#adbed1}
+.yrkeboks th button,.yrkeboks .yrkelink{border:0;background:transparent;text-align:left;padding:3px 0}
+.yrkeboks th{position:sticky;top:0;background:#17283c;z-index:1}
+.yrkeboks .tile .v{font-size:clamp(13px,2vw,19px);font-variant-numeric:tabular-nums}
+.yrkeboks input[hidden]{display:none}
+.yrkesider{justify-content:space-between}
+@media(max-width:600px){.yrkeboks .tiles{grid-template-columns:1fr}.yrkeboks .tile{display:flex;justify-content:space-between;align-items:center}.sok .sok-treff{width:min(90vw,420px);right:auto;left:0}}
