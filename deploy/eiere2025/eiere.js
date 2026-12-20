@@ -1,0 +1,65 @@
+;(()=>{
+const start=document.createElement("button");
+start.type="button";start.textContent="Norges eiere 2025";
+start.style.cssText="background:#086758;color:white;padding:8px 12px;border:0;border-radius:6px;cursor:pointer";
+document.getElementById("sok").parentElement.before(start);
+const label={val:"Aksjeverdi 1 år",val3:"Aksjeverdi 3 år",profit:"Resultatandel",equity:"Bokført EK",sales:"Omsetningsandel",ebit:"Driftsresultat",avg3:"Snittresultat 3 år",gain:"Merverdi",scenario:"Formue + merverdi",wageplus:"Est. lønn + resultat",divs:"Utbytteandel"};
+const fmt=new Intl.NumberFormat("nb-NO",{maximumFractionDigits:0}),kr=x=>x==null?"–":fmt.format(x);
+const pct=x=>x==null?"–":Number(x).toLocaleString("nb-NO",{style:"percent",maximumFractionDigits:4});
+start.onclick=()=>{
+ const d=document.createElement("dialog");
+ d.id="norge25";document.body.append(d);
+ d.innerHTML=`<style>
+ #norge25{color:#edf6ff;background:#102031;width:96vw;max-width:1580px;max-height:92vh;border:1px solid #42617b;border-radius:15px;padding:20px;font-size:14px}
+ #norge25::backdrop{background:#020910d9}
+ #norge25 button,#norge25 select,#norge25 input{background:#203d54;color:white;border:1px solid #54738a;border-radius:6px;padding:8px;font:inherit;cursor:pointer}
+ #norge25 input[type=search]{cursor:text;max-width:100%}
+ #norge25 h2{margin:0 0 8px}#norge25 p{font-size:13px;color:#c1d5e6;line-height:1.5}#norge25 button:disabled{opacity:.4}
+ #norge25 table{width:100%;white-space:nowrap;color:inherit;border-collapse:separate;border-spacing:0;font-variant-numeric:tabular-nums}
+ #norge25 th,#norge25 td{text-align:right;padding:9px;border-bottom:1px solid #2b445a}
+ #norge25 th{position:sticky;top:0;background:#20394f;z-index:2}
+ #norge25 td:first-child,#norge25 th:first-child{text-align:left;position:sticky;left:0;background:#182e42}
+ #norge25 th:first-child{z-index:3}#norge25 small{display:block;color:#a8bed1}
+ #norge25 section{overflow:auto;max-height:52vh;margin:10px 0}
+ #norge25 .n25bar{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+ #norge25 .n25part{color:#ffce7d}#norge25 summary{cursor:pointer}
+ </style><button style="float:right" data-close>Lukk</button><h2>Norges eiere · 2025</h2><p data-stats></p>
+ <div class="n25bar"><input type="search" placeholder="Navn, poststed eller fødselsår" aria-label="Søk etter eier">
+ <select aria-label="Sorter etter" data-key>${Object.entries(label).map(([k,v])=>'<option value="'+k+'">'+v+'</option>').join('')}</select>
+ <select aria-label="Minste eierandel i ett selskap" data-min>${[0,5,20,50,100].map(x=>'<option value="'+x+'">'+(x?'Minst '+x+' % i ett selskap':'Alle eierandeler')+'</option>').join('')}</select>
+ <label><input type="checkbox" data-part> Vis også delsummer</label>
+ <label><input type="checkbox" data-no> Landkode NO</label>
+ <label><input type="checkbox" data-tax> Med skattetreff</label></div>
+ <p data-message aria-live="polite"></p><section></section>
+ <div class="n25bar"><button data-back hidden>Tilbake til listen</button><button data-prev>Forrige</button><button data-next>Neste</button></div>
+ <p>Beløp i kroner. Gult viser delsummer. Strek betyr manglende grunnlag. Rangeringen gjelder registrerte direkte aksjeposter. Den viser ikke samlet privat formue.</p>
+ <details><summary>Metode, dekning og usikkerhet</summary><p>Personkandidater er gruppert på navn, fødselsår, poststed og land. Navnelike personer kan bli slått sammen. Ulike adresser kan dele én person. Skattetreff er mulige koblinger mot VG og BA ved entydig navn og fødselsår, med postnummerkontroll når tilgjengelig. Skattebeløp endrer aldri eierpostene.</p>
+ <p>Hvert selskap verdsettes til høyeste av null, bokført egenkapital og ti ganger årsresultatet. Alternativet bruker snittet av tre hele år 2023–2025. 2025-andeler brukes for alle år. Merverdi måles over positiv bokført egenkapital per selskap. Justert formue er et scenario fordi aksjenes skatteverdi er ukjent. Lønn er et estimat. Resultat og utbytteandel er ikke dokumentert personlig utbetaling.</p>
+ <p>Aksjeantall brukes ved felles nevner, uten korreksjon for særrettigheter. Tvetydige og dupliserte poster holdes utenfor beløpene. Selskap som selv eier aksjer er markert uten å legge til datterselskapenes resultater. Regnskap fra 2025 suppleres fra siste regnskap med samme år. Første kolonne med beløp styrer rangeringen. Dekning vises for hvert mål.</p><p data-details></p></details>`;
+ const get=q=>d.querySelector(q),out=get('section'),msg=get('[data-message]'),back=get('[data-back]'),next=get('[data-next]'),prev=get('[data-prev]'),bar=get('.n25bar');
+ let page=0,saved=0,person=null,version,seq=0,timer;
+ d.onclose=()=>{clearTimeout(timer);d.remove()};get('[data-close]').onclick=()=>d.close();
+ async function draw(){
+   const nr=++seq,key=get('[data-key]').value;
+   msg.textContent="Henter data …";next.disabled=prev.disabled=true;out.replaceChildren();
+   try{
+    const r=await fetch('/skatt/api/norges-eiere-2025',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({page,sort:key,term:get('input').value,minimum:Number(get('[data-min]').value),partial:get('[data-part]').checked,no:get('[data-no]').checked,tax:get('[data-tax]').checked,id:person?.id,version})});
+    if(!r.ok)throw Error(r.status===409?'Registeret ble oppdatert. Gå tilbake til listen.':'Kunne ikke lese registeret. Prøv igjen.');
+    const a=await r.json();if(nr!==seq)return;version=a.version;const s=a.stats;
+    get('[data-stats]').textContent=kr(s.persons)+' personkandidater · '+kr(s.companies)+' selskaper · '+kr(s.majority)+' med minst 50 % · '+kr(s.complete)+' med full ettårsverdi · '+kr(s.skatt)+' mulige skattetreff';
+    get('[data-details]').textContent='Oppdatert '+version.slice(0,16)+' · '+kr(s.via)+' eier via selskap med egne aksjeposter · '+kr(s.ambiguous)+' med flere stedstreff · '+kr(s.partial)+' med delvis verdsettelse · '+kr(s.three_years)+' med treårsverdi · '+kr(s.covered)+' selskaper med ettårsverdi.';
+    const keys=person?['val','val3','profit','equity','sales','ebit']:[key,...Object.keys(label).filter(k=>k!==key)];
+    const cells=(x,k)=>{const n=x['n_'+({scenario:'gain',wageplus:'profit'}[k]||k)];
+      return '<td class="'+(n!=null&&+n<+x.posts?'n25part':'')+'">'+kr(x[k])+(n==null?'':'<small>'+n+'/'+x.posts+'</small>')+'</td>'};
+    out.innerHTML='<table><thead><tr><th>'+(person?'Selskap':'Eierkandidat')+'</th><th>'+(person?'Eierandel':'Største andel')+'</th>'+keys.map(k=>'<th>'+label[k]+'</th>').join('')+(person?'':'<th>Nettoinntekt</th><th>Est. lønn</th><th>Nettoformue</th><th>Skattetreff</th>')+'</tr></thead><tbody>'+a.rows.map((x,i)=>'<tr><td>'+(person?esc(x.title||x.org)+'<small>'+esc(x.org)+(x.owns_other?' · Eier aksjer i andre selskap':'')+(x.classes>1?' · Flere klasser':'')+'</small>':'<button data-row="'+i+'">'+esc(x.n)+'</button><small>'+esc(x.ident)+' · '+esc(x.place)+' '+esc(x.country)+(x.locations>1?' · Flere steder':'')+'</small>')+'</td><td>'+pct(person?x.share:x.biggest)+'</td>'+keys.map(k=>cells(x,k)).join('')+(person?'':'<td>'+kr(x.income)+'</td><td>'+kr(x.wage)+'</td><td>'+kr(x.wealth)+'</td><td>'+esc(x.taxmatch||'–')+'</td>')+'</tr>').join('')+'</tbody></table>';
+    msg.textContent=(person?person.n+' · '+person.posts+' selskaper':label[key]+' · høyest først')+' · Side '+(page+1)+(a.rows.length?'':' · Ingen treff');
+    prev.disabled=!page;next.disabled=!a.more;out.scrollTop=out.scrollLeft=0;
+    out.querySelectorAll('[data-row]').forEach(b=>b.onclick=()=>{saved=page;page=0;person=a.rows[+b.dataset.row];bar.style.display='none';back.hidden=false;draw()});
+   }catch(err){if(nr===seq)msg.textContent=err.message}
+ }
+ back.onclick=()=>{person=null;page=saved;back.hidden=true;bar.style.display='';draw()};
+ prev.onclick=()=>{page--;draw()};next.onclick=()=>{page++;draw()};
+ bar.oninput=()=>{clearTimeout(timer);seq++;out.replaceChildren();prev.disabled=next.disabled=true;page=0;timer=setTimeout(draw,240)};
+ d.showModal();draw();
+};
+})();

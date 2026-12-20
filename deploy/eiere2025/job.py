@@ -1,0 +1,192 @@
+"""Bygg 2025-registeret i lokal PostgreSQL i én transaksjon."""
+import sys,os,json,subprocess as sp,secrets,tempfile,time
+from pathlib import Path
+ROOT=Path(__file__).resolve().parent
+STATE=Path.home()/'.local/state/norges-eiere-2025'
+KEY=STATE/'jobb.key'
+ROLE='eierjobb_2025'
+WEB='prisanalyse-pi-test.service'
+def ctl(*args):
+    sp.run(['systemctl','--user',*args],check=True)
+def put(p,b):
+    with tempfile.NamedTemporaryFile(dir=p.parent,delete=False) as tmp:tmp.write(b)
+    os.chmod(tmp.name,p.stat().st_mode&0o777 if p.exists() else 0o600)
+    os.replace(tmp.name,p)
+def setup():
+    if KEY.exists():return
+    key=secrets.token_hex(32)
+    # Kun den lokale jobben får skriverett i det nye skjemaet.
+    sql=f"""
+BEGIN;
+SET LOCAL password_encryption='scram-sha-256';
+CREATE ROLE {ROLE} LOGIN PASSWORD '{key}' CONNECTION LIMIT 2;
+CREATE SCHEMA eierskap AUTHORIZATION {ROLE};
+REVOKE ALL ON SCHEMA eierskap FROM PUBLIC;
+GRANT USAGE ON SCHEMA public,skatt,regnskap_v2 TO {ROLE};
+GRANT SELECT ON public.shareholder_orgnr_import,public.regnskap_siste,
+regnskap_v2.entydige,skatt.skatt_vg,skatt.skatt_ba TO {ROLE};
+GRANT TEMP,CONNECT ON DATABASE regnskap TO {ROLE};
+GRANT USAGE ON SCHEMA eierskap TO prisanalyse_web;
+COMMIT;
+"""
+    sp.run(['sudo','-v'],check=True)
+    # Oppbevar nøkkelen før transaksjonen i tilfelle forbindelsen brytes etter COMMIT.
+    pending=STATE/'jobb.pending'
+    if pending.exists():
+        raise SystemExit('Uavklart tidligere oppsett. Kontroller jobbrollen før nytt forsøk.')
+    put(pending,key.encode())
+    result=sp.run(['sudo','-n','-u','postgres','psql','-Xq','-v','ON_ERROR_STOP=1','-d','regnskap'],input=sql,text=True,stderr=sp.PIPE)
+    if result.returncode:
+        if result.returncode==3:pending.unlink()
+        raise SystemExit(result.stderr.replace(key,'[skjult]'))
+    os.replace(pending,KEY)
+def metrics():
+    expr={k:'v.'+k for k in 'equity profit sales ebit divs avg3 val val3'.split()}
+    expr['gain']='(v.val-greatest(0,v.equity))'
+    return ',\n'.join(f'round(sum(o.share*{v})) AS {k}, count(o.share*{v}) AS n_{k}' for k,v in expr.items())
+def build(rebuild=False):
+    import psycopg
+    from psycopg.rows import dict_row
+    with psycopg.connect(dbname='regnskap',host='127.0.0.1',user=ROLE,password=KEY.read_text().strip(),row_factory=dict_row,connect_timeout=8) as c:
+        def one(sql):return c.execute(sql).fetchone()
+        def exists(table):return one("SELECT to_regclass('eierskap."+table+"') IS NOT NULL AS ok")['ok']
+        def script(filename):
+            for q in (ROOT/filename).read_text().replace('METRICS',metrics()).split(';'):
+                if q.strip():c.execute(q)
+        c.execute("SET LOCAL search_path=pg_catalog,pg_temp")
+        c.execute("SET LOCAL work_mem='32MB'")
+        c.execute("SET LOCAL max_parallel_workers_per_gather=1")
+        c.execute("SET LOCAL lock_timeout='10s'")
+        c.execute("SET LOCAL statement_timeout='75min'")
+        if not one('SELECT pg_try_advisory_xact_lock(2025123102) AS ok')['ok']:raise RuntimeError('Jobben kjører')
+        prev=one('SELECT * FROM eierskap.status_2025') if exists('status_2025') else None
+        if rebuild or not exists('kilde_2025'):
+            print('Beregner direkte eierandeler',flush=True)
+            for t in ('kilde_2025','poster_2025','person_2025'):
+                if exists(t):c.execute('DROP TABLE eierskap.'+t)
+            script('base.sql')
+        k=one('SELECT * FROM eierskap.kilde_2025')
+        if k['nrows']!=one('SELECT count(*) AS n FROM public.shareholder_orgnr_import WHERE aar=2025')['n']:
+            raise RuntimeError('Aksjonærgrunnlaget er endret. Kjør full oppdatering.')
+        print('Rader i aksjonærregisteret',k['nrows'],flush=True)
+        print('Beregner selskapsverdier og kobler skatt',flush=True)
+        script('financial.sql')
+        script('totals.sql')
+        stats=one('SELECT * FROM eierskap.ny_status')
+        print('Kontroll',json.dumps(stats,default=str),flush=True)
+        if min(stats[x] for x in ['persons','companies','complete','earnings','majority'])<1:raise RuntimeError('Ufullstendig grunnlag')
+        if prev and any(stats[x]<prev[x]*0.8 for x in ['persons','complete','earnings','companies']):
+            raise RuntimeError('Dekningen falt mer enn 20 prosent. Beholder forrige versjon.')
+        if one('SELECT EXISTS(SELECT FROM eierskap.ny_personsum WHERE val<0 OR val3<0 OR gain<0 OR biggest>1 OR n_val>posts) AS bad')['bad']:
+            raise RuntimeError('Ugyldige verdier')
+        if not stats['known_positions'] or stats['known_positions'] < stats['positions']*0.5:
+            raise RuntimeError('Kontroller nevnerne i aksjeregisteret før publisering.')
+        if one('SELECT EXISTS(SELECT FROM eierskap.poster_2025 WHERE share IS NOT NULL GROUP BY org HAVING sum(share)>1.000001) AS bad')['bad']:
+            raise RuntimeError('Summert eierandel overstiger 100 prosent.')
+        for key in 'val profit equity sales ebit val3 gain scenario wageplus avg3 divs'.split():
+            c.execute(f'CREATE INDEX ON eierskap.ny_personsum ({key} DESC NULLS LAST,id)')
+        c.execute('ANALYZE eierskap.ny_personsum')
+        for a,b in [('ny_verdi','selskapsverdi_2025'),('ny_personsum','person_arsdata_2025'),('ny_status','status_2025')]:
+            if exists(b):c.execute('DROP TABLE eierskap.'+b)
+            c.execute(f'ALTER TABLE eierskap.{a} RENAME TO {b}')
+            c.execute(f'GRANT SELECT ON eierskap.{b} TO prisanalyse_web')
+        c.execute('GRANT SELECT ON eierskap.poster_2025 TO prisanalyse_web')
+    print('Registeret er oppdatert')
+    for label,key in [('Personkandidater','persons'),('Minst 50 prosent','majority'),('Heleide selskaper, antall eiere','sole'),('Eier selskap med andre aksjeposter','via'),('Selskaper med verdi','covered'),('Selskaper totalt','companies'),('Full verdidekning','complete'),('Delvis verdidekning','partial'),('Mulige skattetreff','skatt')]:
+        print(label,stats[key])
+def activate():
+    from jinja2 import Environment
+    site=Path.cwd()
+    mod=site/'norges_eiere_2025.py'
+    route=site/'skatt_routes.py'
+    tpl=site/'templates/skatt.html'
+    code=route.read_text()
+    html=tpl.read_text()
+    if 'register_norges_eiere_2025' in code:
+        if not mod.exists() or 'Norges eiere 2025' not in html:raise RuntimeError('Ufullstendig installasjon')
+        return
+    anchor='  let sokNr = 0;'
+    if mod.exists() or html.count(anchor)!=1 or 'register_eiertall' not in code or 'function esc(' not in html:
+        raise RuntimeError('Annen skatteversjon. Registeret er klart, selve nettet er uendret.')
+    code+='\nfrom norges_eiere_2025 import register as register_norges_eiere_2025\nregister_norges_eiere_2025(skatt_bp)\n'
+    html=html.replace(anchor,anchor+'\n'+(ROOT/'eiere.js').read_text())
+    Environment().parse(html)
+    compile(code,str(route),'exec')
+    files={mod:(ROOT/'api.py').read_bytes(),route:code.encode(),tpl:html.encode()}
+    backup=Path(tempfile.mkdtemp(prefix='backup-',dir=STATE))
+    old={p:p.read_bytes() if p.exists() else None for p in files}
+    for p,v in old.items():
+        if v is not None:(backup/p.name).write_bytes(v)
+    print('Sikkerhetskopi',backup,flush=True)
+    def status(api=False):
+        return sp.run(['curl','--max-time','4','-s','-o','/dev/null','-w','%{http_code}']+
+            (['-H','Content-Type: application/json','-d','{}'] if api else [])+
+            ['http://127.0.0.1:8800/skatt/'+('api/norges-eiere-2025' if api else '')],capture_output=True).stdout
+    denied=(b'302',b'303',b'401',b'403',b'307',b'308')
+    if status() not in denied:raise RuntimeError('Kunne ikke verifisere tilgangskontroll før installasjon')
+    try:
+        for p,v in files.items():put(p,v)
+        sp.run([sys.executable,'-c','import skatt_routes; from flask import Flask; a=Flask("test"); a.register_blueprint(skatt_routes.skatt_bp); assert any(r.rule=="/skatt/api/norges-eiere-2025" for r in a.url_map.iter_rules())'],check=True)
+        ctl('restart',WEB)
+        for _ in range(40):
+            time.sleep(1)
+            if status() in denied and status(True) in denied:break
+        else:raise RuntimeError('Kunne ikke bekrefte tilgangskontroll på siden og API-et')
+        ctl('is-active','--quiet',WEB)
+    except BaseException:
+        for p,v in old.items():
+            if not p.exists() or p.read_bytes()!=files[p]:continue
+            if v is None:p.unlink()
+            else:put(p,v)
+        ctl('restart',WEB)
+        raise
+    print('Norges eiere 2025 er aktivert',flush=True)
+
+def install():
+    import psycopg,jinja2
+    sp.run([sys.executable,str(ROOT/'test_register.py')],check=True)
+    site=Path.cwd()
+    if not (site/'eiertall.py').exists() or not (site/'skatt_routes.py').exists():
+        raise SystemExit('Kjør fra prisanalyse-pi-test')
+    ctl('is-active','--quiet',WEB)
+    setup()
+    units=Path.home()/'.config/systemd/user'
+    units.mkdir(exist_ok=True,parents=True)
+    job='norges-eiere-2025.service'
+    timer='norges-eiere-2025.timer'
+    put(units/job,f"""[Unit]
+Description=Norges eiere 2025
+After={WEB}
+[Service]
+Type=oneshot
+WorkingDirectory={site}
+ExecStart={site}/.venv/bin/python -u {ROOT}/job.py run
+UMask=0077
+Nice=12
+TimeoutStartSec=3h
+""".encode())
+    put(units/timer,b"""[Unit]
+Description=Nattlig beregning av eiertall for alle
+[Timer]
+OnCalendar=*-*-* 05:45:00
+Persistent=true
+[Install]
+WantedBy=timers.target
+""")
+    ctl('daemon-reload')
+    ctl('start','--no-block',job)
+    print('Beregning startet. Se journalctl --user -u norges-eiere-2025.service -f')
+
+if __name__=='__main__':
+    os.umask(0o077)
+    STATE.mkdir(mode=0o700,parents=True,exist_ok=True)
+    if sys.argv[1:]==['install']:install()
+    elif sys.argv[1:]==['run']:
+        build()
+        if not (STATE/'aktivert').exists():
+            activate()
+            ctl('enable','--now','norges-eiere-2025.timer')
+            put(STATE/'aktivert',b'2025')
+        print('Klar. Nattlig oppdatering kl. 05.45.')
+    elif sys.argv[1:]==['full']:build(True)
+    else:raise SystemExit('Velg install, run eller full')
