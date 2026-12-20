@@ -14,28 +14,35 @@ SELECT org,min(title) title,
  count(distinct cls) classes
 FROM raw GROUP BY org;
 CREATE UNIQUE INDEX ON issues(org);
+ANALYZE issues;
+CREATE TEMP TABLE owner_orgs ON COMMIT DROP AS
+SELECT DISTINCT ident AS org FROM raw
+WHERE ident ~ '^[0-9]{9}$' AND qty>0 AND ident<>org;
+CREATE UNIQUE INDEX ON owner_orgs(org);
+ANALYZE owner_orgs;
 CREATE TEMP TABLE candidates ON COMMIT DROP AS
-SELECT n,ident,place,country,org,sum(qty) qty,count(*) lines,
+SELECT dense_rank() OVER (ORDER BY n,ident,place,country) AS id,n,ident,place,country,org,sum(qty) qty,count(*) lines,
  count(distinct cls) different_classes
 FROM raw WHERE ident ~ '^(18|19|20)[0-9]{2}$' AND ident<='2025'
  AND n<>'' AND (qty>0 OR qty IS NULL)
 GROUP BY n,ident,place,country,org;
+ANALYZE candidates;
 CREATE TABLE eierskap.person_2025 AS
-WITH places AS (SELECT DISTINCT n,ident,place,country FROM candidates)
-SELECT row_number() over (order by n,ident,place,country) id,n,ident,place,country,
+WITH places AS (SELECT DISTINCT id,n,ident,place,country FROM candidates)
+SELECT id,n,ident,place,country,
  count(*) over(partition by n,ident) locations FROM places;
 ALTER TABLE eierskap.person_2025 ADD PRIMARY KEY(id);
 CREATE INDEX ON eierskap.person_2025(n,ident,place,country);
 ANALYZE eierskap.person_2025;
 CREATE TABLE eierskap.poster_2025 AS
-SELECT p.id,c.org,i.title,c.qty,i.denominator,
+SELECT c.id,c.org,i.title,c.qty,i.denominator,
  CASE WHEN i.denominator>0 AND c.lines=c.different_classes AND c.qty>0 AND c.qty<=i.denominator
  THEN c.qty::numeric/i.denominator END share,
  i.classes, c.lines,
  h.org IS NOT NULL AS owns_other
-FROM candidates c JOIN eierskap.person_2025 p USING(n,ident,place,country)
+FROM candidates c
 LEFT JOIN issues i ON i.org=c.org
-LEFT JOIN (SELECT distinct ident org FROM raw WHERE ident ~ '^[0-9]{9}$' AND qty>0 AND ident<>org) h ON h.org=c.org;
+LEFT JOIN owner_orgs h ON h.org=c.org;
 CREATE INDEX ON eierskap.poster_2025(id);
 CREATE INDEX ON eierskap.poster_2025(org);
 ANALYZE eierskap.poster_2025;

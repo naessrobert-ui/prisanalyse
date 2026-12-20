@@ -51,27 +51,52 @@ def build(rebuild=False):
         def one(sql):return c.execute(sql).fetchone()
         def exists(table):return one("SELECT to_regclass('eierskap."+table+"') IS NOT NULL AS ok")['ok']
         def script(filename):
-            for q in (ROOT/filename).read_text().replace('METRICS',metrics()).split(';'):
-                if q.strip():c.execute(q)
-        c.execute("SET LOCAL search_path=pg_catalog,pg_temp")
-        c.execute("SET LOCAL work_mem='32MB'")
-        c.execute("SET LOCAL max_parallel_workers_per_gather=1")
-        c.execute("SET LOCAL lock_timeout='10s'")
-        c.execute("SET LOCAL statement_timeout='75min'")
-        if not one('SELECT pg_try_advisory_xact_lock(2025123102) AS ok')['ok']:raise RuntimeError('Jobben kjører')
+            queries=[q.strip() for q in (ROOT/filename).read_text().replace('METRICS',metrics()).split(';') if q.strip()]
+            for i,q in enumerate(queries,1):
+                stamp=time.monotonic()
+                print(f'{filename} {i}/{len(queries)}  {q.splitlines()[0][:100]}',flush=True)
+                if q.startswith(('CREATE TABLE eierskap.poster_2025 AS','CREATE TABLE eierskap.ny_personsum AS')):
+                    plan=c.execute('EXPLAIN (COSTS ON) '+q).fetchall()
+                    for step in plan:
+                        print(step['QUERY PLAN'][:220],flush=True)
+                result=c.execute(q)
+                print(f'  OK {time.monotonic()-stamp:.1f} s  {result.statusmessage}',flush=True)
+        c.execute("SET SESSION search_path=pg_catalog,pg_temp")
+        c.execute("SET SESSION jit=off")
+        c.execute("SET SESSION work_mem='32MB'")
+        c.execute("SET SESSION max_parallel_workers_per_gather=1")
+        c.execute("SET SESSION lock_timeout='10s'")
+        c.execute("SET SESSION statement_timeout='75min'")
+        if not one('SELECT pg_try_advisory_lock(2025123102) AS ok')['ok']:raise RuntimeError('Jobben kjører')
         prev=one('SELECT * FROM eierskap.status_2025') if exists('status_2025') else None
         if rebuild or not exists('kilde_2025'):
             print('Beregner direkte eierandeler',flush=True)
             for t in ('kilde_2025','poster_2025','person_2025'):
                 if exists(t):c.execute('DROP TABLE eierskap.'+t)
+            c.execute('SET LOCAL enable_nestloop=off')
             script('base.sql')
+            check=one('''SELECT (SELECT count(*) FROM candidates) AS src,
+                        (SELECT count(*) FROM eierskap.poster_2025) AS dst,
+                        (SELECT count(*) FROM eierskap.person_2025) AS people,
+                        (SELECT max(id) FROM candidates) AS max_id''')
+            print('Kontroll av eierposter',dict(check),flush=True)
+            if not check['people'] or check['people']!=check['max_id'] or check['src']!=check['dst']:
+                raise RuntimeError('Avvik i antall personer eller poster')
+            if not prev and not rebuild:
+                # Ingen tidligere publisert versjon. Behold kontrollert grunnlag ved feil i neste fase.
+                c.commit()
+                print('Eiergrunnlag lagret. Kan gjenbrukes ved omstart.',flush=True)
+            else:
+                c.execute('SET LOCAL enable_nestloop=on')
         k=one('SELECT * FROM eierskap.kilde_2025')
         if k['nrows']!=one('SELECT count(*) AS n FROM public.shareholder_orgnr_import WHERE aar=2025')['n']:
             raise RuntimeError('Aksjonærgrunnlaget er endret. Kjør full oppdatering.')
         print('Rader i aksjonærregisteret',k['nrows'],flush=True)
         print('Beregner selskapsverdier og kobler skatt',flush=True)
         script('financial.sql')
+        c.execute('SET LOCAL enable_nestloop=off')
         script('totals.sql')
+        c.execute('SET LOCAL enable_nestloop=on')
         stats=one('SELECT * FROM eierskap.ny_status')
         print('Kontroll',json.dumps(stats,default=str),flush=True)
         if min(stats[x] for x in ['persons','companies','complete','earnings','majority'])<1:raise RuntimeError('Ufullstendig grunnlag')
@@ -84,6 +109,7 @@ def build(rebuild=False):
         if one('SELECT EXISTS(SELECT FROM eierskap.poster_2025 WHERE share IS NOT NULL GROUP BY org HAVING sum(share)>1.000001) AS bad')['bad']:
             raise RuntimeError('Summert eierandel overstiger 100 prosent.')
         for key in 'val profit equity sales ebit val3 gain scenario wageplus avg3 divs'.split():
+            print('Indekserer',key,flush=True)
             c.execute(f'CREATE INDEX ON eierskap.ny_personsum ({key} DESC NULLS LAST,id)')
         c.execute('ANALYZE eierskap.ny_personsum')
         for a,b in [('ny_verdi','selskapsverdi_2025'),('ny_personsum','person_arsdata_2025'),('ny_status','status_2025')]:
