@@ -100,11 +100,11 @@ def build(rebuild=False):
         stats=one('SELECT * FROM eierskap.ny_status')
         print('Kontroll',json.dumps(stats,default=str),flush=True)
         if min(stats[x] for x in ['persons','companies','complete','earnings','majority'])<1:raise RuntimeError('Ufullstendig grunnlag')
-        if prev and any(stats[x]<prev[x]*0.8 for x in ['persons','complete','earnings','companies']):
+        if prev and any(5*stats[x] < 4*prev[x] for x in ['persons','complete','earnings','companies']):
             raise RuntimeError('Dekningen falt mer enn 20 prosent. Beholder forrige versjon.')
         if one('SELECT EXISTS(SELECT FROM eierskap.ny_personsum WHERE val<0 OR val3<0 OR gain<0 OR biggest>1 OR n_val>posts) AS bad')['bad']:
             raise RuntimeError('Ugyldige verdier')
-        if not stats['known_positions'] or stats['known_positions'] < stats['positions']*0.5:
+        if not stats['known_positions'] or 2*stats['known_positions'] < stats['positions']:
             raise RuntimeError('Kontroller nevnerne i aksjeregisteret før publisering.')
         if one('SELECT EXISTS(SELECT FROM eierskap.poster_2025 WHERE share IS NOT NULL GROUP BY org HAVING sum(share)>1.000001) AS bad')['bad']:
             raise RuntimeError('Summert eierandel overstiger 100 prosent.')
