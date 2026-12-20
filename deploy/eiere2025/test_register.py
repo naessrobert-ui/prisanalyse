@@ -62,3 +62,42 @@ for org,profit,eq,expected in [
     if expected==127717670:
         assert v['equity']==43205037 and v['profit']==12771767
 print('OK: skala, blandede kilder, senere leveranser, annet organisasjonsnummer.')
+
+# Beløp i kroner. Test ny kjøring med rettede kildetall og uendrede unntak.
+reviewed = [
+    ('988293628', -343419300000, 535991700000),
+    ('933987515', -4522400000, 498551700000),
+    ('993245887', 20316200000, 94457100000),
+    ('927020556', -658300000, 165080600000),
+    ('927115778', 1588000000, 46216200000),
+    ('934407032', 207800000, 100000),
+    ('926647725', -2027000000, 2025000000),
+    ('931806556', 0, 2000000000),
+    ('926304682', 12200000, 1701400000),
+    ('934052358', 200000, 1473900000),
+    ('923763295', -163895000000, -627210000000),
+]
+for corrected in (False, True):
+    db.executescript("DROP TABLE checked; DROP TABLE eierskap.ny_verdi; DELETE FROM fin;")
+    for org,p,e in reviewed:
+        profit=(p+12000)/1000.0
+        equity=(e+17000)/1000.0
+        factor=1 if corrected else 1000
+        db.execute("insert into fin values(?,?,?,300,200,100,?)",
+                   (org,profit*factor,equity*factor,(profit*factor+600)/3))
+    for org in ('930348163','932615118'):
+        db.execute("insert into fin values(?,14906000,1125415000,0,0,NULL,NULL)",(org,))
+    db.executescript(part)
+    vals={v['org']:v for v in db.execute('select * from eierskap.ny_verdi')}
+    assert len(vals)==13
+    for org,p,e in reviewed:
+        v=vals[org]
+        profit=(p+12000)/1000.0
+        equity=(e+17000)/1000.0
+        assert v['profit']==profit and v['equity']==equity and v['val']==max(0,equity,10*profit)
+        assert abs(v['avg3']-(profit+600)/3)<0.001
+        assert (v['sales'],v['ebit'],v['divs'])==(300,200,100)
+        assert bool(v['enhetsjustert'])!=corrected
+    for org in ('930348163','932615118'):
+        assert not vals[org]['enhetsjustert'] and vals[org]['val']==1125415000
+print('OK: 11 nye justeringer, treårssnitt, behold og tom vurdering.')
