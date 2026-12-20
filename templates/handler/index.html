@@ -41,6 +41,8 @@
     }
     .btn-handler:hover { background: #d63d7a; color: #fff; }
     a { color: var(--pa-accent); }
+    .data-heading { font-size: 1.2rem; margin: 48px 0 4px; padding-top: 24px; border-top: 1px solid var(--pa-border); }
+    .data-sub { color: var(--pa-muted); font-size: 0.9rem; margin-bottom: 16px; }
     .db-warning { background: rgba(231,76,138,0.1); border: 1px solid var(--pa-accent);
                   border-radius: 12px; padding: 16px; margin-bottom: 20px; }
   </style>
@@ -82,6 +84,83 @@
       </div>
     </div>
 
+    <div class="row g-4 mt-2">
+      <div class="col-md-4">
+        <div class="card-module">
+          <div class="icon">📬</div>
+          <h3>Dagens varsel</h3>
+          <p>Det samme som e-postvarselet: alle handler fra Viktige, Beste, flinke investorer som snur og store eiere som begynner å selge.</p>
+          <a href="{{ url_for('handler.dagens_varsel_page') }}" class="btn-handler">Åpne</a>
+        </div>
+      </div>
+      <div class="col-md-4">
+        <div class="card-module">
+          <div class="icon">📰</div>
+          <h3>Viktige endringer siste døgn</h3>
+          <p>Redaksjonell oppsummering av dagens viktigste handler, skrevet med AI ut fra e-postvarselet.</p>
+          <a href="{{ url_for('handler.viktige_endringer_page') }}" class="btn-handler">Åpne</a>
+        </div>
+      </div>
+      <div class="col-md-4">
+        <div class="card-module">
+          <div class="icon">📌</div>
+          <h3>Handler per eier</h3>
+          <p>Se hvilke eiere som handler mest, netto kjøp/salg og trender per eier.</p>
+          <a href="{{ url_for('handler.per_eier_page') }}" class="btn-handler">Åpne</a>
+        </div>
+      </div>
+      <div class="col-md-4">
+        <div class="card-module">
+          <div class="icon">📈</div>
+          <h3>Handler per aksje</h3>
+          <p>Analyser volum og aktivitet per aksje, med filtrering på periode.</p>
+          <a href="{{ url_for('handler.per_aksje_page') }}" class="btn-handler">Åpne</a>
+        </div>
+      </div>
+      <div class="col-md-4">
+        <div class="card-module">
+          <div class="icon">⭐</div>
+          <h3>Handler de beste / viktige</h3>
+          <p>Fremhev handler fra de beste eller viktigste investorene.</p>
+          <a href="{{ url_for('handler.beste_viktige_page') }}" class="btn-handler">Åpne</a>
+        </div>
+      </div>
+      <div class="col-md-4">
+        <div class="card-module">
+          <div class="icon">🧭</div>
+          <h3>Eier oversikt</h3>
+          <p>Oppsummering av eierskap og endringer over tid, per aksje eller per eier.</p>
+          <a href="{{ url_for('handler.eier_oversikt_page') }}" class="btn-handler">Åpne</a>
+        </div>
+      </div>
+      <div class="col-md-4">
+        <div class="card-module">
+          <div class="icon">🏆</div>
+          <h3>Beste investorer</h3>
+          <p>Finn investorene med sterkest historisk avkastning basert på handler.</p>
+          <a href="{{ url_for('handler.beste_investorer_page') }}" class="btn-handler">Åpne</a>
+        </div>
+      </div>
+      <div class="col-md-4">
+        <div class="card-module">
+          <div class="icon">💼</div>
+          <h3>Estimert portefølje</h3>
+          <p>Beste estimat på dagens beholdning per aksje for en investor, basert på siste observerte beholdning.</p>
+          <a href="{{ url_for('handler.portefolje_page') }}" class="btn-handler">Åpne</a>
+        </div>
+      </div>
+      <div class="col-md-4">
+        <div class="card-module">
+          <div class="icon">🔁</div>
+          <h3>Rekkeskanner</h3>
+          <p>Store eiere som selger eller kjøper mange dager på rad, med pågående rekker og salgspress per aksje.</p>
+          <a href="{{ url_for('handler.rekker_page') }}" class="btn-handler">Åpne</a>
+        </div>
+      </div>
+    </div>
+
+    <h2 class="data-heading">🛠️ Datainnhenting</h2>
+    <p class="data-sub">For den som oppdaterer dataene. Nye handler gir automatisk e-postvarsel og oppdaterer «Dagens varsel».</p>
     <div class="card-module mb-4">
       <h3>⬆️ Last opp nyeste <code>topchanges.db</code> til S3</h3>
       <p class="mb-3">
@@ -123,49 +202,6 @@
         </div>
       </form>
       <div id="csvUpdateStatus" class="small mt-2"></div>
-    </div>
-
-    <div class="row g-4 mt-2">
-      <div class="col-md-4">
-        <div class="card-module">
-          <div class="icon">📌</div>
-          <h3>Handler per eier</h3>
-          <p>Se hvilke eiere som handler mest, netto kjøp/salg og trender per eier.</p>
-          <a href="{{ url_for('handler.per_eier_page') }}" class="btn-handler">Åpne</a>
-        </div>
-      </div>
-      <div class="col-md-4">
-        <div class="card-module">
-          <div class="icon">📈</div>
-          <h3>Handler per aksje</h3>
-          <p>Analyser volum og aktivitet per aksje, med filtrering på periode.</p>
-          <a href="{{ url_for('handler.per_aksje_page') }}" class="btn-handler">Åpne</a>
-        </div>
-      </div>
-      <div class="col-md-4">
-        <div class="card-module">
-          <div class="icon">⭐</div>
-          <h3>Handler de beste / viktige</h3>
-          <p>Fremhev handler fra de beste eller viktigste investorene.</p>
-          <a href="{{ url_for('handler.beste_viktige_page') }}" class="btn-handler">Åpne</a>
-        </div>
-      </div>
-      <div class="col-md-4">
-        <div class="card-module">
-          <div class="icon">🧭</div>
-          <h3>Eier oversikt</h3>
-          <p>Oppsummering av eierskap og endringer over tid, per aksje eller per eier.</p>
-          <a href="{{ url_for('handler.eier_oversikt_page') }}" class="btn-handler">Åpne</a>
-        </div>
-      </div>
-      <div class="col-md-4">
-        <div class="card-module">
-          <div class="icon">🏆</div>
-          <h3>Beste investorer</h3>
-          <p>Finn investorene med sterkest historisk avkastning basert på handler.</p>
-          <a href="{{ url_for('handler.beste_investorer_page') }}" class="btn-handler">Åpne</a>
-        </div>
-      </div>
     </div>
   </div>
 
@@ -329,9 +365,14 @@
             method: 'POST',
             body: formData,
           });
-          const data = await resp.json().catch(() => ({}));
+          const data = await resp.json().catch(() => null);
           if (!resp.ok) {
             csvUpdateStatus.textContent = `Feil: ${data?.error || 'Ukjent feil'}`;
+            return;
+          }
+          // Uten JSON-svar ble forespørselen ikke behandlet, f.eks. sendt til innloggingen
+          if (!data || !data.ok || resp.redirected) {
+            csvUpdateStatus.textContent = 'Feil: Ingen filer ble lastet opp. Du er trolig logget ut. Last siden på nytt, logg inn og prøv igjen.';
             return;
           }
 
@@ -342,7 +383,7 @@
           const s3 = data?.s3_uri || 'S3';
           const s3Updated = data?.s3_last_modified || 'ukjent';
           const top20db = data?.top20_db_path || 'ikke generert';
-          csvUpdateStatus.textContent = `✅ Oppdatert fra ${filesCount} filer (${rows} rader). Siste dato i DB: ${before} -> ${after}. Lastet opp til ${s3}. S3 sist endret: ${s3Updated}. Top20-DB: ${top20db}.`;
+          csvUpdateStatus.textContent = `✅ Oppdatert fra ${filesCount} filer (${rows} rader). Siste dato i DB: ${before} -> ${after}. Lastet opp til ${s3}. S3 sist endret: ${s3Updated}. Top20-DB: ${top20db}.` + (data?.varsel_startet ? ' E-postvarsel for nye handler er startet.' : '');
         } catch (err) {
           csvUpdateStatus.textContent = `Feil ved CSV-oppdatering: ${sanitizeErrorText(err)}`;
         }

@@ -319,6 +319,9 @@ def get_iam_token() -> str:
 
 
 def get_conn() -> psycopg.Connection:
+    url = os.getenv("DATABASE_URL", "").strip()
+    if url:
+        return psycopg.connect(url, row_factory=dict_row, connect_timeout=10)
     token = get_iam_token()
     return psycopg.connect(
         host=RDS_HOST,
@@ -332,10 +335,27 @@ def get_conn() -> psycopg.Connection:
     )
 
 
-def fetch_all(sql: str, params: list[Any] | tuple[Any, ...]) -> list[dict[str, Any]]:
+def fetch_all(
+    sql: str,
+    params: list[Any] | tuple[Any, ...],
+    *,
+    statement_timeout_ms: int | None = None,
+) -> list[dict[str, Any]]:
+    """Kjører en spørring og returnerer alle radene.
+
+    ``statement_timeout_ms`` setter et tak på hvor lenge databasen får bruke på
+    spørringen (lokalt i transaksjonen). Brukes for ubegrensede uttrekk, der en
+    spørring ellers kan holde både en DB-tilkobling og en av web-prosessens
+    tråder opptatt i minutter.
+    """
     try:
         with get_conn() as conn:
             with conn.cursor() as cur:
+                if statement_timeout_ms and int(statement_timeout_ms) > 0:
+                    cur.execute(
+                        "SELECT set_config('statement_timeout', %s, true)",
+                        [str(int(statement_timeout_ms))],
+                    )
                 print("SQL:", sql)
                 print("PARAMS:", params)
                 cur.execute(sql, params)
@@ -349,10 +369,24 @@ def fetch_all(sql: str, params: list[Any] | tuple[Any, ...]) -> list[dict[str, A
         raise HTTPException(status_code=500, detail=f"DB error: {repr(e)}")
 
 
-def fetch_one(sql: str, params: list[Any] | tuple[Any, ...]) -> dict[str, Any] | None:
+def fetch_one(
+    sql: str,
+    params: list[Any] | tuple[Any, ...],
+    *,
+    statement_timeout_ms: int | None = None,
+) -> dict[str, Any] | None:
+    """Kjører en spørring og returnerer første rad.
+
+    ``statement_timeout_ms`` virker som i :func:`fetch_all`.
+    """
     try:
         with get_conn() as conn:
             with conn.cursor() as cur:
+                if statement_timeout_ms and int(statement_timeout_ms) > 0:
+                    cur.execute(
+                        "SELECT set_config('statement_timeout', %s, true)",
+                        [str(int(statement_timeout_ms))],
+                    )
                 print("SQL:", sql)
                 print("PARAMS:", params)
                 cur.execute(sql, params)
@@ -1454,11 +1488,13 @@ def kart_selskaper(
     orgform:      str | None = None,
     min_omsetning: float | None = None,
     max_omsetning: float | None = None,
-    limit: int = 500,
+    limit: int | None = None,
 ) -> dict:
-    """Henter selskaper innenfor kartets bbox med nøkkeltall."""
-    limit = min(limit, 2000)
+    """Henter selskaper innenfor kartets bbox med nøkkeltall.
 
+    ``limit`` er valgfri: uten verdi (eller med 0/negativ verdi) returneres alle
+    selskaper i utsnittet, uten øvre tak på antall kartpunkter.
+    """
     params: list[Any] = [south, north, west, east]
     where = [
         "e.lat IS NOT NULL",
@@ -1482,7 +1518,10 @@ def kart_selskaper(
         where.append("r.revenue <= %s")
         params.append(max_omsetning)
 
-    params.append(limit)
+    limit_clause = ""
+    if limit is not None and int(limit) > 0:
+        limit_clause = "LIMIT %s"
+        params.append(int(limit))
 
     sql = f"""
         SELECT
@@ -1503,7 +1542,7 @@ def kart_selskaper(
         {LATEST_REGNSKAP_JOIN}
         WHERE {" AND ".join(where)}
         ORDER BY r.revenue DESC NULLS LAST
-        LIMIT %s
+        {limit_clause}
     """
 
     rows = fetch_all(sql, params)

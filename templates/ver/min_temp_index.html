@@ -2,7 +2,7 @@
 <html lang="no">
   <head>
     <meta charset="utf-8" />
-    <title>Min temperatur siste døgn</title>
+    <title>Temperatur i Norge</title>
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <style>
       body { margin: 0; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; }
@@ -20,10 +20,10 @@
   </head>
   <body>
     <div class="topbar">
-      <div><b>Min temperatur siste døgn</b></div>
+      <div><b>Temperatur i Norge</b></div>
       <a href="{{ url_for('ver.ver_hub') }}">← Tilbake</a>
     </div>
 
-    <iframe src="{{ url_for('ver.min_temp_map') }}"></iframe>
+    <iframe title="Temperaturkart med stasjonsvalg" src="{{ url_for('ver.min_temp_map') }}"></iframe>
   </body>
 </html>

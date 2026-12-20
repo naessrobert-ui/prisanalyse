@@ -17,7 +17,8 @@ import duckdb
 from flask import Blueprint, render_template, jsonify, request
 import traceback
 
-from bilradar_scorer import last_modell_lokal_eller_s3, scorer_biler
+from bilradar_scorer import scorer_biler, LOOKUP_LOCAL_PATH
+from bilradar_lookup import last_lookup
 
 from config import (
     AWS_KEY,
@@ -139,11 +140,18 @@ _ACTIVE_FK_LOCK = threading.Lock()
 
 ACTIVE_FK_TABLE = "active_finnkoder"  # DuckDB-tabellnavn
 
+# Hvor mange av de nyeste daily-CSV-ene som slaas sammen til "aktiv"-settet.
+# En bil regnes som fortsatt aktiv (og dermed IKKE rekordsolgt) hvis den er sett
+# i minst en av de siste N daglige kjoringene. Union over flere dager gjoer at en
+# enkelt manglende/ufullstendig scraping ikke feilaktig "gjenoppliver" en aktiv
+# bil som solgt.
+ACTIVE_FK_DAILY_LOOKBACK = 3
 
-def _find_latest_daily_csv(s3) -> dict | None:
-    """Finn S3-objektet for nyeste daily-CSV."""
+
+def _find_recent_daily_csvs(s3, n: int = 1) -> list[dict]:
+    """Finn S3-objektene for de {n} nyeste daily-CSV-ene (nyeste foerst)."""
     paginator = s3.get_paginator("list_objects_v2")
-    latest = None
+    objs = []
     for page in paginator.paginate(
         Bucket=S3_BUCKET_NAME, Prefix="raw/bil-daglig/"
     ):
@@ -152,25 +160,48 @@ def _find_latest_daily_csv(s3) -> dict | None:
                 continue
             if obj.get("Size", 0) < 1024:
                 continue
-            if latest is None or obj["LastModified"] > latest["LastModified"]:
-                latest = obj
-    return latest
+            objs.append(obj)
+    objs.sort(key=lambda o: o["LastModified"], reverse=True)
+    return objs[: max(1, n)]
+
+
+def _find_latest_daily_csv(s3) -> dict | None:
+    """Finn S3-objektet for nyeste daily-CSV."""
+    recent = _find_recent_daily_csvs(s3, 1)
+    return recent[0] if recent else None
+
+
+def _finnkode_norm_sql(col_ident: str) -> str:
+    """
+    Normaliser en FinnKode-kolonne til rene siffer i SQL.
+
+    Viktig: parquet lagrer ofte FinnKode som flyttall, slik at
+    ``CAST(FinnKode AS VARCHAR)`` gir ``'123456.0'``. Cross-check-tabellen
+    inneholder rene siffer (``'123456'``), saa uten normalisering matcher
+    ingenting og cross-checken blir en stille no-op. regexp_extract henter
+    foerste siffergruppe og speiler pandas ``str.extract(r"(\\d+)")`` som
+    brukes naar aktiv-tabellen bygges.
+    """
+    return f"regexp_extract(cast({col_ident} as varchar), '[0-9]+')"
 
 
 def _ensure_active_finnkoder_table() -> bool:
     """
     Sikrer at DuckDB-tabellen {ACTIVE_FK_TABLE} finnes og inneholder
-    FinnKoder fra nyeste daily-CSV. Returnerer True hvis tabellen er klar.
+    FinnKoder fra de siste {ACTIVE_FK_DAILY_LOOKBACK} daily-CSV-ene (union).
+    Returnerer True hvis tabellen er klar.
     """
     with _ACTIVE_FK_LOCK:
         try:
             s3 = _get_s3_client()
-            obj_meta = _find_latest_daily_csv(s3)
-            if obj_meta is None:
+            recent = _find_recent_daily_csvs(s3, ACTIVE_FK_DAILY_LOOKBACK)
+            if not recent:
                 print("[rekordrask] Fant ingen daily-CSV. Hopper over cross-check.")
                 return False
 
-            key = obj_meta["Key"]
+            # Cache-signatur bygges paa nyeste fil (key+etag). Endres nyeste
+            # daily, bygges hele unionen paa nytt.
+            key = recent[0]["Key"]
             head = s3.head_object(Bucket=S3_BUCKET_NAME, Key=key)
             etag = (head.get("ETag") or "").strip('"')
 
@@ -182,28 +213,44 @@ def _ensure_active_finnkoder_table() -> bool:
             ):
                 return True
 
-            print(f"[rekordrask] Laster daily-CSV for cross-check: {key}")
-            resp = s3.get_object(Bucket=S3_BUCKET_NAME, Key=key)
-            content = resp["Body"].read()
-
             import io as _io
-            df = pd.read_csv(
-                _io.BytesIO(content),
-                encoding="utf-16",
-                sep=";",
-                dtype=str,
-                usecols=lambda c: c.lower().replace("_", "").replace(" ", "")
-                in ("finnkode", "finnid"),
-            )
-            if df.empty or df.shape[1] == 0:
-                print(f"[rekordrask] Daily-CSV mangler FinnKode-kolonne: {key}")
+
+            fk_frames = []
+            for obj_meta in recent:
+                k = obj_meta["Key"]
+                try:
+                    resp = s3.get_object(Bucket=S3_BUCKET_NAME, Key=k)
+                    content = resp["Body"].read()
+                    df = pd.read_csv(
+                        _io.BytesIO(content),
+                        encoding="utf-16",
+                        sep=";",
+                        dtype=str,
+                        usecols=lambda c: c.lower().replace("_", "").replace(" ", "")
+                        in ("finnkode", "finnid"),
+                    )
+                    if df.empty or df.shape[1] == 0:
+                        print(f"[rekordrask] Daily-CSV mangler FinnKode-kolonne: {k}")
+                        continue
+                    fk_col = df.columns[0]
+                    fk = df[fk_col].astype(str).str.extract(r"(\d+)", expand=False)
+                    fk_frames.append(fk.dropna())
+                except Exception as e:
+                    # Fail-open per fil: en daarlig daily skal ikke velte hele
+                    # cross-checken saa lenge minst en fil er lesbar.
+                    print(f"[rekordrask] Klarte ikke lese daily-CSV {k}: {e}")
+                    continue
+
+            if not fk_frames:
+                print("[rekordrask] Ingen lesbare daily-CSV-er for cross-check.")
                 return False
 
-            fk_col = df.columns[0]
-            df["FinnKode"] = (
-                df[fk_col].astype(str).str.extract(r"(\d+)", expand=False)
+            fk_df = (
+                pd.concat(fk_frames, ignore_index=True)
+                .rename("FinnKode")
+                .to_frame()
+                .drop_duplicates()
             )
-            fk_df = df[["FinnKode"]].dropna().drop_duplicates()
 
             con = _duckdb_con()
             con.execute(f"DROP TABLE IF EXISTS {ACTIVE_FK_TABLE}")
@@ -218,7 +265,10 @@ def _ensure_active_finnkoder_table() -> bool:
             cache["etag"] = etag
             cache["registered_in_duckdb"] = True
 
-            print(f"[rekordrask] Registrerte {len(fk_df):,} aktive FinnKoder i DuckDB")
+            print(
+                f"[rekordrask] Registrerte {len(fk_df):,} aktive FinnKoder i DuckDB "
+                f"(union av {len(fk_frames)} daily-fil(er))"
+            )
             return True
 
         except Exception as e:
@@ -248,6 +298,15 @@ def _qident(name: str) -> str:
     if name is None:
         return "NULL"
     return '"' + name.replace('"', '""') + '"'
+
+
+def _truthy(v) -> bool:
+    """Tolker JSON/skjema-verdier som boolean (tåler bool og strenger)."""
+    if isinstance(v, bool):
+        return v
+    if v is None:
+        return False
+    return str(v).strip().lower() in ("1", "true", "ja", "on", "yes")
 
 
 
@@ -325,6 +384,14 @@ def _normalize_date_input(s: str | int | float | None) -> str | None:
 def _to_bigint_sql(col_ident: str) -> str:
     """Robust tall-cast i DuckDB: fjern alt som ikke er 0-9 og try_cast til BIGINT."""
     return f"try_cast(regexp_replace(cast({col_ident} as varchar), '[^0-9]', '', 'g') as BIGINT)"
+
+
+def _vehicle_identifier_norm_sql(col_ident: str) -> str:
+    """Normaliser reg.nr./VIN for eksakt, formatuavhengig sammenligning."""
+    return (
+        f"regexp_replace(upper(trim(cast({col_ident} as varchar))), "
+        "'[^A-Z0-9]', '', 'g')"
+    )
 
 
 def _to_timestamp_sql(col_ident: str) -> str:
@@ -407,6 +474,11 @@ def _duckdb_get_colmap(local_path: str, s3_key: str) -> dict:
         "dato_start": pick(["Dato", "dato"]),
         "dato_end": pick(["Dato_ny", "dato_ny"]),
         "finnkode": pick(["FinnKode", "finnkode"]),
+        "regnr": pick(["regnr", "registreringsnummer", "registreringsnr"]),
+        "svv_regnr": pick(["svv_regnr"]),
+        "svv_vin": pick(["svv_vin", "understellsnummer", "vin", "chassis_nr"]),
+        "svv_kjennemerke_ordinart": pick(["svv_kjennemerke_ordinart"]),
+        "svv_kjennemerke_personlig": pick(["svv_kjennemerke_personlig"]),
         "solgt": pick(["Solgt", "solgt"]),
         "km": pick(["kjørelengde", "km"]),
         "aar": pick(["årstall", "year"]),
@@ -687,10 +759,12 @@ def bil_solgt_oversikt_data():
 
         prod = _qident(colmap["produsent"])
         solgt_col = _qident(colmap["solgt"])
+        sel_col = _qident(colmap["selger"]) if colmap.get("selger") else "NULL"
         driv = _qident(colmap["drivstoff"]) if colmap.get("drivstoff") else None
         aar = _qident(colmap["aar"]) if colmap.get("aar") else None
 
-        where_parts = [f"{_bool_expr(solgt_col)} = true"]
+        # Selger-bevisst: forsvunne forhandler-annonser (FJERNET) teller ikke som solgt.
+        where_parts = [f"{_solgt_bool_seller_aware(solgt_col, sel_col)} = true"]
         params = []
 
         if driv and isinstance(filters.get("drivstoff"), list) and filters["drivstoff"]:
@@ -825,7 +899,15 @@ def get_bil_solgt_data():
 
         c_dato_end = col_or_null("dato_end")
         c_solgt = col_or_null("solgt")
+        c_selger = col_or_null("selger")
+        c_pris_ny = col_or_null("pris_ny")
         dato_end_ts = f"try_cast({c_dato_end} AS TIMESTAMP)"
+        pris_ny_num = f"coalesce(try_cast({c_pris_ny} AS BIGINT), 0)"
+
+        # Biler uten gyldig pris (Pris_ny mangler/0 - typisk annonser som viste
+        # "Solgt" eller hadde tom pris) skal ikke telle med i solgt-analysen:
+        # verken i lista, KPI-ene (snitt/median/laveste) eller antall.
+        gyldig_pris_sql = f" AND {pris_ny_num} > 0" if colmap.get("pris_ny") else ""
 
         status = (filters.get("status") or "solgt_fjernet").strip()  # default: solgt/fjernet
 
@@ -842,10 +924,13 @@ def get_bil_solgt_data():
                 status_sql = f" AND date({dato_end_ts}) = ?"
                 status_params.append(str(max_date))
                 if colmap.get("solgt"):
-                    status_sql += f" AND ({_bool_expr(c_solgt)}) = false"
+                    status_sql += f" AND ({_solgt_bool_seller_aware(c_solgt, c_selger)}) = false"
             elif status == "solgt_fjernet":
                 status_sql = f" AND date({dato_end_ts}) < ?"
                 status_params.append(str(max_date))
+
+        # Ekskluder biler uten gyldig pris fra count/grouped/liste.
+        status_sql += gyldig_pris_sql
 
         exclude_maxdate_sql = ""
         exclude_maxdate_params = []
@@ -875,10 +960,8 @@ def get_bil_solgt_data():
         c_driv = col_or_null("drivstoff")
         c_hjul = col_or_null("hjuldrift")
         c_rekk = col_or_null("rekkevidde")
-        c_selger = col_or_null("selger")
         c_over = col_or_null("overskrift")
         c_pris_start = col_or_null("pris_start")
-        c_pris_ny = col_or_null("pris_ny")
         c_dato_start = col_or_null("dato_start")
         c_finn = col_or_null("finnkode")
         c_farge = col_or_null("farge")
@@ -890,7 +973,6 @@ def get_bil_solgt_data():
         c_import_land = col_or_null("import_land")
 
         pris_start_num = f"coalesce(try_cast({c_pris_start} AS BIGINT), 0)"
-        pris_ny_num = f"coalesce(try_cast({c_pris_ny} AS BIGINT), 0)"
 
         dato_start_ts = f"try_cast({c_dato_start} AS TIMESTAMP)"
 
@@ -908,7 +990,7 @@ def get_bil_solgt_data():
         personlig_skilt_expr = _bool_expr(c_personlig_skilt) if colmap.get("personlig_skilt") else "NULL"
         bruktimport_expr = _imported_expr(c_bruktimport) if colmap.get("bruktimport") else "false"
 
-        solgt_expr = _bool_expr(c_solgt) if colmap.get("solgt") else None
+        solgt_expr = _solgt_bool_seller_aware(c_solgt, c_selger) if colmap.get("solgt") else None
 
         solgt_filter_sql = ""
         solgt_filter_params = []
@@ -917,6 +999,9 @@ def get_bil_solgt_data():
         else:
             solgt_filter_sql = f" AND ({pris_ny_num}) > 1000"
 
+        # Ekskluder biler uten gyldig pris fra KPI-ene (snitt/median/laveste)
+        # og daily_stats, i tråd med lista/telling.
+        solgt_filter_sql += gyldig_pris_sql
         solgt_filter_sql += exclude_maxdate_sql
         solgt_filter_params.extend(exclude_maxdate_params)
 
@@ -926,7 +1011,7 @@ def get_bil_solgt_data():
             CAST(median({dager_expr}) AS BIGINT) AS median_dager,
             CAST(avg({pris_ny_num}) AS BIGINT) AS avg_pris,
             CAST(median({pris_ny_num}) AS BIGINT) AS median_pris,
-            CAST(min({pris_ny_num}) AS BIGINT) AS laveste_pris,
+            CAST(min({pris_ny_num}) FILTER (WHERE {pris_ny_num} > 0) AS BIGINT) AS laveste_pris,
             COUNT(*) AS antall
           FROM read_parquet('{path}')
           {where_sql}
@@ -1011,7 +1096,9 @@ def get_bil_solgt_data():
           FROM read_parquet('{path}')
           {where_sql}
           {status_sql}
-          ORDER BY {pris_ny_num} ASC
+          -- Biler uten gyldig pris (Pris_ny mangler -> coalesce 0) skal IKKE
+          -- regnes som "billigst". Sorter dem sist, ekte priser stigende foerst.
+          ORDER BY ({pris_ny_num} <= 0), {pris_ny_num} ASC
           LIMIT {MAX_ROWS_LIMIT}
         """
 
@@ -1078,6 +1165,80 @@ def _solgt_true_expr(solgt_norm_expr: str) -> str:
     """
 
 
+def _privat_selger_expr(selger_ident: str) -> str:
+    """
+    SANN for private selgere. Speiler klassifiser_selgertype() i
+    bil_nye_annonser.py: Selger tom / NULL / whitespace / 'nan'/'none'/'<na>'
+    => privat; en hvilken som helst annen verdi (forhandler-/bedriftsnavn)
+    => forhandler/bedrift.
+
+    NB: forhandler_type-kolonnen er tom i dataene og ubrukelig som kilde -
+    Selger-navnet er det paalitelige signalet paa selger-type.
+    """
+    if selger_ident == "NULL":
+        # Ingen selger-kolonne i datasettet -> kan ikke skille, anta privat
+        # (bevarer gammel adferd der FJERNET talte som solgt for alle).
+        return "TRUE"
+    norm = f"lower(trim(cast({selger_ident} as varchar)))"
+    return f"({selger_ident} IS NULL OR {norm} IN ('', 'nan', 'none', '<na>'))"
+
+
+def _solgt_true_seller_aware_expr(solgt_norm_expr: str, selger_ident: str) -> str:
+    """
+    Som _solgt_true_expr, men skiller mellom bekreftet salg og forsvunnet annonse:
+
+      - 'ja'/'solgt'/'sold'/'true'/'1'  => bekreftet solgt (uansett selger-type).
+      - 'fjernet'/'removed'             => annonse forsvunnet. Regnes som solgt
+                                           KUN for private selgere. Forhandlere
+                                           re-publiserer stadig annonser, saa en
+                                           forsvunnet forhandler-annonse er ikke
+                                           paalitelig 'solgt' - den ville ellers
+                                           feilaktig telle som "solgt rekordraskt"
+                                           selv om bilen fortsatt er til salgs.
+
+    Speiler den gamle CSV-logikken (rekordrask_logic.py): "Forsvunnet + PRIVAT
+    => solgt. Forsvunnet + forhandler => IKKE solgt".
+    """
+    er_privat = _privat_selger_expr(selger_ident)
+    return f"""
+      (
+        {solgt_norm_expr} IN ('ja', 'true', '1', 'solgt', 'sold')
+        OR (
+          {solgt_norm_expr} IN ('fjernet', 'removed')
+          AND {er_privat}
+        )
+      )
+    """
+
+
+def _solgt_bool_seller_aware(col_ident: str, selger_ident: str) -> str:
+    """
+    BOOLEAN "er bilen solgt", selger-bevisst. Som _bool_expr for Solgt-kolonnen,
+    men 'fjernet' (annonse forsvunnet) regnes som solgt KUN for private selgere.
+    Forhandlere re-publiserer annonser uten salg, saa en forsvunnet forhandler-
+    annonse er ikke paalitelig solgt. Bekreftet salg ('ja'/'solgt' m.fl.) teller
+    uansett selger-type.
+
+    Fail-open: mangler selger-kolonnen faller vi tilbake til _bool_expr
+    (gammel adferd der 'fjernet' talte som solgt for alle).
+    """
+    if selger_ident == "NULL":
+        return _bool_expr(col_ident)
+    norm = f"lower(trim(cast({col_ident} as varchar)))"
+    er_privat = _privat_selger_expr(selger_ident)
+    return f"""
+    (
+      case
+        when {col_ident} is null then false
+        when try_cast({col_ident} as BOOLEAN) is not null then try_cast({col_ident} as BOOLEAN)
+        when {norm} in ('1','true','t','yes','y','ja','solgt','sold') then true
+        when {norm} in ('fjernet','removed') then ({er_privat})
+        else false
+      end
+    )
+    """
+
+
 def _rekordrask_group_cols(filters: dict, colmap: dict):
     """Returner (group_cols_sql, group_cols_names) der names er feltnavn i JSON."""
     choice = (filters.get("group_choice") or "").strip()
@@ -1141,6 +1302,9 @@ def _rekordrask_where(filters: dict, colmap: dict):
     c_aar  = colmap.get("aar")
     c_driv = colmap.get("drivstoff")
     c_hjul = colmap.get("hjuldrift")
+    c_sel  = colmap.get("selger")
+    c_fylke = colmap.get("fylke")
+    c_sted = colmap.get("sted")
 
     # Dato-filter
     if c_dato:
@@ -1199,34 +1363,85 @@ def _rekordrask_where(filters: dict, colmap: dict):
         clauses.append(f"{_qident(c_hjul)} = ?")
         params.append(hjuldrift)
 
+    # Selger-type (privat / forhandler). Speiler _privat_selger_expr():
+    # tom/NULL Selger => privat, ellers forhandler/bedrift.
+    selger_type = (filters.get("selger_type") or "Alle").strip().lower()
+    if c_sel and selger_type in ("privat", "private"):
+        clauses.append(_privat_selger_expr(_qident(c_sel)))
+    elif c_sel and selger_type in ("forhandler", "bedrift", "dealer", "forhandler/bedrift"):
+        clauses.append(f"NOT ({_privat_selger_expr(_qident(c_sel))})")
+
+    # Fylke. Bruker Fylke-kolonnen når den finnes, og faller tilbake til å
+    # utlede fra Sted ("Sted, Fylke"). Matcher begge når begge finnes, så
+    # filteret virker uansett hvor fylket faktisk er lagret.
+    fylke = (filters.get("fylke") or "Alle").strip()
+    if fylke and fylke != "Alle":
+        fylke_parts = []
+        if c_fylke:
+            fylke_parts.append(
+                f"lower(trim(cast({_qident(c_fylke)} as varchar))) = lower(trim(?))"
+            )
+            params.append(fylke)
+        if c_sted:
+            fylke_parts.append(
+                f"lower(trim(cast({_qident(c_sted)} as varchar))) LIKE '%, ' || lower(trim(?))"
+            )
+            params.append(fylke)
+        if fylke_parts:
+            clauses.append("(" + " OR ".join(fylke_parts) + ")")
+
     where_sql = " WHERE " + " AND ".join(clauses) if clauses else ""
     return where_sql, params
 
-def _rekordrask_base_sql(path: str, colmap: dict, where_sql: str):
+def _rekordrask_base_sql(path: str, colmap: dict, where_sql: str,
+                         inkluder_fjernet_forhandler: bool = False):
     """
     CTE base for rekordrask med cross-check mot nyeste daily-CSV.
     Hvis en FinnKode finnes i siste daily, er bilen aktiv paa Finn,
     uansett hva Solgt-kolonnen sier. Fjerner ~0.4% falske positive.
+
+    inkluder_fjernet_forhandler:
+      False (default) -> selger-bevisst: 'fjernet' teller som solgt KUN for
+                         private. Forsvunne forhandler-annonser teller ikke.
+      True            -> 'fjernet'/'removed' teller som solgt for ALLE selgere,
+                         inkludert forhandlere.
     """
     c_dato = _qident(colmap.get("dato_start"))
     c_dato_ny = _qident(colmap.get("dato_end"))
     c_solgt = _qident(colmap.get("solgt"))
     c_finnkode = _qident(colmap.get("finnkode"))
+    c_selger = _qident(colmap.get("selger"))
 
     dato_ts = _to_timestamp_sql(c_dato)
     dato_ny_ts = _to_timestamp_sql(c_dato_ny)
 
+    # "solgt"-tolkning. Bekreftet salg ('ja'/'solgt') teller alltid. Forskjellen
+    # gjelder forsvunne annonser ('fjernet'/'removed'):
+    #   - selger-bevisst (default): teller kun for private, fordi forhandlere
+    #     re-publiserer annonser stadig -> forsvunnet forhandler-annonse er ikke
+    #     paalitelig solgt.
+    #   - inkluder_fjernet_forhandler=True: teller ogsaa forsvunne forhandler-
+    #     annonser som solgt.
     solgt_norm = _normalize_str_sql(c_solgt)
-    is_solgt = _solgt_true_expr(solgt_norm)
+    if inkluder_fjernet_forhandler:
+        is_solgt = _solgt_true_expr(solgt_norm)
+    else:
+        is_solgt = _solgt_true_seller_aware_expr(solgt_norm, c_selger)
 
     days_to_end = f"(date_diff('second', {dato_ts}, {dato_ny_ts}) / 86400.0)"
 
     # Cross-check mot aktive FinnKoder. Fail-open hvis tabellen ikke
     # kan bygges.
+    # NB: FinnKode normaliseres til rene siffer paa begge sider. Parquet
+    # lagrer ofte FinnKode som flyttall ('123456.0'), mens aktiv-tabellen
+    # har rene siffer ('123456'). Uten normalisering matcher ingenting og
+    # cross-checken blir en stille no-op som slipper gjennom biler som
+    # fortsatt er aktive paa Finn.
     has_active = _ensure_active_finnkoder_table()
     if has_active:
+        finnkode_norm = _finnkode_norm_sql(c_finnkode)
         not_aktiv_sql = (
-            f"CAST({c_finnkode} AS VARCHAR) NOT IN ("
+            f"{finnkode_norm} NOT IN ("
             f"  SELECT FinnKode FROM {ACTIVE_FK_TABLE}"
             f")"
         )
@@ -1255,6 +1470,54 @@ def _rekordrask_base_sql(path: str, colmap: dict, where_sql: str):
     """
 
 
+def _get_fylke_options() -> list:
+    """
+    Distinkte fylker fra samme parquet som rekordrask bruker. Faller tilbake
+    til å utlede fylke fra 'Sted' ("Sted, Fylke") hvis Fylke-kolonnen mangler
+    eller er tom. Speiler fylke-logikken i _get_finn_sok_filter_options().
+    """
+    try:
+        path = _ensure_local_parquet(PARQUET_KEY_SOLGT)
+        colmap = _duckdb_get_colmap(path, PARQUET_KEY_SOLGT)
+        con = _duckdb_con()
+
+        c_fylke = colmap.get("fylke")
+        if c_fylke:
+            c = _qident(c_fylke)
+            rows = con.execute(f"""
+              SELECT DISTINCT trim(cast({c} AS VARCHAR)) AS v
+              FROM read_parquet('{path}')
+              WHERE {c} IS NOT NULL AND trim(cast({c} AS VARCHAR)) <> ''
+              ORDER BY 1
+              LIMIT 1000
+            """).fetchall()
+            fylker = [r[0] for r in rows if r and r[0]]
+            if fylker:
+                return fylker
+
+        # Fallback: utled fra 'Sted' ("Sted, Fylke")
+        c_sted = colmap.get("sted")
+        if c_sted:
+            c = _qident(c_sted)
+            rows = con.execute(f"""
+              SELECT DISTINCT trim(cast({c} AS VARCHAR)) AS sted
+              FROM read_parquet('{path}')
+              WHERE {c} IS NOT NULL AND trim(cast({c} AS VARCHAR)) <> ''
+              LIMIT 5000
+            """).fetchall()
+            fylker = set()
+            for row in rows:
+                sted = (row[0] or "").strip() if row else ""
+                if "," in sted:
+                    maybe = sted.split(",")[-1].strip()
+                    if maybe:
+                        fylker.add(maybe)
+            return sorted(fylker)
+    except Exception as e:
+        print(f"[rekordrask] Klarte ikke bygge fylke-valg: {e}")
+    return []
+
+
 @bil_bp.route('/rekordrask')
 def bil_rekordrask_side():
     """
@@ -1276,6 +1539,7 @@ def bil_rekordrask_side():
         produsenter=metadata.get('produsenter', []),
         drivstoff=metadata.get('drivstoff_opts', []),
         hjuldrift=metadata.get('hjuldrift_opts', []),
+        fylker=_get_fylke_options(),
         default_from=default_from,
         default_to=default_to,
         default_max_days=3,
@@ -1291,6 +1555,7 @@ def bil_rekordrask_grupper():
 
         max_days = float(filters.get("max_days") or 3)
         min_obs = int(filters.get("min_obs") or 30)
+        inkluder_fjernet_forhandler = _truthy(filters.get("inkluder_fjernet_forhandler"))
 
         s3_key = PARQUET_KEY_SOLGT
         path = _ensure_local_parquet(s3_key)
@@ -1306,7 +1571,8 @@ def bil_rekordrask_grupper():
         if not group_cols_sql:
             return jsonify({"status": "error", "message": "Ingen gyldige grupperingskolonner valgt."}), 400
 
-        base = _rekordrask_base_sql(path, colmap, where_sql)
+        base = _rekordrask_base_sql(path, colmap, where_sql,
+                                    inkluder_fjernet_forhandler=inkluder_fjernet_forhandler)
 
         select_group = []
         group_by = []
@@ -1368,6 +1634,7 @@ def bil_rekordrask_data():
         group = payload.get('group', {}) or {}
 
         max_days = float(filters.get("max_days") or 3)
+        inkluder_fjernet_forhandler = _truthy(filters.get("inkluder_fjernet_forhandler"))
 
         s3_key = PARQUET_KEY_SOLGT
         path = _ensure_local_parquet(s3_key)
@@ -1377,7 +1644,8 @@ def bil_rekordrask_data():
         where_sql, params = _rekordrask_where(filters, colmap)
         group_cols_sql, group_cols_names = _rekordrask_group_cols(filters, colmap)
 
-        base = _rekordrask_base_sql(path, colmap, where_sql)
+        base = _rekordrask_base_sql(path, colmap, where_sql,
+                                    inkluder_fjernet_forhandler=inkluder_fjernet_forhandler)
 
         c_prod = _qident(colmap.get("produsent"))
         c_mod  = _qident(colmap.get("modell"))
@@ -1445,6 +1713,311 @@ def bil_rekordrask_data():
         traceback.print_exc()
         return jsonify({"status": "error", "message": str(e)}), 500
 
+
+def _parse_bil_oppslag_input(raw_input):
+    """Returner ``(type, normalisert verdi, feil)`` for bil-oppslag."""
+    raw = str(raw_input or "").strip()
+    if not raw:
+        return None, None, "Oppgi FinnKode, registreringsnummer eller understellsnummer."
+
+    finn_url_match = re.search(
+        r"(?:[?&]finnkode=|/item/)([0-9]{3,})",
+        raw,
+        flags=re.IGNORECASE,
+    )
+    if finn_url_match:
+        return "finnkode", finn_url_match.group(1), None
+
+    compact = re.sub(r"[^A-Za-z0-9]", "", raw).upper()
+    if compact.isdigit() and 3 <= len(compact) <= 10:
+        return "finnkode", compact, None
+    if len(compact) == 17:
+        return "vin", compact, None
+    if 2 <= len(compact) <= 12 and any(ch.isalpha() for ch in compact):
+        return "regnr", compact, None
+    if 11 <= len(compact) <= 25:
+        # Eldre/uvanlige understellsnumre er ikke alltid nøyaktig 17 tegn.
+        return "vin", compact, None
+
+    return None, None, (
+        "Oppgi en gyldig FinnKode, et registreringsnummer eller "
+        "et understellsnummer."
+    )
+
+
+# ==========================================================
+# OPPSLAG – all info vi har om én bil
+#
+#   GET  /bil/oppslag         -> søkesiden
+#   POST /bil/oppslag/data    -> treff på FinnKode, reg.nr. eller VIN
+#
+# Bygget for å jakte på "rusk": hvorfor havner en bil som solgt/rekordsolgt?
+# ==========================================================
+
+@bil_bp.route('/oppslag')
+def bil_oppslag_side():
+    return render_template('bil_oppslag.html', tittel="Bil-oppslag")
+
+
+@bil_bp.route('/oppslag/data', methods=['POST'])
+def bil_oppslag_data():
+    try:
+        payload = request.get_json(silent=True) or {}
+        raw_input = payload.get("identifier", payload.get("finnkode"))
+        search_type, search_value, input_error = _parse_bil_oppslag_input(raw_input)
+        if input_error:
+            return jsonify({"status": "error", "message": input_error}), 400
+
+        s3_key = PARQUET_KEY_SOLGT
+        path = _ensure_local_parquet(s3_key)
+        colmap = _duckdb_get_colmap(path, s3_key)
+        con = _duckdb_con()
+
+        c_finn_name = colmap.get("finnkode")
+        if not c_finn_name:
+            return jsonify({"status": "error", "message": "Datasettet mangler FinnKode-kolonne."}), 500
+
+        if search_type == "finnkode":
+            lookup_where = f"{_finnkode_norm_sql(_qident(c_finn_name))} = ?"
+            lookup_params = [search_value]
+        else:
+            identifier_keys = (
+                "regnr",
+                "svv_regnr",
+                "svv_vin",
+                "svv_kjennemerke_ordinart",
+                "svv_kjennemerke_personlig",
+            )
+            identifier_cols = list(dict.fromkeys(
+                colmap.get(key) for key in identifier_keys if colmap.get(key)
+            ))
+            if not identifier_cols:
+                return jsonify({
+                    "status": "error",
+                    "message": "Datasettet mangler kolonner for registreringsnummer og understellsnummer.",
+                }), 500
+            lookup_where = " OR ".join(
+                f"{_vehicle_identifier_norm_sql(_qident(column))} = ?"
+                for column in identifier_cols
+            )
+            lookup_where = f"({lookup_where})"
+            lookup_params = [search_value] * len(identifier_cols)
+
+        order_parts = []
+        if colmap.get("dato_end"):
+            order_parts.append(f"{_to_timestamp_sql(_qident(colmap['dato_end']))} DESC NULLS LAST")
+        if colmap.get("dato_start"):
+            order_parts.append(f"{_to_timestamp_sql(_qident(colmap['dato_start']))} DESC NULLS LAST")
+        order_sql = f" ORDER BY {', '.join(order_parts)}" if order_parts else ""
+
+        # Reg.nr./VIN kan være knyttet til flere Finn-annonser over tid. Nyeste
+        # observasjon brukes som hovedtreff, og de øvrige sendes med til UI-et.
+        row_df = con.execute(
+            f"SELECT * FROM read_parquet('{path}') "
+            f"WHERE {lookup_where}{order_sql}",
+            lookup_params,
+        ).df()
+
+        search_labels = {
+            "finnkode": "FinnKode",
+            "regnr": "registreringsnummer",
+            "vin": "understellsnummer",
+        }
+        not_found_messages = {
+            "finnkode": "Fant ingen bil med denne FinnKoden i database_biler.parquet.",
+            "regnr": "Fant ingen bil med dette registreringsnummeret i database_biler.parquet.",
+            "vin": "Fant ingen bil med dette understellsnummeret i database_biler.parquet.",
+        }
+        search_label = search_labels[search_type]
+        if row_df.empty:
+            finn_url = FINN_BASE_URL + search_value if search_type == "finnkode" else None
+            return jsonify({
+                "status": "ok",
+                "soketype": search_type,
+                "sokeverdi": search_value,
+                "funnet": False,
+                "finn_url": finn_url,
+                "message": not_found_messages[search_type],
+            })
+
+        # FinnKode identifies an advert, while VIN/registration identify the car.
+        # Expand from the direct matches so a Finn link also shows older adverts.
+        direct_rows = row_df
+        history_clauses = [lookup_where]
+        history_params = list(lookup_params)
+        for keys in (("svv_vin",), (
+            "regnr", "svv_regnr", "svv_kjennemerke_ordinart",
+            "svv_kjennemerke_personlig",
+        )):
+            columns = list(dict.fromkeys(colmap[key] for key in keys if colmap.get(key)))
+            values = sorted({
+                re.sub(r"[^A-Za-z0-9]", "", str(value)).upper()
+                for column in columns for value in direct_rows[column].dropna()
+                if str(value).strip().lower() not in ("", "nan", "none", "null")
+            } - {""})
+            if not values:
+                continue
+            placeholders = ", ".join("?" for _ in values)
+            for column in columns:
+                history_clauses.append(
+                    f"{_vehicle_identifier_norm_sql(_qident(column))} IN ({placeholders})"
+                )
+                history_params.extend(values)
+        history_df = con.execute(
+            f"SELECT * FROM read_parquet('{path}') "
+            f"WHERE ({' OR '.join(history_clauses)}){order_sql}",
+            history_params,
+        ).df()
+        records = json.loads(history_df.to_json(orient="records", date_format="iso"))
+        # Preserve the requested advert as the detail view when searching by FinnKode.
+        # Interpretation below uses the same direct query and sort order.
+        alle_felt = json.loads(direct_rows.head(1).to_json(
+            orient="records", date_format="iso"
+        ))[0]
+
+        def feltverdi(record, *canonical_keys):
+            for canonical_key in canonical_keys:
+                actual_name = colmap.get(canonical_key)
+                value = record.get(actual_name) if actual_name else None
+                if value not in (None, ""):
+                    return value
+            return None
+
+        def normalisert_finnkode(record):
+            value = record.get(c_finn_name)
+            match = re.search(r"[0-9]+", str(value or ""))
+            return match.group(0) if match else None
+
+        selected_finnkode = normalisert_finnkode(alle_felt)
+        finn_url = FINN_BASE_URL + selected_finnkode if selected_finnkode else None
+
+        # ---- Tolkning ----
+        c_solgt = _qident(colmap.get("solgt")) if colmap.get("solgt") else "NULL"
+        c_selger = _qident(colmap.get("selger")) if colmap.get("selger") else "NULL"
+        c_dato = _qident(colmap.get("dato_start")) if colmap.get("dato_start") else "NULL"
+        c_dato_ny = _qident(colmap.get("dato_end")) if colmap.get("dato_end") else "NULL"
+
+        solgt_norm = _normalize_str_sql(c_solgt)
+        is_solgt_expr = _solgt_true_seller_aware_expr(solgt_norm, c_selger)
+        er_privat_expr = _privat_selger_expr(c_selger)
+        dato_ts = _to_timestamp_sql(c_dato)
+        dato_ny_ts = _to_timestamp_sql(c_dato_ny)
+        days_expr = f"(date_diff('second', {dato_ts}, {dato_ny_ts}) / 86400.0)"
+
+        # Aktiv i siste daglige snapshots (samme kilde som rekordrask-cross-check)
+        has_active = _ensure_active_finnkoder_table()
+        if has_active and selected_finnkode:
+            aktiv_expr = (
+                f"CASE WHEN '{selected_finnkode}' IN "
+                f"(SELECT FinnKode FROM {ACTIVE_FK_TABLE}) THEN true ELSE false END"
+            )
+        else:
+            aktiv_expr = "NULL"
+
+        tolk_sql = f"""
+          SELECT
+            {aktiv_expr} AS aktiv_i_siste_daily,
+            {er_privat_expr} AS er_privat_selger,
+            ({is_solgt_expr}) AS regnes_som_solgt,
+            {days_expr} AS dager_dato_til_dato_ny,
+            CAST({dato_ts} AS VARCHAR) AS dato_parsed,
+            CAST({dato_ny_ts} AS VARCHAR) AS dato_ny_parsed
+          FROM read_parquet('{path}')
+          WHERE {lookup_where}
+          {order_sql}
+          LIMIT 1
+        """
+        t = con.execute(tolk_sql, lookup_params).df()
+        t = t.where(pd.notna(t), None)
+        tolk = json.loads(t.to_json(orient="records"))[0] if not t.empty else {}
+
+        aktiv = bool(tolk.get("aktiv_i_siste_daily")) if tolk.get("aktiv_i_siste_daily") is not None else None
+        regnes_solgt = bool(tolk.get("regnes_som_solgt"))
+        dager = tolk.get("dager_dato_til_dato_ny")
+        # Rekordsolgt (gjeldende logikk): solgt + ikke aktiv + gyldige datoer + dager <= maks (3)
+        MAKS_DAGER_DEFAULT = 3
+        regnes_rekordsolgt = bool(
+            regnes_solgt
+            and aktiv is False
+            and dager is not None
+            and 0 <= dager <= MAKS_DAGER_DEFAULT
+        )
+
+        tolkning = {
+            "aktiv_i_siste_daily": aktiv,
+            "er_privat_selger": bool(tolk.get("er_privat_selger")) if tolk.get("er_privat_selger") is not None else None,
+            "solgt_rå": feltverdi(alle_felt, "solgt"),
+            "selger": feltverdi(alle_felt, "selger"),
+            "regnes_som_solgt": regnes_solgt,
+            "regnes_som_rekordsolgt": regnes_rekordsolgt,
+            "maks_dager_brukt": MAKS_DAGER_DEFAULT,
+            "dager_dato_til_dato_ny": round(dager, 3) if isinstance(dager, (int, float)) else None,
+            "dato_parsed": tolk.get("dato_parsed"),
+            "dato_ny_parsed": tolk.get("dato_ny_parsed"),
+        }
+
+        # Kort forklaring på hvorfor
+        forklaring = []
+        if aktiv is True:
+            forklaring.append("Bilen ligger i siste daglige snapshot og tolkes som fortsatt aktiv på Finn.")
+        elif aktiv is False:
+            forklaring.append("Bilen ligger ikke i siste daglige snapshot (borte fra Finn eller ikke fanget av scraper).")
+        else:
+            forklaring.append("Aktiv-status kunne ikke kontrolleres mot siste daglige snapshot.")
+        if tolkning["er_privat_selger"] is True:
+            forklaring.append("Selger tolkes som privat; 'FJERNET' regnes derfor som solgt.")
+        elif tolkning["er_privat_selger"] is False:
+            forklaring.append("Selger tolkes som forhandler; 'FJERNET' regnes ikke som bekreftet solgt.")
+
+        matchende_annonser = []
+        seen_finnkoder = set()
+        for record in records:
+            fk = normalisert_finnkode(record)
+            if fk and fk in seen_finnkoder:
+                continue
+            if fk:
+                seen_finnkoder.add(fk)
+            matchende_annonser.append({
+                "finnkode": fk,
+                "finn_url": FINN_BASE_URL + fk if fk else None,
+                "overskrift": feltverdi(record, "overskrift"),
+                "pris": feltverdi(record, "pris_ny", "pris_start"),
+                "solgt": feltverdi(record, "solgt"),
+                "dato": feltverdi(record, "dato_start"),
+                "dato_ny": feltverdi(record, "dato_end"),
+            })
+
+        return jsonify({
+            "status": "ok",
+            "soketype": search_type,
+            "sokeverdi": search_value,
+            "soketype_label": search_label,
+            "funnet": True,
+            "finnkode": selected_finnkode,
+            "finn_url": finn_url,
+            "flere_rader": len(matchende_annonser) > 1,
+            "antall_treff": len(matchende_annonser),
+            "matchende_annonser": matchende_annonser,
+            "identifikatorer": {
+                "regnr": feltverdi(
+                    alle_felt,
+                    "svv_kjennemerke_ordinart",
+                    "svv_regnr",
+                    "regnr",
+                ),
+                "personlig_skilt": feltverdi(alle_felt, "svv_kjennemerke_personlig"),
+                "vin": feltverdi(alle_felt, "svv_vin"),
+            },
+            "tolkning": tolkning,
+            "forklaring": forklaring,
+            "alle_felt": alle_felt,
+        })
+
+    except Exception as e:
+        traceback.print_exc()
+        return jsonify({"status": "error", "message": str(e)}), 500
+
+
 # ==========================================================
 # BILRADAR  –  leser forventet_pris/rabatt_pct fra parquet
 #              (scoring skjer i bil_kupp_analyse.py — peer-gruppe-basert)
@@ -1453,6 +2026,7 @@ def bil_rekordrask_data():
 BILRADAR_PARQUET_KEY = "calc/bil/bilradar_aktive.parquet"
 BILRADAR_SISTE_PREFIX = "raw/bil-time/"
 GOOD_DEAL_THRESHOLD = 10  # % rabatt for å regnes som godt kjøp
+RADAR_SISTE_TIMER = 24  # /radar/siste viser kun biler først sett innen så mange timer
 
 _BILRADAR_PARQUET_CACHE = {"etag": None, "df": None}
 _BILRADAR_PARQUET_LOCK = threading.Lock()
@@ -1460,10 +2034,6 @@ _BILRADAR_PARQUET_LOCK = threading.Lock()
 BILRADAR_HTML_CACHE = {"alle": {"html": None, "etag": None},
                        "siste": {"html": None, "csv_key": None}}
 BILRADAR_HTML_LOCK = threading.Lock()
-_BILRADAR_MODEL_LOCK = threading.Lock()
-_BILRADAR_MODEL_CACHE = {"modeller": None}
-_BILRADAR_MODEL_LOCAL_PATH = os.path.join(os.path.dirname(__file__), "bil_prismodell.joblib")
-_BILRADAR_MODEL_S3_KEY = "calc/bil/bil_prismodell.joblib"
 
 def _get_bilradar_html_template() -> str:
     """Leser BilRadar HTML-template fra disk."""
@@ -1482,9 +2052,9 @@ def _lag_json_data_fra_parquet(df: pd.DataFrame) -> str:
         "Karosseri": "ka", "Pris_ny": "p", "Pris": "pf",
         "selger": "s", "sted": "st", "fylke": "fy", "forhandler": "fh",
         "BildeURL": "im", "forventet_pris": "ep", "rabatt_pct": "r",
-        "hurtigpris": "hp",
+        "hurtigpris": "hp", "innbyttepris": "ib",
     }
-    int_keys = {"i", "a", "k", "p", "pf", "ep", "hp"}
+    int_keys = {"i", "a", "k", "p", "pf", "ep", "hp", "ib"}
     cars = []
     for _, row in df.iterrows():
         car = {}
@@ -1518,6 +2088,18 @@ def _lag_json_data_fra_parquet(df: pd.DataFrame) -> str:
                     car["dm"] = dm
             except Exception:
                 pass
+        # Popularitet (bil_favoritter): 0 er en gyldig verdi, i motsetning til
+        # pris/km over, så disse tas med når de er målt.
+        for src, dst, desimaler in (("Favoritter_ny", "fv", 0), ("fav_per_dag", "fpd", 1),
+                                    ("fav_1t", "f1", 0), ("fav_24t", "f24", 0)):
+            v = row.get(src)
+            try:
+                fv = float(v)
+            except (TypeError, ValueError):
+                continue
+            if np.isnan(fv):
+                continue
+            car[dst] = round(fv, desimaler) if desimaler else int(round(fv))
         if "p" not in car:
             car["p"] = 0
         if "r" not in car:
@@ -1526,77 +2108,63 @@ def _lag_json_data_fra_parquet(df: pd.DataFrame) -> str:
     return _json.dumps(cars, ensure_ascii=False, separators=(",", ":"))
 
 
-def _hent_bilradar_modell(s3):
-    with _BILRADAR_MODEL_LOCK:
-        if _BILRADAR_MODEL_CACHE["modeller"] is not None:
-            return _BILRADAR_MODEL_CACHE["modeller"]
-        modeller = last_modell_lokal_eller_s3(
-            local_path=_BILRADAR_MODEL_LOCAL_PATH,
-            s3_client=s3,
-            bucket=S3_BUCKET_NAME,
-            key=_BILRADAR_MODEL_S3_KEY,
-        )
-        _BILRADAR_MODEL_CACHE["modeller"] = modeller
-        return modeller
-
-
 def start_bilradar_warmup():
-    """Last prismodellen i en bakgrunnstråd ved app-oppstart, slik at
-    scorer_biler er rask når første /bil/finn-sok-request kommer.
+    """Varm opp pris-tabellene (lookup/variant + peer-WLS) i en bakgrunnstråd
+    ved app-oppstart, slik at scorer_biler er rask når første
+    /bil/finn-sok-request kommer.
 
-    Modellen er ~150 MB og deserialisering tar 2-3 minutter — uten
-    warmup ville første request blokkert såpass lenge at gunicorn-
-    workeren risikerer å treffe timeout og dø."""
+    Merk: den tunge ML-modellen (~150 MB) lastes ikke lenger — all scoring
+    bruker lookup + peer-WLS (modeller=None), og /radar leser ferdig-scoret
+    parquet."""
     def _warmup():
+        # Varmer opp de lette tabellene scorer_biler bruker (lookup/variant +
+        # peer-WLS). Den tunge ML-modellen lastes IKKE lenger — /finn-sok scorer
+        # med modeller=None (lookup + peer), og /radar leser ferdig-scoret parquet.
         try:
-            print("[BilRadar/warmup] Starter modell-lasting i bakgrunn ...")
+            print("[BilRadar/warmup] Varmer opp pris-tabeller i bakgrunn ...")
             t0 = time.time()
             s3 = _get_s3_client()
-            _hent_bilradar_modell(s3)
-            print(f"[BilRadar/warmup] Modell klar etter {time.time() - t0:.1f}s")
+            try:
+                last_lookup(local_path=LOOKUP_LOCAL_PATH, s3_client=s3, bucket=S3_BUCKET_NAME)
+                print("[BilRadar/warmup] Lookup-tabell klar")
+            except Exception as exc:
+                print(f"[BilRadar/warmup] Lookup feilet ({exc!r}) — bruker lokal/ingen")
+            try:
+                from bilradar_peer import last_peer_koef, PEER_LOCAL_PATH
+                last_peer_koef(local_path=PEER_LOCAL_PATH, s3_client=s3, bucket=S3_BUCKET_NAME)
+                print("[BilRadar/warmup] Peer-koeffisienter klare")
+            except Exception as exc:
+                print(f"[BilRadar/warmup] Peer-koeff feilet ({exc!r}) — bruker lokal/ingen")
+            print(f"[BilRadar/warmup] Ferdig etter {time.time() - t0:.1f}s")
         except Exception as exc:
-            # Logg, men ikke krasje appen — lazy load vil fortsatt funke
-            # selv om warmup feiler.
+            # Logg, men ikke krasje appen — lazy load vil fortsatt funke.
             print(f"[BilRadar/warmup] Feilet ({exc!r}) — faller tilbake til lazy load")
 
-    threading.Thread(target=_warmup, name="bilradar-modell-warmup", daemon=True).start()
+    threading.Thread(target=_warmup, name="bilradar-warmup", daemon=True).start()
 
 
-def _normaliser_df_for_scoring(df: pd.DataFrame) -> pd.DataFrame:
-    """Normaliser kolonner slik at scorer_biler kan brukes på både CSV- og parquet-data."""
-    out = df.copy()
-    rename_map = {
-        "fylke": "Fylke",
-        "sted": "Sted",
-        "selger": "Selger",
-        "forhandler": "Forhandler",
-        "girkasse": "Girkasse",
-        "drivstoff": "Drivstoff",
-        "hjuldrift": "Hjuldrift",
-        "årstall": "Årstall",
-        "kjørelengde": "Kjørelengde",
-        "Pris_ny": "Pris",
-    }
-    for src, dst in rename_map.items():
-        if src in out.columns and dst not in out.columns:
-            out = out.rename(columns={src: dst})
-    if "Pris" in out.columns:
-        out["Pris"] = (
-            out["Pris"]
-            .astype(str)
-            .str.replace(r"[^\d]", "", regex=True)
-            .replace("", np.nan)
-        )
-    return out
+@bil_bp.route('/reload', methods=['POST', 'GET'])
+def bil_reload():
+    """Tøm cachene for lookup-tabell (+ variantkatalog) og re-last fra S3, slik
+    at ny verdsettelse slår inn uten ny deploy. Kjøres av cron/GitHub Action
+    etter at ny prislookup.csv er lastet opp til S3."""
+    from bilradar_lookup import reload_lookup
 
+    reloaded = {"lookup": True}
+    reload_lookup()
+    try:
+        from bil_variant_klassifiserer import reload_variantkatalog
+        reload_variantkatalog()
+        reloaded["variantkatalog"] = True
+    except Exception:
+        reloaded["variantkatalog"] = False
 
-def _score_manglende_biler(df: pd.DataFrame, s3) -> pd.DataFrame:
-    """Kjør live-scoring for biler som mangler forventet_pris/rabatt_pct."""
-    if df.empty:
-        return df
-    modeller = _hent_bilradar_modell(s3)
-    df_norm = _normaliser_df_for_scoring(df)
-    return scorer_biler(df_norm, modeller, threshold=GOOD_DEAL_THRESHOLD)
+    try:
+        s3 = _get_s3_client()
+        lookup = last_lookup(local_path=LOOKUP_LOCAL_PATH, s3_client=s3, bucket=S3_BUCKET_NAME)
+        return jsonify({"ok": True, "reloaded": reloaded, "lookup_grupper": int(len(lookup))})
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
 
 
 def _les_parquet_aktive(s3) -> tuple:
@@ -1638,7 +2206,7 @@ def bil_radar_alle():
             print("[BilRadar/alle] Cache – serverer direkte")
             return Response(cached["html"], mimetype='text/html')
 
-        df_scoret = df[df["forventet_pris"].notna() & (df["forventet_pris"] > 0)].copy()
+        df_scoret = df[_radar_utvalg(df)].copy()
         print(f"[BilRadar/alle] {len(df_scoret)}/{len(df)} biler med scoring")
 
         data_json = _lag_json_data_fra_parquet(df_scoret)
@@ -1663,6 +2231,47 @@ def bil_radar_alle():
         abort(500, description=f"Feil i BilRadar (alle): {e}")
 
 
+def _radar_utvalg(df: pd.DataFrame) -> pd.Series:
+    """Biler BilRadar viser: de med beregnet verdi, pluss de som har
+    favoritter (så «mest lagret» også tar med biler modellen ikke dekker)."""
+    scoret = pd.to_numeric(df["forventet_pris"], errors="coerce").fillna(0) > 0
+    if "Favoritter_ny" in df.columns:
+        scoret |= pd.to_numeric(df["Favoritter_ny"], errors="coerce").fillna(0) > 0
+    return scoret
+
+
+def _filtrer_ferske_biler(df, timer=RADAR_SISTE_TIMER, naa=None):
+    """Behold kun rader der bilen er *ny det siste døgnet* — dvs. første gang
+    observert (kolonnen ``Dato``) innen de siste ``timer`` timene.
+
+    Ren funksjon (ingen S3/Flask) slik at den er enkel å teste. Rader uten
+    gyldig ``Dato`` droppes: vi kan da ikke vite at bilen er fersk. Mangler
+    ``Dato``-kolonnen helt, returneres df uendret (med en advarsel) framfor å
+    tømme siden på grunn av et dataproblem.
+    """
+    if df is None or df.empty:
+        return df
+    if "Dato" not in df.columns:
+        print(
+            "[BilRadar/siste] ADVARSEL: mangler Dato-kolonne — "
+            "kan ikke begrense til siste døgn, viser alle scorede biler"
+        )
+        return df
+
+    dato_sett = pd.to_datetime(df["Dato"], errors="coerce")
+    # Datoene lagres tidssone-naivt (konsolider_data bruker naive datetime).
+    # Skulle de likevel være tz-bevisste, fjern tz så sammenligningen mot en
+    # naiv "nå" ikke feiler.
+    if getattr(dato_sett.dtype, "tz", None) is not None:
+        dato_sett = dato_sett.dt.tz_localize(None)
+
+    if naa is None:
+        naa = pd.Timestamp.now()
+    grense = naa - pd.Timedelta(hours=timer)
+    fersk_mask = dato_sett.notna() & (dato_sett >= grense)
+    return df[fersk_mask].copy()
+
+
 @bil_bp.route('/radar/siste')
 def bil_radar_siste():
     import time as _time
@@ -1674,9 +2283,16 @@ def bil_radar_siste():
         head = s3.head_object(Bucket=S3_BUCKET_NAME, Key=latest_key)
         latest_etag = (head.get("ETag") or "").strip('"')
 
+        # Cache-nøkkelen inkluderer en time-bøtte i tillegg til etag, slik at
+        # ferskhetsfilteret (Dato innen siste RADAR_SISTE_TIMER timer) regnes på
+        # nytt minst hver time – ellers ville en cachet side vist biler som har
+        # falt ut av 24-timers-vinduet så lenge parquet-filen var uendret.
+        time_bucket = int(pd.Timestamp.now().timestamp() // 3600)
+        cache_key = f"{latest_etag}:{time_bucket}"
+
         with BILRADAR_HTML_LOCK:
             cached = BILRADAR_HTML_CACHE["siste"].copy()
-        if cached["html"] and cached["csv_key"] == latest_etag:
+        if cached["html"] and cached["csv_key"] == cache_key:
             print("[BilRadar/siste] Cache – serverer direkte")
             return Response(cached["html"], mimetype='text/html')
 
@@ -1695,52 +2311,40 @@ def bil_radar_siste():
                 df_siste = df_siste[aktiv_mask].copy()
             else:
                 print("[BilRadar/siste] Ingen kjente 'ikke-solgt'-verdier i Solgt-kolonnen, hopper over Solgt-filter")
-        for col in ["forventet_pris", "hurtigpris", "rabatt_pct"]:
-            if col not in df_siste.columns:
-                df_siste[col] = np.nan
-        if "modell_nivaa" not in df_siste.columns:
-            # Skal inneholde tekstverdier ("Nivå 1", "Nivå 2", "Generell"), så bruk objekt-dtype.
-            # Hindrer pandas FutureWarning ved senere df_siste.loc[..., "modell_nivaa"] = <str>.
-            df_siste["modell_nivaa"] = pd.Series(pd.NA, index=df_siste.index, dtype="object")
+        recent_koder = set()
+        if "FinnKode" in df_siste.columns:
+            recent_koder = set(
+                pd.to_numeric(df_siste["FinnKode"], errors="coerce").dropna().astype("int64")
+            )
         print(f"[BilRadar/siste] {len(df_siste)} biler i database_biler_siste")
 
-        mangler_scoring_mask = df_siste["forventet_pris"].isna() | (pd.to_numeric(df_siste["forventet_pris"], errors="coerce") <= 0)
-        antall_mangler_scoring = int(mangler_scoring_mask.sum())
-        if antall_mangler_scoring > 0:
-            print(f"[BilRadar/siste] Live-scoring av {antall_mangler_scoring} biler uten forventet pris")
-            try:
-                df_live = _score_manglende_biler(df_siste[mangler_scoring_mask].copy(), s3)
-                kolonner_a_oppdatere = [c for c in ["forventet_pris", "hurtigpris", "rabatt_pct", "modell_nivaa"] if c in df_live.columns]
-                oppdatert = df_live.set_index("FinnKode")[kolonner_a_oppdatere]
-                df_siste = df_siste.set_index("FinnKode")
-                for col in kolonner_a_oppdatere:
-                    if col not in df_siste.columns:
-                        if col == "modell_nivaa":
-                            df_siste[col] = pd.Series(pd.NA, index=df_siste.index, dtype="object")
-                        else:
-                            df_siste[col] = np.nan
-                    if col == "modell_nivaa" and df_siste[col].dtype != "object":
-                        df_siste[col] = df_siste[col].astype("object")
-                    df_siste.loc[oppdatert.index, col] = oppdatert[col]
-                df_siste = df_siste.reset_index()
-            except Exception as exc:
-                # Modell-lasting kan feile hvis modellen er for stor for instansen.
-                # Vi vil heller servere uscoret data enn å la worker dø.
-                print(f"[BilRadar/siste] Live-scoring feilet ({exc!r}) – fortsetter uten")
-                traceback.print_exc()
+        # Scorene hentes fra den ferdig-scorede bilradar_aktive.parquet (skrevet
+        # av scoring-jobben: lookup/variant + peer-WLS). Vi live-scorer IKKE her
+        # lenger — det lastet den tunge ML-modellen (~150 MB) på selve
+        # web-requesten og kunne henge i minutter → timeout. Ferske biler dukker
+        # opp så snart neste scoring-kjøring (timevis / ved innlegging fra Pi)
+        # har tatt dem med. Samme motor/tall som /radar/alle.
+        df_aktive, _ = _les_parquet_aktive(s3)
+        if "FinnKode" in df_aktive.columns and recent_koder:
+            df_scoret = df_aktive[
+                df_aktive["FinnKode"].isin(recent_koder)
+                & _radar_utvalg(df_aktive)
+            ].copy()
+        else:
+            df_scoret = df_aktive.iloc[0:0].copy()
+        print(f"[BilRadar/siste] {len(df_scoret)}/{len(df_siste)} biler med scoring (fra bilradar_aktive)")
 
-        df_scoret = df_siste[df_siste["forventet_pris"].notna() & (df_siste["forventet_pris"] > 0)].copy()
-        if df_scoret.empty and "FinnKode" in df_siste.columns:
-            print("[BilRadar/siste] 0 scorede biler i database_biler_siste, forsøker å hente scoring fra bilradar_aktive.parquet")
-            df_aktive, _ = _les_parquet_aktive(s3)
-            if "FinnKode" in df_aktive.columns:
-                koder = set(pd.to_numeric(df_siste["FinnKode"], errors="coerce").dropna().astype("int64"))
-                df_scoret = df_aktive[
-                    df_aktive["FinnKode"].isin(koder)
-                    & df_aktive["forventet_pris"].notna()
-                    & (df_aktive["forventet_pris"] > 0)
-                ].copy()
-        print(f"[BilRadar/siste] {len(df_scoret)}/{len(df_siste)} biler med scoring")
+        # Ferskhetsfilter: "Siste døgn" skal KUN vise biler som er nye det siste
+        # døgnet, dvs. første gang observert (Dato) innen de siste
+        # RADAR_SISTE_TIMER timene. Uten dette listet siden alle aktive annonser
+        # (samme utvalg som /radar/alle), stikk i strid med lovnaden på
+        # velgersiden: "Scorer kun nye biler fra siste 24 timer".
+        antall_for = len(df_scoret)
+        df_scoret = _filtrer_ferske_biler(df_scoret, RADAR_SISTE_TIMER)
+        print(
+            f"[BilRadar/siste] Ferskhetsfilter (siste {RADAR_SISTE_TIMER} t): "
+            f"{len(df_scoret)}/{antall_for} biler"
+        )
 
         data_json = _lag_json_data_fra_parquet(df_scoret)
         elapsed = _time.perf_counter() - t0
@@ -1759,7 +2363,7 @@ def bil_radar_siste():
 
         with BILRADAR_HTML_LOCK:
             BILRADAR_HTML_CACHE["siste"]["html"] = html
-            BILRADAR_HTML_CACHE["siste"]["csv_key"] = latest_etag
+            BILRADAR_HTML_CACHE["siste"]["csv_key"] = cache_key
 
         print(f"[BilRadar/siste] Ferdig: {len(df_scoret)} biler p\u00e5 {elapsed:.1f}s")
         return Response(html, mimetype='text/html')
@@ -1869,10 +2473,11 @@ def bil_innbytte_side():
                     modell = (flat.get("svv_handelsbetegnelse") or flat.get("svv_typebetegnelse") or "").strip()
                     drivstoff_svv = (flat.get("svv_drivstoff_navn") or "").strip()
                     reg_norge = (flat.get("svv_registrert_forste_gang_norge") or "")
+                    reg_forste = (flat.get("svv_registrert_forste_gang") or reg_norge)
 
                     target_year = None
-                    if reg_norge and len(reg_norge) >= 4 and reg_norge[:4].isdigit():
-                        target_year = int(reg_norge[:4])
+                    if reg_forste and len(reg_forste) >= 4 and reg_forste[:4].isdigit():
+                        target_year = int(reg_forste[:4])
 
                     aksler_med_drift = flat.get("svv_antall_aksler_med_drift")
                     hjuldrift_filter = None
@@ -1895,6 +2500,7 @@ def bil_innbytte_side():
                         "motor_cm3": flat.get("svv_slagvolum_cm3"),
                         "motor_kw": flat.get("svv_maks_netto_effekt_kw"),
                         "aksler_med_drift": flat.get("svv_antall_aksler_med_drift"),
+                        "forstegang": reg_forste or None,
                         "forstegang_norge": flat.get("svv_registrert_forste_gang_norge"),
                         "forstegang_utland": flat.get("svv_forstegang_reg_dato_utland"),
                         "bruktimportert": bool(flat.get("svv_bruktimportert")),
@@ -2159,6 +2765,49 @@ def bil_innbytte_side():
                             rows = rows.where(pd.notna(rows), None)
                             records = json.loads(rows.to_json(orient='records', date_format='iso'))
 
+                            # Variant-bevisst filtrering for elbil: hold de
+                            # sammenlignbare bilene til samme batteripakke/
+                            # utstyrsvariant som målbilen når vi klarer å
+                            # klassifisere. Uendret for bensin/diesel (ingen
+                            # katalog → ingen variant → ingen filtrering).
+                            if records:
+                                try:
+                                    from bil_variant_klassifiserer import (
+                                        klassifiser_varianter,
+                                        last_variantkatalog,
+                                    )
+                                    katalog = last_variantkatalog()
+                                    svv_rekkevidde = _to_int_safe(
+                                        flat.get("svv_elektrisk_rekkevidde_km")
+                                    )
+                                    mal_df = pd.DataFrame([{
+                                        "Produsent": merke,
+                                        "Modell": selected_modell or modell,
+                                        "årstall": target_year,
+                                        "rekkevidde_km": svv_rekkevidde,
+                                    }])
+                                    mal_vid = klassifiser_varianter(mal_df, katalog)[0].iloc[0]
+                                    if mal_vid:
+                                        comp_df = pd.DataFrame([{
+                                            "Produsent": r.get("produsent"),
+                                            "Modell": r.get("modell"),
+                                            "årstall": r.get("arstall"),
+                                            "rekkevidde_km": r.get("rekkevidde"),
+                                        } for r in records])
+                                        comp_vid = klassifiser_varianter(comp_df, katalog)[0].tolist()
+                                        same = [rec for rec, v in zip(records, comp_vid) if v == mal_vid]
+                                        debug_context["variant_id"] = mal_vid
+                                        debug_context["antall_for_variant"] = len(records)
+                                        debug_context["antall_etter_variant"] = len(same)
+                                        # Krev nok igjen til at medianen er meningsfull;
+                                        # ellers behold alle (bedre bredt enn tomt).
+                                        if len(same) >= 3:
+                                            records = same
+                                        else:
+                                            debug_context["variant_for_faa_treff"] = True
+                                except Exception:
+                                    traceback.print_exc()
+
                             if not records and not model_selection:
                                 error = "Fant ingen gode sammenlignbare biler med dagens kriterier."
                             elif not model_selection:
@@ -2181,8 +2830,31 @@ def bil_innbytte_side():
                                     p25_pris = int(prisserie.quantile(0.25))
                                     p75_pris = int(prisserie.quantile(0.75))
                                     minimum_salgspris = int(min(priser))
+
+                                    # Hurtigpris = markedsklarende pris: median
+                                    # blant biler solgt innen 3 dager. For få
+                                    # hurtigsalg → bruk p25 som proxy. Dette
+                                    # erstatter den outlier-sårbare "billigste
+                                    # enkeltbil" som gulv for innbyttet.
+                                    fast_priser = []
+                                    for r in records:
+                                        d = r.get("dager_annonsert")
+                                        pr = r.get("pris")
+                                        if d is None or pr is None:
+                                            continue
+                                        try:
+                                            if int(d) <= 3 and int(pr) > 0:
+                                                fast_priser.append(int(pr))
+                                        except (TypeError, ValueError):
+                                            continue
+                                    if len(fast_priser) >= 3:
+                                        hurtigpris = int(pd.Series(fast_priser).median())
+                                    else:
+                                        hurtigpris = p25_pris
+                                    hurtigpris = min(hurtigpris, median_pris)
+
                                     median_minus_15 = int(round(median_pris * 0.85))
-                                    innbyttepris = min(median_minus_15, minimum_salgspris)
+                                    innbyttepris = min(median_minus_15, hurtigpris)
 
                                     # Sorter visningen stigende på pris (default).
                                     records_sorted = sorted(
@@ -2198,6 +2870,7 @@ def bil_innbytte_side():
                                         "kriterier_brukt": debug_context,
                                         "innbyttepris": innbyttepris,
                                         "median_minus_15": median_minus_15,
+                                        "hurtigpris": hurtigpris,
                                         "laveste_salgspris": minimum_salgspris,
                                         "median_pris": median_pris,
                                         "pris_p25": p25_pris,
@@ -2752,24 +3425,66 @@ def bil_finn_sok():
                 "title": title,
             })
 
-    # BilRadar-score: forsøk scoring av ALLE biler (både i DB og ikke i DB).
+    # BilRadar-score: gjenbruk ferdige scorer fra bilradar_aktive.parquet der vi
+    # har bilen (raskt, og samme tall som /radar), og live-score kun resten.
+    # Rabatt regnes mot den LIVE FINN-prisen (den kan ha endret seg siden batch).
     score_map: dict = {}
     if rows:
+        want = {str(r["finnkode"]) for r in rows}
+        pris_by_fk = {str(r["finnkode"]): _to_int_safe(r.get("Pris")) for r in rows}
+
+        # 1) Ferdige scorer fra bilradar_aktive.parquet
+        aktive_scores: dict = {}
         try:
-            df_score = pd.DataFrame(rows)
-            modeller = _hent_bilradar_modell(_get_s3_client())
-            df_scored = scorer_biler(df_score, modeller)
-            for _, sc_row in df_scored.iterrows():
-                fk = str(sc_row.get("FinnKode"))
-                score_map[fk] = {
-                    "forventet_pris": sc_row.get("forventet_pris"),
-                    "hurtigpris": sc_row.get("hurtigpris"),
-                    "rabatt_pct": sc_row.get("rabatt_pct"),
-                    "modell_nivaa": sc_row.get("modell_nivaa"),
-                }
+            df_aktive, _ = _les_parquet_aktive(_get_s3_client())
+            if df_aktive is not None and not df_aktive.empty and "FinnKode" in df_aktive.columns:
+                a = df_aktive.copy()
+                a["_fk"] = a["FinnKode"].astype(str).str.replace(r"\.0$", "", regex=True)
+                a = a[a["_fk"].isin(want)].drop_duplicates("_fk", keep="last")
+                for _, ar in a.iterrows():
+                    fk = ar["_fk"]
+                    forv = ar.get("forventet_pris")
+                    live_pris = pris_by_fk.get(fk)
+                    rab = None
+                    try:
+                        fv = float(forv)
+                        if fv > 0 and live_pris and live_pris > 0:
+                            rab = round((fv - live_pris) / fv * 100, 1)
+                    except (TypeError, ValueError):
+                        pass
+                    aktive_scores[fk] = {
+                        "forventet_pris": forv,
+                        "hurtigpris": ar.get("hurtigpris"),
+                        "innbyttepris": ar.get("innbyttepris"),
+                        "rabatt_pct": rab,
+                        "modell_nivaa": ar.get("modell_nivaa"),
+                    }
         except Exception as e:
-            print(f"[finn_sok] BilRadar-scoring feilet: {e}")
-            traceback.print_exc()
+            print(f"[finn_sok] Klarte ikke hente ferdige scorer fra bilradar_aktive: {e}")
+        score_map.update(aktive_scores)
+
+        # 2) Live-score kun biler uten ferdig score (nye/ukjente annonser)
+        rows_to_score = [r for r in rows if str(r["finnkode"]) not in aktive_scores]
+        if rows_to_score:
+            try:
+                df_score = pd.DataFrame(rows_to_score)
+                # Uten ML-modell (modeller=None): lookup/variant primær +
+                # peer-WLS fallback. Slipper å laste den ~150 MB store modellen
+                # på web-requesten — samme motor som /radar.
+                df_scored = scorer_biler(df_score, modeller=None)
+                for _, sc_row in df_scored.iterrows():
+                    fk = str(sc_row.get("FinnKode"))
+                    score_map[fk] = {
+                        "forventet_pris": sc_row.get("forventet_pris"),
+                        "hurtigpris": sc_row.get("hurtigpris"),
+                        "innbyttepris": sc_row.get("innbyttepris"),
+                        "rabatt_pct": sc_row.get("rabatt_pct"),
+                        "modell_nivaa": sc_row.get("modell_nivaa"),
+                    }
+            except Exception as e:
+                print(f"[finn_sok] BilRadar-scoring feilet: {e}")
+                traceback.print_exc()
+        print(f"[finn_sok] {len(aktive_scores)} fra bilradar_aktive, {len(rows_to_score)} live-scoret")
 
     treff = []
     innev_ar = datetime.now().year
@@ -2820,6 +3535,7 @@ def bil_finn_sok():
             "sted": sted,
             "forventet_pris": _to_int_safe(sc.get("forventet_pris")),
             "hurtigpris": _to_int_safe(sc.get("hurtigpris")),
+            "innbyttepris": _to_int_safe(sc.get("innbyttepris")),
             "rabatt_pct": rab_val,
             "modell_nivaa": sc.get("modell_nivaa"),
             "i_db": r.get("i_db", False),

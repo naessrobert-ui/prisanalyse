@@ -24,6 +24,9 @@
         .right { text-align: right; white-space: nowrap; }
         .small { font-size: .85rem; }
         .chip { display: inline-block; background: #1d355b; border: 1px solid #315789; border-radius: 999px; padding: 2px 10px; font-size: .8rem; margin-right: 8px; }
+        th.sorterbar { cursor: pointer; user-select: none; }
+        th.sorterbar:hover { color: #fff; }
+        .sortpil { font-size: .75em; opacity: .8; margin-left: 4px; }
     </style>
 </head>
 <body>
@@ -31,6 +34,93 @@
     <p><a href="{{ url_for('regnskap.regnskap_hub') }}">← Til regnskap</a></p>
     <h1>Analyse av inntjening per næringskode</h1>
     <p class="muted">Start på overordnede sektorkoder (2 sifre), bor deg ned og sammenlign kommuner for valgt sektor.</p>
+
+    <section class="card" id="fylkeCard">
+        <h2 style="margin:0;">Fylkesaggregat</h2>
+        <p class="muted small">Samlet for et helt fylke: antall bedrifter, hva de tjener til sammen og fordelingen på sektorer. Vestland dekker også historiske kommunenummer (Hordaland/Sogn og Fjordane).</p>
+        <div class="grid">
+            <div>
+                <label for="fylkeSelect">Fylke</label>
+                <select id="fylkeSelect"><option value="46">Vestland</option></select>
+            </div>
+            <div>
+                <label for="fylkeOrgform">Selskapsform</label>
+                <select id="fylkeOrgform">
+                    <option value="AS" selected>AS (aksjeselskap)</option>
+                    <option value="alle">Alle former</option>
+                </select>
+            </div>
+            <div>
+                <label for="fylkeAar">Regnskapsår (valgfritt)</label>
+                <input id="fylkeAar" type="number" min="2000" max="2035" placeholder="Siste tilgjengelige">
+            </div>
+        </div>
+        <div class="actions">
+            <button id="fylkeBtn" type="button">Hent fylkestall</button>
+            <button id="fylkeOppdaterBtn" class="alt" type="button" title="Beregner tallene på nytt for alle fylker">Oppdater underliggende tall</button>
+        </div>
+        <p id="fylkeStatus" class="muted small">Velg fylke og hent tall.</p>
+        <p id="fylkeFerskhet" class="muted small"></p>
+        <div id="fylkeKpis" class="grid" style="margin-top:12px;"></div>
+    </section>
+
+    <section class="card" id="fylkeSektorCard" style="display:none;">
+        <h2 style="margin:0;">Sektorer i fylket</h2>
+        <p class="muted small">Næringshovedområder (NACE-seksjon), sortert på samlet omsetning.</p>
+        <table>
+            <thead>
+            <tr>
+                <th>Sektor</th>
+                <th>Næringshovedområde</th>
+                <th class="right">Bedrifter</th>
+                <th class="right">Med omsetning</th>
+                <th class="right">Sum omsetning</th>
+                <th class="right">Sum årsresultat</th>
+            </tr>
+            </thead>
+            <tbody id="fylkeSektorBody"></tbody>
+        </table>
+    </section>
+
+    <section class="card" id="fylkeKommuneCard" style="display:none;">
+        <h2 style="margin:0;">Kommuner i fylket</h2>
+        <p class="muted small">Sortert på samlet omsetning. Klikk en rad for å se de største selskapene i kommunen.</p>
+        <table>
+            <thead>
+            <tr>
+                <th>Kommune</th>
+                <th class="right">Bedrifter</th>
+                <th class="right">Med omsetning</th>
+                <th class="right">Sum omsetning</th>
+                <th class="right">Sum årsresultat</th>
+                <th class="right innb-kol" style="display:none;">Innbyggere</th>
+                <th class="right innb-kol" style="display:none;">Oms./innb.</th>
+                <th class="right innb-kol" style="display:none;">Res./innb.</th>
+                <th class="right innb-kol" style="display:none;">Bedr./1000 innb.</th>
+            </tr>
+            </thead>
+            <tbody id="fylkeKommuneBody"></tbody>
+        </table>
+    </section>
+
+    <section class="card" id="fylkeToppCard" style="display:none;">
+        <h2 style="margin:0;">Største selskaper</h2>
+        <p class="muted small" id="fylkeToppHint">Klikk en sektor eller kommune over.</p>
+        <table>
+            <thead>
+            <tr>
+                <th>Selskap</th>
+                <th>Kommune</th>
+                <th>Næringskode</th>
+                <th class="right">Omsetning</th>
+                <th class="right">Årsresultat</th>
+                <th class="right">Ansatte</th>
+                <th class="right">Omsetn./ansatt</th>
+            </tr>
+            </thead>
+            <tbody id="fylkeToppBody"></tbody>
+        </table>
+    </section>
 
     <section class="card">
         <div class="grid">
@@ -80,7 +170,7 @@
                 <th class="right">Andel overskudd</th>
                 <th class="right">Omsetn./ansatt</th>
                 <th class="right">Resultat/ansatt</th>
-                <th>Handling</th>
+                <th data-nosort>Handling</th>
             </tr>
             </thead>
             <tbody id="sectorBody">
@@ -159,7 +249,7 @@
         }
         tbody.innerHTML = rows.map((row) => `
             <tr>
-                <td><strong>${row.code || '—'}</strong></td>
+                <td data-sort="${row.code || ''}"><strong>${row.code || '—'}</strong></td>
                 <td>${row.description || 'Ukjent sektor'}</td>
                 <td class="right">${fmtNumber(row.company_count)}</td>
                 <td class="right">${fmtNumber(row.company_count_with_regnskap)}</td>
@@ -193,7 +283,7 @@
         }
         tbody.innerHTML = rows.map((row) => `
             <tr>
-                <td>${row.kommunenavn || 'Ukjent'} <span class="muted">(${row.kommunenummer || '—'})</span></td>
+                <td data-sort="${row.kommunenavn || row.kommunenummer || ''}">${row.kommunenavn || 'Ukjent'} <span class="muted">(${row.kommunenummer || '—'})</span></td>
                 <td class="right">${fmtNumber(row.company_count)}</td>
                 <td class="right">${fmtNumber(row.company_count_with_regnskap)}</td>
                 <td class="right">${fmtNumber(row.sum_omsetning)}</td>
@@ -230,6 +320,336 @@
     });
 
     run();
+})();
+</script>
+
+<script>
+(() => {
+    const fstate = { fylke: '46', fylkeNavn: 'Vestland', orgform: 'AS', aar: '' };
+    const get = (id) => document.getElementById(id);
+
+    // Robust JSON-henting: håndterer HTML-feilsider (typisk gateway-timeout) og
+    // 5xx pent, i stedet for «Unexpected token '<'».
+    async function hentJson(url) {
+        const res = await fetch(url, { headers: { 'Accept': 'application/json' } });
+        const tekst = await res.text();
+        let data = null;
+        try { data = JSON.parse(tekst); } catch (_) { /* ikke JSON */ }
+        if (!res.ok) {
+            if (data && data.detail) throw new Error(data.detail);
+            if (res.status >= 500) throw new Error(`Serverfeil (HTTP ${res.status}) – spørringen kan ha brukt for lang tid. Prøv igjen om litt.`);
+            throw new Error(`HTTP ${res.status}`);
+        }
+        if (data === null) throw new Error('Serveren svarte ikke med gyldige data (mulig tidsavbrudd). Prøv igjen om litt.');
+        return data;
+    }
+    const fmtNumber = (v) => {
+        if (v === null || v === undefined || v === '') return '—';
+        const n = Number(v);
+        if (!Number.isFinite(n)) return '—';
+        return new Intl.NumberFormat('nb-NO', { maximumFractionDigits: 0 }).format(n);
+    };
+    // Store beløp: vis i millioner kroner for lesbarhet.
+    const fmtMillion = (v) => {
+        if (v === null || v === undefined || v === '') return '—';
+        const n = Number(v);
+        if (!Number.isFinite(n)) return '—';
+        return `${new Intl.NumberFormat('nb-NO', { maximumFractionDigits: 1 }).format(n / 1e6)} mill.`;
+    };
+
+    function kpiTile(label, value, sub) {
+        return `<div class="card" style="margin-top:0;">
+            <div class="muted small">${label}</div>
+            <div style="font-size:1.5rem; font-weight:700; margin-top:4px;">${value}</div>
+            ${sub ? `<div class="muted small" style="margin-top:2px;">${sub}</div>` : ''}
+        </div>`;
+    }
+
+    async function loadFylker() {
+        try {
+            const res = await fetch('/regnskap/api/fylke/list', { headers: { 'Accept': 'application/json' } });
+            if (!res.ok) return;
+            const data = await res.json();
+            const sel = get('fylkeSelect');
+            const fylker = data.fylker || [];
+            if (!fylker.length) return;
+            sel.innerHTML = fylker.map(f => `<option value="${f.nummer}">${f.navn}</option>`).join('');
+            sel.value = '46'; // Vestland som standard
+        } catch (_) { /* behold statisk fallback-option */ }
+    }
+
+    function renderKpis(t, fylkeNavn) {
+        const box = get('fylkeKpis');
+        const dekning = t.antall_bedrifter
+            ? `${fmtNumber(t.antall_med_regnskap)} med regnskap (${Math.round(100 * t.antall_med_regnskap / t.antall_bedrifter)} %)`
+            : '';
+        box.innerHTML = [
+            kpiTile('Bedrifter i ' + fylkeNavn, fmtNumber(t.antall_bedrifter), dekning),
+            kpiTile('Samlet omsetning', fmtMillion(t.total_omsetning), 'kr, siste regnskap'),
+            kpiTile('Samlet årsresultat', fmtMillion(t.total_aarsresultat), `${fmtNumber(t.antall_med_overskudd)} med overskudd`),
+            kpiTile('Samlet driftsresultat', fmtMillion(t.total_driftsresultat), ''),
+        ].join('');
+    }
+
+    function renderSektorer(rows) {
+        const card = get('fylkeSektorCard');
+        const tbody = get('fylkeSektorBody');
+        if (!rows || !rows.length) { card.style.display = 'none'; return; }
+        card.style.display = '';
+        tbody.innerHTML = rows.map((row) => `
+            <tr class="klikkbar" data-sektor="${row.seksjon || ''}" data-label="${row.navn || ''}" style="cursor:pointer;">
+                <td><strong>${row.seksjon || '—'}</strong></td>
+                <td>${row.navn || 'Ukjent'}</td>
+                <td class="right">${fmtNumber(row.antall_bedrifter)}</td>
+                <td class="right">${fmtNumber(row.antall_med_omsetning)}</td>
+                <td class="right">${fmtMillion(row.total_omsetning)}</td>
+                <td class="right">${fmtMillion(row.total_aarsresultat)}</td>
+            </tr>
+        `).join('');
+        tbody.querySelectorAll('tr.klikkbar').forEach((tr) => {
+            tr.addEventListener('click', () => {
+                const sektor = tr.dataset.sektor;
+                if (!sektor || sektor === '?') return;
+                hentToppselskaper({ sektor, label: `sektor ${sektor} – ${tr.dataset.label}` });
+            });
+        });
+    }
+
+    // Avledede nøkkeltall per innbygger (regnes i frontend fra tall vi allerede har).
+    const perInnb = (sum, innb) => {
+        const s = Number(sum), i = Number(innb);
+        if (!Number.isFinite(s) || !Number.isFinite(i) || i <= 0) return null;
+        return s / i;
+    };
+
+    function renderKommuner(rows, harInnbyggertall) {
+        const card = get('fylkeKommuneCard');
+        const tbody = get('fylkeKommuneBody');
+        document.querySelectorAll('#fylkeKommuneCard .innb-kol').forEach((el) => {
+            el.style.display = harInnbyggertall ? '' : 'none';
+        });
+        if (!rows || !rows.length) { card.style.display = 'none'; return; }
+        card.style.display = '';
+        tbody.innerHTML = rows.map((row) => {
+            const innbCeller = harInnbyggertall ? `
+                <td class="right">${fmtNumber(row.innbyggere)}</td>
+                <td class="right">${fmtNumber(perInnb(row.total_omsetning, row.innbyggere))}</td>
+                <td class="right">${fmtNumber(perInnb(row.total_aarsresultat, row.innbyggere))}</td>
+                <td class="right">${(() => { const v = perInnb(row.antall_bedrifter, row.innbyggere); return v === null ? '—' : new Intl.NumberFormat('nb-NO', { maximumFractionDigits: 1 }).format(v * 1000); })()}</td>
+            ` : '';
+            return `
+            <tr class="klikkbar" data-kommune="${row.kommunenummer || ''}" data-label="${row.kommunenavn || row.kommunenummer || ''}" style="cursor:pointer;">
+                <td data-sort="${row.kommunenavn || row.kommunenummer || ''}">${row.kommunenavn || 'Ukjent'} <span class="muted">(${row.kommunenummer || '—'})</span></td>
+                <td class="right">${fmtNumber(row.antall_bedrifter)}</td>
+                <td class="right">${fmtNumber(row.antall_med_omsetning)}</td>
+                <td class="right">${fmtMillion(row.total_omsetning)}</td>
+                <td class="right">${fmtMillion(row.total_aarsresultat)}</td>
+                ${innbCeller}
+            </tr>`;
+        }).join('');
+        tbody.querySelectorAll('tr.klikkbar').forEach((tr) => {
+            tr.addEventListener('click', () => {
+                const kommune = tr.dataset.kommune;
+                if (!kommune) return;
+                hentToppselskaper({ kommune, label: `${tr.dataset.label} (${kommune})` });
+            });
+        });
+    }
+
+    function renderToppselskaper(rows) {
+        const tbody = get('fylkeToppBody');
+        if (!rows || !rows.length) {
+            tbody.innerHTML = '<tr><td colspan="7" class="muted">Ingen selskaper på dette utvalget.</td></tr>';
+            return;
+        }
+        tbody.innerHTML = rows.map((row) => `
+            <tr>
+                <td data-sort="${row.navn || row.orgnr}"><a href="/regnskap/selskap/${row.orgnr}">${row.navn || row.orgnr}</a></td>
+                <td data-sort="${row.kommunenavn || row.kommunenummer || ''}">${row.kommunenavn || 'Ukjent'} <span class="muted">(${row.kommunenummer || '—'})</span></td>
+                <td data-sort="${row.naeringskode || ''}">${row.naeringskode || '—'}</td>
+                <td class="right">${fmtMillion(row.omsetning)}</td>
+                <td class="right">${fmtMillion(row.aarsresultat)}</td>
+                <td class="right">${fmtNumber(row.ansatte)}</td>
+                <td class="right">${fmtNumber(row.omsetning_per_ansatt)}</td>
+            </tr>
+        `).join('');
+    }
+
+    async function hentToppselskaper({ sektor, kommune, label }) {
+        const card = get('fylkeToppCard');
+        card.style.display = '';
+        card.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        get('fylkeToppHint').textContent = `Henter de største selskapene i ${fstate.fylkeNavn} – ${label}…`;
+        const params = new URLSearchParams();
+        params.set('fylke', fstate.fylke);
+        params.set('orgform', fstate.orgform);
+        if (fstate.aar) params.set('regnskapsaar', fstate.aar);
+        if (sektor) params.set('sektor', sektor);
+        if (kommune) params.set('kommune', kommune);
+        params.set('limit', '25');
+        try {
+            const data = await hentJson(`/regnskap/api/fylke/toppselskaper?${params.toString()}`);
+            renderToppselskaper(data.selskaper || []);
+            get('fylkeToppHint').textContent = `${fstate.fylkeNavn} – ${label}: viser ${fmtNumber((data.selskaper || []).length)} største (på omsetning).`;
+        } catch (err) {
+            get('fylkeToppHint').textContent = `Klarte ikke hente selskaper: ${err.message}`;
+        }
+    }
+
+    async function hentFylke() {
+        const fylke = get('fylkeSelect').value;
+        const fylkeNavn = get('fylkeSelect').selectedOptions[0]?.textContent || fylke;
+        fstate.fylke = fylke;
+        fstate.fylkeNavn = fylkeNavn;
+        fstate.orgform = get('fylkeOrgform').value;
+        fstate.aar = get('fylkeAar').value.trim();
+        get('fylkeToppCard').style.display = 'none'; // nullstill drilldown ved nytt fylke
+        const params = new URLSearchParams();
+        params.set('fylke', fylke);
+        params.set('orgform', fstate.orgform);
+        if (fstate.aar) params.set('regnskapsaar', fstate.aar);
+        get('fylkeStatus').textContent = `Henter tall for ${fylkeNavn}… (kan ta noen sekunder første gang)`;
+        try {
+            const data = await hentJson(`/regnskap/api/fylke/aggregat?${params.toString()}`);
+            const t = data.totaler || {};
+            renderKpis(t, data.fylke?.navn || fylkeNavn);
+            renderSektorer(data.sektorer || []);
+            renderKommuner(data.kommuner || [], !!data.har_innbyggertall);
+            const dekning = (t.antall_bedrifter && t.antall_med_naeringskode !== undefined)
+                ? ` Næringskode finnes for ${fmtNumber(t.antall_med_naeringskode)} av ${fmtNumber(t.antall_bedrifter)} bedrifter.`
+                : '';
+            get('fylkeStatus').textContent = `${data.fylke?.navn || fylkeNavn}: ${fmtNumber(t.antall_bedrifter)} bedrifter.${dekning}`;
+            visFerskhet(data.oppdatert);
+        } catch (err) {
+            get('fylkeStatus').textContent = `Klarte ikke hente fylkestall: ${err.message}`;
+        }
+    }
+
+    function fmtTidspunkt(iso) {
+        if (!iso) return null;
+        const d = new Date(iso);
+        if (isNaN(d.getTime())) return null;
+        return d.toLocaleString('nb-NO', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+    }
+    function visFerskhet(iso) {
+        const el = get('fylkeFerskhet');
+        const t = fmtTidspunkt(iso);
+        el.textContent = t ? `Tall sist oppdatert: ${t}` : 'Live-beregnet (ingen lagret oppdatering ennå).';
+    }
+
+    async function oppdaterUnderliggende() {
+        const btn = get('fylkeOppdaterBtn');
+        btn.disabled = true;
+        const opprinnelig = btn.textContent;
+        btn.textContent = 'Oppdaterer …';
+        get('fylkeFerskhet').textContent = 'Beregner tallene på nytt for alle fylker … dette tar normalt noen sekunder.';
+        try {
+            await fetch('/regnskap/api/fylke/oppdater', { method: 'POST', headers: { 'Accept': 'application/json' } });
+            // Poll status til jobben er ferdig (maks ~2 min).
+            for (let i = 0; i < 60; i++) {
+                await new Promise((r) => setTimeout(r, 2000));
+                let s;
+                try { s = await hentJson('/regnskap/api/fylke/oppdater/status'); } catch (_) { continue; }
+                if (!s.kjorer) {
+                    visFerskhet(s.sist_oppdatert);
+                    await hentFylke(); // hent ferske tall for valgt fylke
+                    break;
+                }
+            }
+        } catch (err) {
+            get('fylkeFerskhet').textContent = `Klarte ikke oppdatere: ${err.message}`;
+        } finally {
+            btn.disabled = false;
+            btn.textContent = opprinnelig;
+        }
+    }
+
+    async function visInitiellFerskhet() {
+        try {
+            const s = await hentJson('/regnskap/api/fylke/oppdater/status');
+            if (s.sist_oppdatert) visFerskhet(s.sist_oppdatert);
+        } catch (_) { /* ignorer */ }
+    }
+
+    get('fylkeBtn').addEventListener('click', hentFylke);
+    get('fylkeOppdaterBtn').addEventListener('click', oppdaterUnderliggende);
+    loadFylker();
+    visInitiellFerskhet();
+})();
+</script>
+
+<script>
+// Generisk klikkbar kolonnesortering for alle tabeller på siden.
+(() => {
+    // Robust parser for norsk-formaterte tall: "425 304,9 mill.", "1 442 396",
+    // "75,9", "−2 211,7 mill." (ekte minustegn). Returnerer tall eller null.
+    function parseNorNum(s) {
+        // \u2212 er norsk (ekte) minustegn; normaliser til bindestrek. Andre
+        // ikke-numeriske tegn (mellomrom, 'mill.') fjernes av tegnklassen under.
+        let t = String(s).toLowerCase().replace(/\u2212/g, '-');
+        let mult = 1;
+        if (/mrd|milliard/.test(t)) mult = 1e9;
+        else if (/mill/.test(t)) mult = 1e6;
+        let cleaned = t.replace(/[^0-9.,-]/g, '');
+        if (!/[0-9]/.test(cleaned)) return null;
+        cleaned = cleaned.replace(/\./g, '').replace(',', '.'); // norsk: . tusen, , desimal
+        const n = parseFloat(cleaned);
+        return Number.isFinite(n) ? n * mult : null;
+    }
+
+    function sortNokkel(cell) {
+        const harData = cell.dataset.sort !== undefined;
+        const raw = harData ? cell.dataset.sort : cell.textContent;
+        const s = String(raw).trim();
+        if (s === '' || s === '—') return { n: null, s: '' };
+        const n = harData ? Number(s) : parseNorNum(s);
+        return { n: (n !== null && Number.isFinite(n)) ? n : null, s: s.toLowerCase() };
+    }
+
+    function aktiverSortering(table) {
+        const thead = table.tHead;
+        if (!thead || !thead.rows.length) return;
+        const ths = Array.from(thead.rows[0].cells);
+        ths.forEach((th, idx) => {
+            if (th.dataset.nosort !== undefined) return;
+            th.classList.add('sorterbar');
+            th.addEventListener('click', () => {
+                const tbody = table.tBodies[0];
+                if (!tbody) return;
+                const rows = Array.from(tbody.rows).filter((r) => r.cells.length > idx);
+                if (rows.length < 2) return;
+
+                let dir = 'asc';
+                if (String(table.dataset.sortCol) === String(idx)) {
+                    dir = table.dataset.sortDir === 'asc' ? 'desc' : 'asc';
+                }
+                table.dataset.sortCol = String(idx);
+                table.dataset.sortDir = dir;
+
+                const par = rows.map((r) => ({ r, k: sortNokkel(r.cells[idx]) }));
+                const numerisk = par.every((o) => o.k.s === '' || o.k.n !== null);
+                par.sort((a, b) => {
+                    const aTom = numerisk ? a.k.n === null : a.k.s === '';
+                    const bTom = numerisk ? b.k.n === null : b.k.s === '';
+                    if (aTom && bTom) return 0;
+                    if (aTom) return 1;          // tomme/manglende alltid nederst
+                    if (bTom) return -1;
+                    const cmp = numerisk ? (a.k.n - b.k.n) : a.k.s.localeCompare(b.k.s, 'nb');
+                    return dir === 'asc' ? cmp : -cmp;
+                });
+                par.forEach((o) => tbody.appendChild(o.r));
+
+                // Pil-indikator på aktiv kolonne
+                thead.querySelectorAll('.sortpil').forEach((el) => el.remove());
+                const pil = document.createElement('span');
+                pil.className = 'sortpil';
+                pil.textContent = dir === 'asc' ? '▲' : '▼';
+                th.appendChild(pil);
+            });
+        });
+    }
+
+    document.querySelectorAll('main table').forEach(aktiverSortering);
 })();
 </script>
 </body>

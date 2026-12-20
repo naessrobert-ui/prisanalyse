@@ -16,6 +16,16 @@ from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
+from fylke_registry import (
+    har_innbyggertall,
+    kommune_innbyggere,
+    kommune_navn,
+    list_fylker,
+    nace_seksjon,
+    nace_seksjon_intervall,
+    resolve_fylke,
+)
+
 
 # ----------------------------------------------------------------------------
 # Configuration
@@ -744,6 +754,260 @@ def companies_by_kommune(
     """
     params.append(limit)
     return fetch_all_dict(sql, tuple(params))
+
+
+@app.get("/analysis-api/fylke/list")
+def fylke_list() -> dict[str, Any]:
+    return {"fylker": list_fylker()}
+
+
+def _fylke_kommune_prefix_clause(prefixes: list[str]) -> tuple[str, list[Any]]:
+    placeholders = ", ".join(["%s"] * len(prefixes))
+    clause = f"left(coalesce(cast(e.kommunenummer as text), ''), 2) in ({placeholders})"
+    return clause, list(prefixes)
+
+
+def _fylke_division_expr() -> str | None:
+    """To-sifret NACE-divisjon fra første tilgjengelige næringskode-kolonne."""
+    code_columns = available_industry_code_columns()
+    if not code_columns:
+        return None
+    code_expr = "coalesce(" + ", ".join(
+        f"nullif(regexp_replace(coalesce(cast(e.{col} as text), ''), '\\D', '', 'g'), '')"
+        for col in code_columns
+    ) + ")"
+    return f"left(coalesce({code_expr}, ''), 2)"
+
+
+@app.get("/analysis-api/fylke/aggregat")
+def fylke_aggregat(
+    fylke: str = Query(..., description="Fylkesnummer (f.eks. 46) eller navn (f.eks. Vestland)"),
+    orgform: str | None = Query(default="AS"),
+    regnskapsaar: int | None = Query(default=None),
+    kommune_limit: int = Query(default=60, ge=1, le=200),
+) -> dict[str, Any]:
+    info = resolve_fylke(fylke)
+    if not info:
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                f"Ukjent fylke: {fylke!r}. Oppgi fylkesnummer (f.eks. 46) "
+                "eller navn (f.eks. Vestland)."
+            ),
+        )
+
+    prefixes = info["kommune_prefikser"]
+    fylke_clause, fylke_params = _fylke_kommune_prefix_clause(prefixes)
+
+    # "alle"/"all"/"*" betyr «ikke filtrer på selskapsform».
+    if orgform is not None and str(orgform).strip().lower() in {"alle", "all", "*"}:
+        orgform = None
+
+    filters = [fylke_clause]
+    params: list[Any] = list(fylke_params)
+    if orgform:
+        filters.append("e.orgform = %s")
+        params.append(orgform)
+    if regnskapsaar is not None:
+        filters.append("r.regnskapsaar = %s")
+        params.append(regnskapsaar)
+    where_clause = "where " + " and ".join(filters)
+
+    from_join = "from entity e\nleft join regnskap_siste r on r.orgnr = e.orgnr\n"
+
+    totals = fetch_one_dict(
+        f"""
+        select
+            count(*)::int as antall_bedrifter,
+            count(*) filter (where r.regnskapsaar is not null)::int as antall_med_regnskap,
+            count(*) filter (where r.sum_driftsinntekter is not null)::int as antall_med_omsetning,
+            count(*) filter (where r.aarsresultat > 0)::int as antall_med_overskudd,
+            sum(r.sum_driftsinntekter)::float as total_omsetning,
+            sum(r.driftsresultat)::float as total_driftsresultat,
+            sum(r.aarsresultat)::float as total_aarsresultat
+        {from_join}{where_clause}
+        """,
+        tuple(params),
+    ) or {}
+
+    division_expr = _fylke_division_expr()
+    sektorer: list[dict[str, Any]] = []
+    if division_expr is not None:
+        division_rows = fetch_all_dict(
+            f"""
+            select
+                {division_expr} as divisjon,
+                count(*)::int as antall_bedrifter,
+                count(*) filter (where r.sum_driftsinntekter is not null)::int as antall_med_omsetning,
+                sum(r.sum_driftsinntekter)::float as total_omsetning,
+                sum(r.aarsresultat)::float as total_aarsresultat
+            {from_join}{where_clause}
+            group by 1
+            """,
+            tuple(params),
+        )
+        sektorer = _rull_opp_sektorer(division_rows)
+
+    kommune_rows = fetch_all_dict(
+        f"""
+        select
+            coalesce(nullif(trim(cast(e.kommunenummer as text)), ''), 'Ukjent') as kommunenummer,
+            count(*)::int as antall_bedrifter,
+            count(*) filter (where r.sum_driftsinntekter is not null)::int as antall_med_omsetning,
+            sum(r.sum_driftsinntekter)::float as total_omsetning,
+            sum(r.aarsresultat)::float as total_aarsresultat
+        {from_join}{where_clause}
+        group by 1
+        order by total_omsetning desc nulls last, antall_bedrifter desc, kommunenummer asc
+        limit %s
+        """,
+        tuple(params + [kommune_limit]),
+    )
+    for row in kommune_rows:
+        nr = str(row.get("kommunenummer") or "").strip()
+        navn = kommune_navn(nr)
+        if navn:
+            row["kommunenavn"] = navn
+        row["innbyggere"] = kommune_innbyggere(nr)
+
+    return {
+        "fylke": info,
+        "filters": {"orgform": orgform, "regnskapsaar": regnskapsaar},
+        "har_innbyggertall": har_innbyggertall(),
+        "totaler": {
+            "antall_bedrifter": int(totals.get("antall_bedrifter") or 0),
+            "antall_med_regnskap": int(totals.get("antall_med_regnskap") or 0),
+            "antall_med_omsetning": int(totals.get("antall_med_omsetning") or 0),
+            "antall_med_overskudd": int(totals.get("antall_med_overskudd") or 0),
+            "total_omsetning": totals.get("total_omsetning"),
+            "total_driftsresultat": totals.get("total_driftsresultat"),
+            "total_aarsresultat": totals.get("total_aarsresultat"),
+        },
+        "naeringskode_tilgjengelig": division_expr is not None,
+        "sektorer": sektorer,
+        "kommuner": kommune_rows,
+    }
+
+
+def _rull_opp_sektorer(division_rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Ruller to-sifrede NACE-divisjoner opp til næringshovedområder (A–U)."""
+    buckets: dict[str, dict[str, Any]] = {}
+    for row in division_rows:
+        seksjon, navn = nace_seksjon(row.get("divisjon"))
+        bucket = buckets.setdefault(
+            seksjon,
+            {
+                "seksjon": seksjon,
+                "navn": navn,
+                "antall_bedrifter": 0,
+                "antall_med_omsetning": 0,
+                "total_omsetning": None,
+                "total_aarsresultat": None,
+            },
+        )
+        bucket["antall_bedrifter"] += int(row.get("antall_bedrifter") or 0)
+        bucket["antall_med_omsetning"] += int(row.get("antall_med_omsetning") or 0)
+        for felt in ("total_omsetning", "total_aarsresultat"):
+            verdi = row.get(felt)
+            if verdi is not None:
+                bucket[felt] = (bucket[felt] or 0.0) + float(verdi)
+
+    return sorted(
+        buckets.values(),
+        key=lambda b: (b["total_omsetning"] is not None, b["total_omsetning"] or 0.0),
+        reverse=True,
+    )
+
+
+@app.get("/analysis-api/fylke/toppselskaper")
+def fylke_toppselskaper(
+    fylke: str = Query(..., description="Fylkesnummer (f.eks. 46) eller navn"),
+    sektor: str | None = Query(default=None, description="NACE-hovedområde (A–U) eller næringskode-prefiks"),
+    kommune: str | None = Query(default=None, description="Kommunenummer for å avgrense til én kommune"),
+    orgform: str | None = Query(default="AS"),
+    regnskapsaar: int | None = Query(default=None),
+    limit: int = Query(default=25, ge=1, le=200),
+) -> dict[str, Any]:
+    info = resolve_fylke(fylke)
+    if not info:
+        raise HTTPException(status_code=400, detail=f"Ukjent fylke: {fylke!r}.")
+
+    if orgform is not None and str(orgform).strip().lower() in {"alle", "all", "*"}:
+        orgform = None
+
+    fylke_clause, fylke_params = _fylke_kommune_prefix_clause(info["kommune_prefikser"])
+    filters = [fylke_clause, "r.sum_driftsinntekter is not null"]
+    params: list[Any] = list(fylke_params)
+    if orgform:
+        filters.append("e.orgform = %s")
+        params.append(orgform)
+    if regnskapsaar is not None:
+        filters.append("r.regnskapsaar = %s")
+        params.append(regnskapsaar)
+
+    kommune_nr = re.sub(r"\D", "", str(kommune or ""))
+    if kommune_nr:
+        filters.append("regexp_replace(coalesce(cast(e.kommunenummer as text), ''), '\\D', '', 'g') = %s")
+        params.append(kommune_nr)
+
+    sektor_meta: dict[str, Any] | None = None
+    sektor_verdi = str(sektor or "").strip()
+    if sektor_verdi:
+        sektor_digits = re.sub(r"\D", "", sektor_verdi)
+        if sektor_digits:
+            filters.append("regexp_replace(coalesce(cast(e.naeringskode as text), ''), '\\D', '', 'g') like %s")
+            params.append(f"{sektor_digits}%")
+            sektor_meta = {"type": "naeringskode", "prefiks": sektor_digits}
+        else:
+            intervall = nace_seksjon_intervall(sektor_verdi)
+            if intervall:
+                navn, lav, hoy = intervall
+                filters.append(
+                    "nullif(regexp_replace(coalesce(cast(e.naeringskode as text), ''), '\\D', '', 'g'), '') is not null"
+                    " and substring(regexp_replace(coalesce(cast(e.naeringskode as text), ''), '\\D', '', 'g') from 1 for 2)::int"
+                    " between %s and %s"
+                )
+                params.extend([lav, hoy])
+                sektor_meta = {"type": "seksjon", "navn": navn, "intervall": [lav, hoy]}
+            else:
+                filters.append("false")
+                sektor_meta = {"type": "ukjent", "verdi": sektor_verdi}
+
+    where_clause = "where " + " and ".join(filters)
+    rows = fetch_all_dict(
+        f"""
+        select
+            e.orgnr, e.navn, e.orgform, e.kommunenummer, e.ansatte, e.naeringskode,
+            r.sum_driftsinntekter::float as omsetning,
+            r.driftsresultat::float as driftsresultat,
+            r.aarsresultat::float as aarsresultat,
+            r.regnskapsaar as regnskapsaar,
+            case when e.ansatte is not null and e.ansatte > 0 and r.sum_driftsinntekter is not null
+                 then round(r.sum_driftsinntekter / e.ansatte::numeric, 0)::float end as omsetning_per_ansatt
+        from entity e
+        left join regnskap_siste r on r.orgnr = e.orgnr
+        {where_clause}
+        order by r.sum_driftsinntekter desc nulls last, e.navn asc
+        limit %s
+        """,
+        tuple(params + [limit]),
+    )
+    for row in rows:
+        row["kommunenavn"] = kommune_navn(row.get("kommunenummer"))
+        row["innbyggere"] = kommune_innbyggere(row.get("kommunenummer"))
+
+    return {
+        "fylke": info,
+        "filters": {
+            "sektor": sektor,
+            "sektor_tolkning": sektor_meta,
+            "kommune": kommune or None,
+            "orgform": orgform,
+            "regnskapsaar": regnskapsaar,
+            "limit": limit,
+        },
+        "selskaper": rows,
+    }
 
 
 @app.get("/analysis-api/companies/filter/meta", response_model=CompanyFilterMetaResponse)

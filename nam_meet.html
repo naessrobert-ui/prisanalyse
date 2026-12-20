@@ -1,0 +1,1210 @@
+<!doctype html>
+<html lang="no">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>møtes.no – Gode samtaler starter her</title>
+<meta name="description" content="Opprett et videomøte og inviter med en lenke. Lyd, kamera, skjermdeling og chat direkte i nettleseren.">
+<meta name="theme-color" content="#183c37">
+<style>
+:root{
+  --bg:#f6f7f5; --surface:#fff; --ink:#182d32; --muted:#586b70; --line:#dce4e1;
+  --accent:#216052; --accent-ink:#fff; --speak:#46b39a; --danger:#b43d46; --danger-ink:#fff;
+  --stage:#162e35; --stage-ink:#b6c9ca; --chip:#e8f1ed;
+  color-scheme:light; box-sizing:border-box;
+  padding-top:env(safe-area-inset-top,0px); padding-bottom:env(safe-area-inset-bottom,0px);
+}
+*,*::before,*::after{box-sizing:inherit}
+html{height:100%}
+body{margin:0;height:100%;background:var(--bg);color:var(--ink);font-family:"Segoe UI",system-ui,-apple-system,Roboto,Arial,sans-serif;font-size:15px;line-height:1.45}
+button,input{font:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.hidden{display:none !important}
+
+/* møtes.no: a quiet, welcoming front door to the conversation */
+.landing{min-height:100%;background:#fafbf8;padding:0 6vw 30px}
+.site-nav{max-width:1180px;margin:auto;height:96px;display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid var(--line)}
+.wordmark{display:inline-flex;align-items:center;gap:11px;color:var(--ink);text-decoration:none;font-size:25px;font-weight:750;letter-spacing:-1.1px}
+.logo-mark{display:inline-flex;gap:3px;align-items:center;justify-content:center;width:35px;height:35px;background:var(--accent);border-radius:11px}
+.logo-mark i{display:block;width:7px;height:17px;border-radius:5px;background:#fff;transform:rotate(27deg)}
+.logo-mark i:last-child{height:12px;transform:rotate(-27deg);margin-top:7px}
+.nav-note{color:var(--muted);font-size:13px;display:flex;gap:9px;align-items:center}
+.status-dot{width:7px;height:7px;border-radius:50%;background:#39826c;display:inline-block}
+.hero{max-width:1180px;margin:70px auto 64px;display:grid;grid-template-columns:1.12fr 1fr;gap:80px;align-items:center}
+.eyebrow{color:var(--accent);text-transform:uppercase;letter-spacing:2px;font-size:11px;font-weight:750;display:flex;gap:9px;align-items:center}
+.hero h1{font-size:clamp(43px,4.8vw,67px);line-height:1.08;letter-spacing:-3px;font-weight:650;margin:22px 0}
+.hero h1 em{font-style:normal;color:var(--accent)}
+.intro{max-width:43ch;color:var(--muted);font-size:17px;line-height:1.75;margin:0 0 25px}
+.benefits{display:flex;flex-wrap:wrap;gap:10px 22px;color:#3d5757;font-size:12px}
+.benefits span::before{content:'✓';color:var(--accent);font-weight:750;margin-right:7px}
+.conversation{margin-top:35px;display:flex;align-items:center;gap:12px}
+.faces{display:flex;padding-left:5px}.face{height:36px;width:36px;border:3px solid #fafbf8;border-radius:50%;display:grid;place-items:center;font-size:10px;font-weight:700;margin-left:-5px;background:#d5e6db;color:#31594c}.face:nth-child(2){background:#e6dbcd;color:#735d42}.face:nth-child(3){background:#d6e2ed;color:#435b74}
+.conversation p{font-size:12px;color:var(--muted);margin:0}.conversation strong{color:var(--ink);display:block;font-weight:600}
+.card{width:100%;background:var(--surface);border:1px solid var(--line);border-radius:22px;padding:30px;box-shadow:0 18px 60px #173a2f08;position:relative}
+.card-top{display:flex;align-items:center;gap:9px;color:var(--muted);font-size:11px;margin-bottom:23px;text-transform:uppercase;letter-spacing:1.4px;font-weight:650}
+.mode-switch{display:flex;background:#f0f3f0;padding:5px;gap:4px;border-radius:11px;margin-bottom:26px}
+.mode-switch button{flex:1;border:0;background:transparent;padding:11px 5px;cursor:pointer;color:var(--muted);font-size:13px;border-radius:8px;font-weight:600}
+.mode-switch button[aria-pressed="true"]{background:white;color:var(--ink);box-shadow:0 1px 5px #132e2c12}
+.card h2{font-size:23px;letter-spacing:-.7px;margin:0 0 6px;font-weight:650}
+.card .org{font-size:13px;line-height:1.6;color:var(--muted);margin:0 0 23px}
+label{display:block;font-weight:600;font-size:12px;margin:18px 0 8px}
+.field{width:100%;min-width:0;border:1px solid #d9e1dd;background:#fff;border-radius:9px;padding:13px 14px;font-size:14px;transition:border-color .15s}
+.field::placeholder{color:#84918f}.field:focus{outline:2px solid #21605230;outline-offset:1px;border-color:var(--accent)}
+.hint{color:var(--muted);font-size:12px;margin:9px 0 0;line-height:1.65}
+.hint.invited{margin:16px 0;padding:12px;border-radius:9px;background:var(--chip);color:var(--ink)}
+.row{display:flex;gap:8px}.row .field{flex:1}
+.privacy-note{display:flex;gap:9px;align-items:flex-start;margin-top:18px;padding-top:18px;border-top:1px solid var(--line);font-size:11px;line-height:1.6;color:var(--muted)}
+.privacy-note svg{flex:none;width:15px;height:18px;color:var(--accent)}
+#landNote:not(:empty){padding:10px 12px;background:#f2f5f1;border-radius:8px;font-size:13px}
+.steps{max-width:1180px;margin:auto;padding:32px 0 37px;border-top:1px solid var(--line);display:grid;grid-template-columns:repeat(3,1fr);gap:45px}
+.step{display:flex;gap:14px}.step-number{flex:none;color:var(--accent);background:#edf2ec;border-radius:10px;height:35px;width:35px;display:grid;place-items:center;font-size:12px;font-weight:650}.step h3{margin:0 0 7px;font-size:14px;font-weight:650}.step p{margin:0;color:var(--muted);font-size:12px;line-height:1.7;max-width:29ch}
+.site-bottom{max-width:1180px;margin:auto;border-top:1px solid var(--line);padding-top:23px;display:flex;justify-content:space-between;gap:14px;font-size:11px;color:var(--muted)}
+@media(max-width:950px){.hero{gap:35px;margin-top:45px}.hero h1{font-size:49px}.card{padding:25px}.steps{gap:20px}}
+@media(max-width:720px){.landing{padding:0 6vw 24px}.site-nav{height:76px}.wordmark{font-size:23px}.nav-note{font-size:11px}.hero{grid-template-columns:1fr;gap:30px;margin:35px auto}.hero h1{font-size:47px;letter-spacing:-2px;margin:18px 0}.intro{font-size:15px;max-width:42ch;margin-bottom:18px}.conversation{display:none}.benefits{font-size:11px;gap:12px}.card{padding:24px}.steps{grid-template-columns:1fr;gap:23px;padding:28px 0}.step p{max-width:none}.site-bottom{flex-direction:column;gap:7px}.card-top{margin-bottom:18px}}
+
+.app{height:100%;display:grid;grid-template-rows:auto 1fr auto;max-width:1440px;margin:0 auto}
+header{display:flex;align-items:baseline;gap:1rem;padding:1rem 1.25rem .75rem;flex-wrap:wrap}
+header h1{margin:0;font-size:1.5rem;font-weight:800;letter-spacing:-.02em;color:var(--accent)}
+
+header .orgh{font-weight:500;font-size:.95rem;padding-right:.75rem;border-right:1px solid var(--line)}
+#status{color:var(--muted);font-size:.9rem}
+.roomtag{margin-left:auto;display:flex;gap:.5rem;align-items:center;font-size:.9rem;color:var(--muted)}
+.roomtag b{color:var(--ink)}
+
+main{min-height:0;display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:1rem;padding:0 1.25rem}
+.left{min-height:0;display:grid;grid-template-rows:minmax(0,1fr) auto;gap:.75rem}
+@media (max-width:860px){ main{grid-template-columns:1fr;overflow:auto} .left{grid-template-rows:auto auto;min-height:auto}
+  /* Mobil: hovedfeltet får samme form som videoen (også stående), så bildet blir stort uten å kuttes */
+  .stage{aspect-ratio:var(--ar,16/9);width:100%;min-height:200px;max-height:68dvh} }
+.stage{position:relative;background:var(--stage);border-radius:14px;overflow:hidden;min-height:0;display:flex;align-items:center;justify-content:center}
+.stage video{width:100%;height:100%;object-fit:contain;display:none}
+.stage.live video{display:block}
+.stage-empty{color:var(--stage-ink);text-align:center;padding:2rem;max-width:36ch}
+.stage-empty strong{display:block;font-size:1.15rem;font-weight:600;margin-bottom:.35rem;color:#fff}
+.stage.live .stage-empty{display:none}
+.stage-label{position:absolute;left:.75rem;bottom:.75rem;background:rgba(0,0,40,.72);color:#fff;padding:.3rem .65rem;border-radius:8px;font-size:.85rem;display:none}
+.stage.live .stage-label{display:block}
+.stage-tools{position:absolute;right:.6rem;top:.6rem;display:none;gap:.4rem;z-index:2}
+.stage.live .stage-tools{display:flex}
+.stage-tools button{background:rgba(0,0,40,.72);color:#fff;border:0;border-radius:8px;padding:.35rem .6rem;cursor:pointer;font-size:.85rem}
+.cams{display:flex;gap:.6rem;overflow-x:auto;flex:none;min-height:121px;padding:4px}
+.cams:empty{display:none}
+.cam{position:relative;flex:none;width:200px;height:113px;background:var(--stage);border-radius:10px;overflow:hidden;box-shadow:0 0 0 2px transparent;cursor:pointer}
+.cam.on-stage{outline:2px solid var(--accent);outline-offset:2px}
+.stage video.mirror{transform:scaleX(-1)}
+/* Ditt eget kamera som lite bilde i hjørnet av hovedfeltet */
+.pip{position:absolute;right:.6rem;bottom:.6rem;width:clamp(84px,24%,200px);aspect-ratio:var(--par,16/9);max-height:45%;border-radius:10px;overflow:hidden;background:#000;
+  box-shadow:0 2px 10px rgba(0,0,0,.45),0 0 0 2px rgba(255,255,255,.85);cursor:pointer;display:none;z-index:2}
+.stage .pip video{display:block;width:100%;height:100%;object-fit:cover;transform:scaleX(-1)}
+.pip.show{display:block}
+.pip.speaking{box-shadow:0 2px 10px rgba(0,0,0,.45),0 0 0 3px var(--speak)}
+.pip span{position:absolute;left:.3rem;bottom:.25rem;background:rgba(0,0,40,.72);color:#fff;font-size:.72rem;padding:.05rem .4rem;border-radius:6px}
+.cam.speaking{box-shadow:0 0 0 3px var(--speak)}
+.cam video{width:100%;height:100%;object-fit:cover;display:block}
+.cam.self video{transform:scaleX(-1)}
+.cam span{position:absolute;left:.4rem;bottom:.35rem;background:rgba(0,0,40,.72);color:#fff;font-size:.78rem;padding:.1rem .45rem;border-radius:6px}
+
+aside{display:flex;flex-direction:column;gap:1rem;min-height:0;overflow-y:auto}
+.panel{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:.9rem}
+.panel h2{margin:0 0 .6rem;font-size:.95rem;font-weight:600}
+.people{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:.15rem}
+.person{display:flex;align-items:center;gap:.65rem;padding:.4rem .35rem;border-radius:10px}
+.person.clickable{cursor:pointer}
+.person.clickable:hover,.person.on-stage{background:var(--chip)}
+.avatar{flex:none;width:34px;height:34px;border-radius:50%;display:grid;place-items:center;font-weight:600;font-size:.8rem;background:var(--chip);box-shadow:0 0 0 2px transparent;transition:box-shadow .12s}
+.person.speaking .avatar{box-shadow:0 0 0 3px var(--speak)}
+.pname{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pname small{color:var(--muted);font-size:.8rem;margin-left:.25rem}
+.icons{display:flex;gap:.3rem;color:var(--muted)}
+.icons svg{width:16px;height:16px}
+.icons .share{color:var(--accent)}
+.subtle{color:var(--muted);font-size:.85rem}
+.chat{display:flex;flex-direction:column;flex:1;min-height:200px}
+.chat-log{flex:1;overflow-y:auto;display:flex;flex-direction:column;gap:.5rem;font-size:.9rem;min-height:80px}
+.chat-log b{font-weight:600;margin-right:.35rem}
+.chat-log a{color:var(--accent)}
+.chat form{display:flex;gap:.4rem;margin-top:.6rem}
+.chat input{flex:1;min-width:0;background:var(--bg);border:1px solid var(--line);border-radius:9px;padding:.45rem .6rem}
+.chat form button{border:0;border-radius:9px;background:var(--chip);padding:.45rem .7rem;cursor:pointer}
+.chat-head{display:flex;align-items:center;justify-content:space-between;gap:.5rem}
+.chat-head h2{margin:0 0 .6rem}
+.chat-close{display:none}
+.btn.chat-toggle{display:none;position:relative}
+.badge{position:absolute;top:-6px;right:-6px;min-width:22px;height:22px;padding:0 6px;border-radius:11px;background:var(--danger);color:var(--danger-ink);font-size:.75rem;font-weight:700;line-height:22px;text-align:center}
+/* Mobil: chatten åpnes over hele skjermen fra en egen knapp */
+@media (max-width:860px){
+  .btn.chat-toggle{display:inline-flex}
+  aside .panel.chat{display:none}
+  body.chat-open aside .panel.chat{display:flex;position:fixed;left:0;right:0;top:0;height:100dvh;z-index:50;margin:0;border:0;border-radius:0;min-height:0;
+    padding:calc(.9rem + env(safe-area-inset-top,0px)) 1rem calc(.9rem + env(safe-area-inset-bottom,0px))}
+  body.chat-open{overflow:hidden}
+  .chat-close{display:inline-flex}
+  .chat-head h2{margin:0;font-size:1.1rem}
+  .chat-log{font-size:1rem;gap:.7rem;padding:.75rem 0}
+  .chat form{margin-top:0}
+  .chat input{font-size:16px;padding:.7rem .8rem} /* 16px hindrer at iPhone zoomer inn */
+  .chat form button{padding:.7rem 1rem;background:var(--accent);color:var(--accent-ink);font-weight:600}
+}
+/* Smal skjerm: bare ikoner på knappene, så alt får plass på én rad */
+@media (max-width:600px){
+  footer{gap:.5rem;padding:.75rem .75rem calc(.75rem + env(safe-area-inset-bottom,0px))}
+  footer .btn{padding:.75rem .95rem}
+  footer .btn .lbl{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+  footer .btn svg{width:22px;height:22px}
+}
+
+footer{display:flex;justify-content:center;gap:.6rem;padding:1rem 1.25rem 1.1rem;flex-wrap:wrap}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:.5rem;border:1px solid var(--line);background:var(--surface);border-radius:999px;padding:.65rem 1.1rem;cursor:pointer;font-weight:500}
+.btn svg{width:18px;height:18px}
+.btn.primary{background:var(--accent);color:var(--accent-ink);border-color:var(--accent);font-weight:600}
+.btn.wide{width:100%;margin-top:1.4rem;padding:.8rem}
+.btn.danger{background:var(--danger);color:var(--danger-ink);border-color:var(--danger)}
+.btn.off{background:var(--ink);color:var(--surface);border-color:var(--ink)}
+.btn.on{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
+.btn:disabled{opacity:.5;cursor:not-allowed}
+.sbtn{border:1px solid var(--line);background:var(--bg);border-radius:9px;padding:.35rem .65rem;cursor:pointer;font-size:.85rem}
+.btn.rec-on{background:var(--danger);color:var(--danger-ink);border-color:var(--danger)}
+.rec-live{display:none;align-items:center;gap:.4rem;color:var(--danger);font-weight:650;font-size:.9rem}.rec-live.show{display:inline-flex}.rec-live::before{content:'';width:9px;height:9px;border-radius:50%;background:var(--danger);animation:recblink 1.4s infinite}
+@keyframes recblink{50%{opacity:.25}}
+.icons .rec{color:var(--danger)}
+.rec-dialog{max-width:640px;width:92%;border:1px solid #ccd8d7;border-radius:18px;padding:24px;color:var(--ink);background:var(--bg)}.rec-dialog::backdrop{background:#102d2c88}.rec-dialog h2{margin:0 0 .4rem}
+.rec-files{list-style:none;padding:0;margin:14px 0;display:flex;flex-direction:column;gap:8px}.rec-files li{display:flex;align-items:center;gap:10px;justify-content:space-between;background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:10px 12px}.rec-files li span{min-width:0;font-size:13px}.rec-files li small{display:block;color:var(--muted);font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.notice{max-width:60ch;margin:0 auto .5rem;padding:.6rem .9rem;border-radius:10px;background:var(--surface);border:1px solid var(--line);font-size:.9rem;white-space:pre-line;line-height:1.5}
+
+.johnny-option{display:flex;gap:10px;align-items:flex-start;font-size:12px;font-weight:500;margin:20px 0 5px;cursor:pointer}.johnny-option input{margin:3px 0 0;width:17px;height:17px;accent-color:var(--accent);flex:none}.johnny-option strong{display:block;font-weight:650}.johnny-option small{display:block;color:var(--muted);font-size:11px;line-height:1.6;margin-top:4px}.johnny-actions{display:flex;gap:6px;flex-wrap:wrap;margin-top:12px}.johnny-actions button{font-size:12px}.johnny-status{font-size:12px;color:var(--accent);font-weight:600}.johnny-panel p{font-size:12px;margin:7px 0;color:var(--muted)}.johnny-panel .johnny-error{color:#a23e38}.johnny-answer a{color:var(--accent);text-decoration:underline}.johnny-panel input{margin:0}.johnny-live{background:var(--chip);padding:7px 10px;border-radius:9px;font-size:12px}.johnny-recording{color:#a23e38!important;font-weight:700}.johnny-source{font-size:11px;display:block;margin:5px 0}.johnny-consent{display:flex;gap:6px;flex-wrap:wrap}.johnny-head{font-size:12px;color:var(--accent)}
+.schedule-row{display:grid;grid-template-columns:1fr 1fr;gap:12px}.schedule-row>div{min-width:0}#scheduleFields textarea{min-height:100px;resize:vertical}.plan-dialog{max-width:680px;width:92%;border:1px solid #ccd8d7;border-radius:18px;padding:25px;color:var(--ink);background:var(--bg)}.plan-dialog::backdrop{background:#102d2c88}.plan-dialog .field{margin:10px 0}.plan-dialog .sbtn{margin:4px 0}.plan-list-item{display:block;width:100%;text-align:left}.plan-dialog pre{white-space:pre-wrap;font:inherit;max-height:230px;overflow:auto}.plan-private{margin-top:20px}.plan-private summary{cursor:pointer}#myPlans{font-size:12px}#planStatus{font-size:13px}#planCancelled{color:#a53636;font-weight:600}@media(max-width:480px){.schedule-row{grid-template-columns:1fr}.site-nav .nav-note{display:none}}
+
+/* Temporary Yvonne notice on the public landing page */
+.yvonne-vacation{max-width:1180px;margin:-30px auto 38px;padding:22px 26px;display:flex;gap:18px;align-items:flex-start;background:#edf5f0;border:1px solid #caddd0;border-radius:18px;color:#234d42}
+.yvonne-vacation .yv-icon{font-size:35px;line-height:1;flex:none}
+.yvonne-vacation h2{font-size:19px;letter-spacing:-.35px;margin:0 0 8px;font-weight:700}
+.yvonne-vacation p{margin:0 0 8px;font-size:14px;line-height:1.65}
+.yvonne-vacation p:last-child{margin-bottom:0}
+@media(max-width:720px){.yvonne-vacation{margin:0 auto 27px;padding:18px;gap:12px}.yvonne-vacation .yv-icon{font-size:28px}.yvonne-vacation h2{font-size:17px}}
+</style>
+</head>
+<body>
+
+<div class="landing" id="landing">
+  <nav class="site-nav" aria-label="Hovedmeny">
+    <a class="wordmark" href="/" aria-label="møtes.no – forsiden"><span class="logo-mark" aria-hidden="true"><i></i><i></i></span>møtes.no</a>
+    <button class="sbtn" id="myPlans" type="button">Mine møter</button>
+    <span class="nav-note"><span class="status-dot" aria-hidden="true"></span>Rett i nettleseren</span>
+  </nav>
+  <div class="hero">
+    <section class="hero-copy" aria-labelledby="heroTitle">
+      <div class="eyebrow"><span class="status-dot" aria-hidden="true"></span>Mer samtale. Mindre oppsett.</div>
+      <h1 id="heroTitle">Et godt sted<br>å <em>møtes.</em></h1>
+      <p class="intro">Fra en rask prat til et viktig møte. Samle folk med én lenke, og gi samtalen plass.</p>
+      <div class="benefits"><span>Ingen nedlasting</span><span>Lyd og video</span><span>Skjermdeling og chat</span></div>
+      <div class="conversation" aria-hidden="true"><div class="faces"><span class="face">DU</span><span class="face">HEI</span><span class="face">VI</span></div><p><strong>For folk som vil snakke sammen.</strong>Kollegaer, venner og alle imellom.</p></div>
+    </section>
+    <section class="card" aria-labelledby="formTitle">
+      <div class="card-top"><span class="status-dot" aria-hidden="true"></span>Din neste samtale starter her</div>
+      <div class="mode-switch" role="group" aria-label="Velg hva du vil gjøre">
+        <button id="createMode" type="button" aria-pressed="true">Møte nå</button>
+        <button id="planMode" type="button" aria-pressed="false">Planlegg</button>
+        <button id="joinMode" type="button" aria-pressed="false">Bli med</button>
+      </div>
+      <h2 id="formTitle">Gjør plass til en god samtale.</h2>
+      <p class="org" id="formIntro">Skriv navnet ditt, opprett møtet og inviter med en lenke.</p>
+      <label for="nameIn">Navnet ditt</label>
+      <input class="field" id="nameIn" maxlength="40" autocomplete="name" placeholder="Hva heter du?">
+      <div id="scheduleFields" class="hidden">
+       <label for="planTitle">Møtetittel</label><input class="field" id="planTitle" maxlength="120" placeholder="For eksempel styremøte">
+       <div class="schedule-row"><div><label for="planStart">Dato og klokkeslett</label><input class="field" id="planStart" type="datetime-local"></div><div><label for="planDuration">Varighet</label><select class="field" id="planDuration"><option value="15">15 minutter</option><option value="30">30 minutter</option><option value="45">45 minutter</option><option value="60" selected>1 time</option><option value="90">1 time og 30 minutter</option><option value="120">2 timer</option><option value="180">3 timer</option></select></div></div>
+       <label for="planZone">Tidssone for klokkeslettet</label><select class="field" id="planZone"><option value="Europe/Oslo">Norsk tid · Europe/Oslo</option><option value="UTC">UTC</option></select>
+       <label for="planAgenda">Agenda (valgfritt)</label><textarea class="field" id="planAgenda" maxlength="4000" placeholder="Hva skal dere snakke om?"></textarea>
+       <p class="hint">Dere kan komme litt tidlig og fortsette etter sluttiden. Varigheten gjelder kalenderavtalen.</p>
+      </div>
+      <div id="roomWrap" class="hidden">
+        <label for="roomIn">Møtelenke eller romkode</label>
+        <div class="row"><input class="field" id="roomIn" maxlength="2048" autocomplete="off" placeholder="Lim inn lenken du har fått"></div>
+        <p class="hint" id="roomHint">Du finner lenken i invitasjonen fra møteverten.</p>
+      </div>
+      <div id="kodeWrap" class="hidden">
+        <label for="kodeIn">Tilgangskode</label>
+        <input class="field" id="kodeIn" type="password" maxlength="100" autocomplete="off" placeholder="Fra den som inviterte deg">
+      </div>
+      <p class="hint invited hidden" id="invitedNote" role="status"></p>
+      <button class="sbtn hidden" id="guestCalendar" type="button">Se planlagt møte og kalenderinvitasjon</button>
+      <button class="btn primary wide" id="joinBtn" type="button">Opprett møte</button>
+      <button class="sbtn hidden" id="minutesLast" type="button">Hent siste referatutkast</button>
+      <p class="hint" id="landNote" role="status" aria-live="polite"></p>
+      <div class="privacy-note"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M12 3 4 6v6c0 5 8 9 8 9s8-4 8-9V6z"/><path d="m8 12 3 3 5-6"/></svg><span>Du velger selv når kameraet slås på. Del møtelenken med dem du vil invitere.</span></div>
+    </section>
+  </div>
+  <aside class="yvonne-vacation" role="note" aria-labelledby="yvonneVacationTitle">
+    <span class="yv-icon" aria-hidden="true">🏖️</span>
+    <div>
+      <h2 id="yvonneVacationTitle">Yvonne har tatt seg en velfortjent ferie!</h2>
+      <p>Så hyggelig at mange bruker møtes.no – og vår pratsomme AI-assistent Yvonne! Hun er faktisk blitt så populær at regningene fra OpenAI har begynt å bli litt vel store. Derfor har vi sendt henne på ferie en stund. ☀️</p>
+      <p><strong>Videomøter er fortsatt gratis og fungerer som før.</strong> Vi ser på hvordan Yvonne kan komme tilbake, kanskje med en liten egenandel for dem som ønsker henne med på møtene.</p>
+    </div>
+  </aside>
+  <section class="steps" aria-label="Slik fungerer det">
+    <div class="step"><span class="step-number">01</span><div><h3>Opprett et møte</h3><p>Du trenger bare navnet ditt. Ingen konto og ingen installasjon.</p></div></div>
+    <div class="step"><span class="step-number">02</span><div><h3>Inviter med en lenke</h3><p>Send møtelenken på e-post, SMS eller der dere allerede snakker.</p></div></div>
+    <div class="step"><span class="step-number">03</span><div><h3>Finn tonen sammen</h3><p>Slå på kameraet, del skjermen eller hold det til en enkel samtale.</p></div></div>
+  </section>
+  <div class="site-bottom"><span>møtes.no · Gode samtaler starter her.</span><span>Laget for å gjøre det enkelt å møtes.</span></div>
+</div>
+
+<div class="app hidden" id="app">
+  <header>
+    <h1>møtes.no</h1>
+    <span class="orgh">Plass til samtalen</span>
+    <span id="status">Kobler til …</span><span class="rec-live" id="recLive" role="status" aria-live="polite"></span><span class="johnny-head" id="johnnyHeader" role="status"></span>
+    <span class="roomtag">Rom: <b id="roomName"></b> <button class="sbtn" id="copyBtn" type="button">Inviter</button></span>
+  </header>
+  <main>
+    <div class="left">
+      <section class="stage" id="stage" aria-label="Delt skjerm">
+        <video id="stageVideo" autoplay playsinline muted></video>
+        <div class="stage-empty"><strong>Ingen deler skjerm nå</strong><span>Trykk «Del skjerm» for å vise et vindu eller hele skjermen til de andre.</span></div>
+        <div class="stage-label" id="stageLabel"></div>
+        <div class="stage-tools"><button id="autoBtn" class="hidden" type="button" title="Tilbake til standardvisningen">Automatisk</button><button id="fullBtn" type="button">Fullskjerm</button></div>
+        <div class="pip" id="pip" data-key="me" role="button" tabindex="0" title="Vis ditt kamera stort"><video id="pipVideo" autoplay playsinline muted></video><span>Du</span></div>
+      </section>
+      <div class="cams" id="cams"></div>
+    </div>
+    <aside>
+      <section class="panel johnny-panel" aria-labelledby="minutesTitle">
+       <h2 id="minutesTitle">Referat · valgfritt</h2>
+       <p id="minutesStatus" role="status">Sjekker referattjenesten …</p>
+       <p>Møtelyden transkriberes på Pi-en. Korte lydbiter slettes etter behandling. Når dere avslutter, sendes teksten til OpenAI for et referatutkast. Arbeidstekst og utkast slettes fra Pi-en etter 24 timer.</p>
+       <div class="johnny-actions"><button class="sbtn" id="minutesStart" disabled type="button">Start referat</button><button class="sbtn hidden" id="minutesStop" type="button">Stopp og lag utkast</button><button class="sbtn hidden" id="minutesOpen" type="button">Åpne referatutkast</button><button class="sbtn hidden" id="minutesLink" type="button">Kopier hentelenke</button></div>
+       <p id="minutesError" class="johnny-error" role="status"></p>
+      </section>
+      <section class="panel johnny-panel" aria-labelledby="johnnyTitle"><h2 id="johnnyTitle">Yvonne · valgfri AI</h2>
+       <p id="johnnyStatus" role="status">Yvonne er ikke med i møtet.</p>
+       <div id="johnnyConsent" class="hidden"><p>Godkjenner du at et aktivt stilt spørsmål sendes til OpenAI? Svaret og kildene deles med alle i møtet. Ved valgfri lokal navnegjenkjenning behandles lyden på din enhet frem til «Yvonne» oppdages. Deretter sendes bare spørsmålet fra din mikrofon til OpenAI. Hun husker ikke samtalen før spørsmålet og lager ikke referat av møtet. Stemmen er syntetisk og lages med OpenAI GPT-Live. <a href="https://developers.openai.com/api/docs/guides/your-data" target="_blank" rel="noopener noreferrer">Om behandling hos OpenAI</a>.</p><div class="johnny-consent"><button class="sbtn" id="johnnyYes" type="button">Ja, jeg godkjenner</button><button class="sbtn" id="johnnyNo" type="button">Nei, uten Yvonne</button></div></div>
+       <div class="johnny-actions"><button class="sbtn" id="johnnyPropose" type="button">Foreslå Yvonne</button><button class="sbtn hidden" id="johnnyAsk" type="button">Spør Yvonne</button><button class="sbtn hidden" id="johnnyStop" type="button">Stopp Yvonne</button><button class="sbtn hidden" id="johnnyReplay" type="button">Lytt til svaret</button></div>
+       <div id="yvonneWakeControls" class="hidden"><label class="johnny-option"><input id="yvonneWake" type="checkbox"><span><strong>Lytt etter «Yvonne» på denne enheten</strong><small>Si «Yvonne», ta en kort pause og still spørsmålet. Etter en pause sendes det automatisk. Bare spørsmålet sendes til OpenAI.</small></span></label><p id="yvonneWakeStatus" role="status" aria-live="polite"></p><label class="johnny-option"><input id="yvonneWakeDebug" type="checkbox"><span>Vis hva navnegjenkjenningen hører · bare på denne enheten</span></label><p id="yvonneWakeHeard" class="hidden" role="status"></p></div>
+       <p class="johnny-error" id="johnnyError" role="status"></p>
+      </section>
+      <div class="panel"><h2>I møtet</h2><ul class="people" id="people"></ul></div>
+      <div class="panel chat">
+        <div class="chat-head"><h2>Chat</h2><button class="sbtn chat-close" id="chatClose" type="button">Lukk</button></div>
+        <div class="chat-log" id="chatLog"><span class="subtle" id="chatEmpty">Meldinger lagres ikke og forsvinner når møtet er over.</span></div>
+        <form id="chatForm" autocomplete="off"><input id="chatInput" maxlength="500" placeholder="Skriv en melding" aria-label="Melding"><button type="submit">Send</button></form>
+      </div>
+    </aside>
+  </main>
+  <div>
+    <div class="notice hidden" id="notice" role="status"></div>
+    <footer>
+      <button class="btn" id="micBtn" type="button"></button>
+      <button class="btn" id="camBtn" type="button"></button>
+      <button class="btn" id="shareBtn" type="button"></button>
+      <button class="btn" id="recBtn" type="button"></button>
+      <button class="btn chat-toggle" id="chatBtn" type="button" aria-label="Chat" title="Chat"></button>
+      <button class="btn danger" id="leaveBtn" type="button">Forlat</button>
+    </footer>
+  </div>
+</div>
+
+<dialog id="recDialog" class="rec-dialog"><h2>Opptaket er klart</h2><p id="recSummary" role="status"></p><p class="hint">Filene ligger bare i denne nettleserfanen. Last dem ned før du lukker fanen – de kan ikke hentes igjen senere. Lydsporene per deltaker kan legges i hvert sitt spor i f.eks. Audacity, Reaper, Hindenburg eller DaVinci Resolve.</p><ul class="rec-files" id="recFiles"></ul><div class="johnny-actions"><button class="sbtn" id="recAll" type="button">Last ned alle</button><button class="sbtn" id="recDiscard" type="button">Forkast opptaket</button><button class="sbtn" id="recClose" type="button">Lukk</button></div></dialog>
+<dialog id="minutesDialog" style="max-width:700px;width:90%;border:1px solid #ccd8d7;border-radius:16px;padding:24px"><h2>Referatutkast</h2><p id="minutesReportStatus" role="status"></p><p>Kontroller navn, tall, beslutninger, ansvar og frister. Dette er et AI-utkast som må godkjennes av møtelederen. Endringer her er bare lokale.</p><label for="minutesDraft">Utkast</label><textarea id="minutesDraft" rows="16" style="width:100%;box-sizing:border-box;font:14px/1.6 system-ui;margin:12px 0"></textarea><div class="johnny-actions"><button class="sbtn" id="minutesDownload" type="button" disabled>Last ned tekst</button><button class="sbtn" id="minutesRecoverFinish" type="button" hidden>Avslutt avbrutt opptak</button><button class="sbtn" id="minutesDelete" type="button">Slett fra Pi-en</button><button class="sbtn" id="minutesClose" type="button">Lukk</button></div><p>Ta vare på utkastet innen 24 timer. Hentelenken gir tilgang til å hente og slette utkastet. Del den bare med rette mottakere.</p></dialog>
+<dialog class="plan-dialog" id="planResult"><h2 id="planTitleOut"></h2><p id="planWhenOut"></p><p id="planCancelled" class="hidden">Møtet er avlyst.</p><pre id="planAgendaOut"></pre><label for="planJoinUrl">Møtelenke til deltakerne</label><input class="field" id="planJoinUrl" readonly><div class="johnny-actions"><button class="sbtn" id="planCopy" type="button">Kopier møtelenke</button><button class="sbtn" id="planShare" type="button">Del invitasjon</button><button class="sbtn" id="planCalendar" type="button">Last ned kalenderinvitasjon</button><button class="sbtn" id="planJoinNow" type="button">Gå til møterommet</button></div><div class="johnny-actions"><button class="sbtn" id="planEdit" type="button">Endre møtet</button><button class="sbtn" id="planCancel" type="button">Avlys møtet</button></div><details id="planOwner" class="plan-private"><summary>Privat arrangørlenke</summary><p>Denne lenken gir rett til å endre og avlyse møtet. Ta vare på den, og del bare den vanlige møtelenken med deltakerne.</p><input class="field" id="planOwnerUrl" readonly><button class="sbtn" id="planCopyOwner" type="button">Kopier arrangørlenke</button> <button class="sbtn" id="planDelete" type="button">Slett møtedetaljene</button></details><p id="planStatus" role="status"></p><p class="hint">Ved endring eller avlysning må du selv sende beskjed og en oppdatert kalenderfil. Møtelenken varer til ett døgn etter planlagt slutt.</p><button class="sbtn" id="planClose" type="button">Lukk</button></dialog>
+<dialog class="plan-dialog" id="plansDialog"><h2>Mine møter</h2><p id="plansListNote"></p><div id="plansList"></div><button class="sbtn" id="plansClose" type="button">Lukk</button></dialog>
+<script src="/meet/planner.js"></script>
+<script>
+(function(){
+  "use strict";
+  // Reserve hvis serveren ikke svarer; vanligvis hentes ICE-servere (med TURN) fra /meet/ice ved oppstart.
+  let ICE = [{urls:["stun:stun.cloudflare.com:3478","stun:stun.l.google.com:19302"]}];
+  async function loadIce(){
+    try{
+      const base=apiBase;
+      const r=await fetch(base+"/meet/ice?kode="+encodeURIComponent(S.kode)+"&inv="+encodeURIComponent(S.inv)+"&rom="+encodeURIComponent(S.room),{cache:"no-store"});
+      if(r.ok){ const d=await r.json(); if(Array.isArray(d.iceServers) && d.iceServers.length) ICE=d.iceServers; }
+    }catch(e){}
+  }
+  const ICON = {
+    mic:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>',
+    micOff:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 9.3V6a3 3 0 0 0-5.7-1.3M9 9v2a3 3 0 0 0 5 2.2M5 11a7 7 0 0 0 11.5 5.4M19 11a7 7 0 0 1-.6 2.8M12 18v3M3 3l18 18"/></svg>',
+    screen:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>',
+    cam:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="6" width="14" height="12" rx="2"/><path d="M16 10l6-3v10l-6-3z"/></svg>',
+    chat:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/></svg>',
+    rec:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4" fill="currentColor"/></svg>',
+    camOff:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 16v1a1 1 0 0 1-1 1H4a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h2m4 0h5a1 1 0 0 1 1 1v3l6-3v10M3 3l18 18"/></svg>'
+  };
+  const $ = id => document.getElementById(id);
+  const canShare = !!(navigator.mediaDevices && navigator.mediaDevices.getDisplayMedia);
+  const el = (t,c,x) => { const e=document.createElement(t); if(c) e.className=c; if(x!=null) e.textContent=x; return e; };
+  const initials = n => { const p=(n||"?").trim().split(/\s+/); return ((p[0]||"?")[0]+(p.length>1?p[p.length-1][0]:"")).toUpperCase(); };
+  const cleanRoom = s => String(s||"").toLowerCase().replace(/æ/g,"ae").replace(/ø/g,"o").replace(/å/g,"a").replace(/[^a-z0-9-]+/g,"-").replace(/^-+|-+$/g,"").slice(0,32);
+  function notice(t){ const n=$("notice"); if(!t){n.classList.add("hidden");return;} n.textContent=t; n.classList.remove("hidden"); }
+  function mediaErr(e){ const n=(e&&e.name)||"ukjent"; return n==="NotAllowedError"?"tilgang ble avslått":n==="NotFoundError"?"fant ingen enhet":n==="NotReadableError"?"enheten brukes av et annet program, for eksempel Teams":n==="NoMediaDevices"?"nettleseren gir ikke mikrofontilgang her – åpne lenken i Chrome eller Safari, ikke inne i en app":n; }
+  async function getMic(){
+    if(!window.isSecureContext&&location.hostname!=="localhost"&&location.hostname!=="127.0.0.1") throw Object.assign(new Error("Insecure"),{name:"Insecure"});
+    if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia) throw Object.assign(new Error("NoMediaDevices"),{name:"NoMediaDevices"});
+    try{ return await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true}}); }
+    catch(e){ if(e&&(e.name==="OverconstrainedError"||e.name==="TypeError")) return navigator.mediaDevices.getUserMedia({audio:true}); throw e; }
+  }
+  // Hvilken enhet/nettleser/app er dette? Brukes bare til å gi riktige steg i feilmeldinger.
+  function clientInfo(){
+    const ua=navigator.userAgent||"";
+    const ios=/iPhone|iPad|iPod/.test(ua)||(/Macintosh/.test(ua)&&navigator.maxTouchPoints>1);
+    const android=/Android/.test(ua);
+    const mac=!ios&&/Macintosh|Mac OS X/.test(ua), win=/Windows/.test(ua);
+    const app=/FBAN|FBAV|FB_IAB|Messenger/.test(ua)?"Facebook/Messenger":/Instagram/.test(ua)?"Instagram":/LinkedInApp/.test(ua)?"LinkedIn":/Snapchat/.test(ua)?"Snapchat":/\bLine\//.test(ua)?"LINE":/GSA\//.test(ua)?"Google-appen":/Teams\//.test(ua)?"Teams":"";
+    const browser=/EdgiOS|EdgA|Edg\//.test(ua)?"Edge":/FxiOS|Firefox\//.test(ua)?"Firefox":/CriOS|Chrome\//.test(ua)?"Chrome":/SamsungBrowser/.test(ua)?"Samsung Internett":/Safari\//.test(ua)?"Safari":"nettleseren";
+    return {ios,android,mac,win,app,browser,mobile:ios||android,device:ios?(/iPad/.test(ua)||navigator.maxTouchPoints>1&&/Macintosh/.test(ua)?"iPad":"iPhone"):android?"Android-telefonen":mac?"Mac":win?"Windows":"maskinen"};
+  }
+  async function micPermState(){ try{ return (await navigator.permissions.query({name:"microphone"})).state; }catch(e){ return ""; } }
+  // Forklaring med konkrete steg når mikrofonen ikke kobles til.
+  async function micHelp(e){
+    const n=(e&&e.name)||"ukjent", c=clientInfo(), b=c.browser, steps=[];
+    let why;
+    if(n==="Insecure"){
+      why="Siden er ikke åpnet med en sikker adresse (https), og da gir ingen nettlesere tilgang til mikrofonen.";
+      steps.push("Åpne møtet via https://møtes.no i stedet.");
+    }else if(n==="NoMediaDevices"){
+      why=c.app?"Lenken er åpnet inne i "+c.app+", som ikke gir nettsider tilgang til mikrofonen.":"Denne nettleseren eller appen gir ikke nettsider tilgang til mikrofonen.";
+      steps.push(c.ios?"Trykk på ⋯ eller del-ikonet og velg «Åpne i Safari» (eller Chrome).":c.android?"Trykk på ⋮ og velg «Åpne i Chrome» (eller en annen nettleser).":"Åpne lenken i Chrome, Edge, Safari eller Firefox.");
+      steps.push("Gå inn i møtet igjen der.");
+    }else if(n==="NotAllowedError"||n==="PermissionDeniedError"||n==="SecurityError"){
+      const st=await micPermState();
+      why=c.app?"Mikrofonen er blokkert. Lenken ser ut til å være åpnet inne i "+c.app+", som ofte blokkerer mikrofon.":"Mikrofonen er blokkert, enten av "+b+" for møtes.no eller av innstillingene på "+c.device+".";
+      if(c.app) steps.push("Åpne lenken i "+(c.ios?"Safari eller Chrome":"Chrome")+" i stedet (⋯ → «Åpne i nettleser»).");
+      if(c.ios){
+        if(b==="Safari"){
+          steps.push("Trykk på sideikonet til venstre i adressefeltet (aA/☰) → Nettstedsinnstillinger → Mikrofon → «Tillat» eller «Spør».");
+          steps.push("Hvis det ikke finnes: Innstillinger på "+c.device+" → Apper → Safari → Mikrofon → «Spør» eller «Tillat».");
+        }else{
+          steps.push("I "+b+": trykk på ikonet til venstre for nettadressen (eller «Endre» i banneret øverst) og slå på mikrofon for møtes.no.");
+          steps.push("Sjekk også Innstillinger på "+c.device+" → Apper → "+b+" → slå på «Mikrofon».");
+        }
+      }else if(c.android){
+        steps.push("Trykk på ikonet til venstre for nettadressen → Tillatelser → Mikrofon → «Tillat».");
+        steps.push("Hvis det ikke hjelper: Innstillinger på telefonen → Apper → "+b+" → Tillatelser → Mikrofon → «Tillat».");
+      }else{
+        if(st!=="granted") steps.push("Klikk på ikonet til venstre for nettadressen (hengelås eller innstillinger) → Mikrofon → «Tillat».");
+        if(c.mac&&st!=="denied") steps.push("På Mac: Systeminnstillinger → Personvern og sikkerhet → Mikrofon → slå på "+b+". Start "+b+" på nytt etterpå.");
+        if(c.win&&st!=="denied") steps.push("På Windows: Innstillinger → Personvern og sikkerhet → Mikrofon → slå på «Mikrofontilgang» og «La skrivebordsapper bruke mikrofonen».");
+        if(st==="granted"&&!c.mac&&!c.win) steps.push("Sjekk at operativsystemet gir "+b+" tilgang til mikrofonen.");
+        steps.push("Jobb-PC: IT-avdelingen kan ha sperret mikrofonen i nettleseren. Bruk eventuelt mobilen i stedet.");
+      }
+      steps.push("Last inn siden på nytt hvis du endret en innstilling.");
+    }else if(n==="NotFoundError"||n==="DevicesNotFoundError"){
+      why="Fant ingen mikrofon på "+c.device+".";
+      steps.push(c.mobile?"Koble fra og til igjen eventuelle Bluetooth-ørepropper eller headset.":"Koble til et headset eller en mikrofon, eller sjekk at den innebygde mikrofonen ikke er slått av.");
+      if(!c.mobile) steps.push("Sjekk at riktig mikrofon er valgt som lydinngang i lydinnstillingene på "+c.device+".");
+    }else if(n==="NotReadableError"||n==="TrackStartError"||n==="AbortError"){
+      why="Mikrofonen er opptatt eller kunne ikke startes.";
+      steps.push(c.mobile?"Avslutt en eventuell telefonsamtale eller FaceTime, og lukk apper som Teams, Zoom eller Messenger.":"Lukk Teams, Zoom, Skype eller andre faner og programmer som bruker mikrofonen.");
+      if(!c.mobile) steps.push("Hjelper ikke det: koble headsetet fra og til igjen, eller start "+b+" på nytt.");
+    }else{
+      why="Mikrofonen kunne ikke startes ("+n+").";
+      steps.push("Last inn siden på nytt.");
+      steps.push("Prøv en annen nettleser, for eksempel "+(c.ios?"Safari":"Chrome")+".");
+    }
+    steps.push("Trykk på mikrofonknappen nederst for å prøve igjen.");
+    return why+"\n\nSlik fikser du det:\n"+steps.map((t,i)=>(i+1)+". "+t).join("\n");
+  }
+
+  const S = {
+    room:"", name:"", kode:"", ws:null, myId:null, peers:new Map(), conns:new Map(), leaving:false, retry:0, pingTimer:null,
+    mic:null, screen:null, cam:null, muted:false, shareAt:0, pin:null, autoCam:null, speakSince:new Map(), cid:"", inv:"", away:new Map(), unread:0,
+    actx:null, meters:new Map(), speaking:new Set(), camEls:new Map(), earlyIce:new Map()
+  };
+
+  const REC={rec:null,starting:false,timer:null,files:null,seen:new Set()};
+  const J={available:false,active:false,proposed:false,approved:[],participants:0,busy:false,listening:'',listener:'',recorder:null,chunks:[],discard:false,timer:null,controller:null,speaking:false,lastAnswer:null,voiceId:null,voiceChunks:[],voiceBytes:0,voiceEnded:false,voiceComplete:false,sources:new Set(),playAt:0};
+
+
+  const MR={available:false,state:null,ownerToken:null,capture:null,epoch:null,seq:0,pending:[],sending:false,timer:null,poll:null,report:null,loading:false,finishing:false};
+  const minuteHeaders=()=>({'X-Meet-Room':S.room,'X-Meet-Client':S.cid});
+  const minuteStored=()=>{try{return JSON.parse(sessionStorage.getItem('motes-minutes-last')||'null');}catch(e){return null;}};
+  function minuteRemember(id,reader){MR.report={id,reader};$('minutesLast').classList.remove('hidden');try{sessionStorage.setItem('motes-minutes-last',JSON.stringify(MR.report));}catch(e){}}
+  async function minuteRequest(path,options={}){
+    const response=await fetch(apiBase+'/meet/minutes/'+path,{...options,headers:{...minuteHeaders(),...(options.headers||{})}});
+    if(!response.ok){let detail;try{detail=(await response.json()).detail;}catch(e){}const error=Error(detail||'Referattjenesten kunne ikke svare.');error.status=response.status;throw error;}return response.json();
+  }
+  function minuteRender(){
+    const state=MR.state,recording=state?.phase==='recording';
+    $('minutesStart').disabled=!MR.available||recording||state?.phase==='processing'||MR.loading;
+    $('minutesStop').classList.toggle('hidden',!recording);
+    $('minutesLink').classList.toggle('hidden',!MR.report?.reader);$('minutesOpen').classList.toggle('hidden',!MR.report&&!MR.draft);
+    $('minutesStatus').textContent=recording?'Møtelyden transkriberes for referat. '+(Date.now()/1000<state.start_at?'Starter etter varsling …':state.owner===S.myId?'Du sender møtelyden fra denne fanen. Hold fanen åpen.':'Møtelederen sender lyden. Du kan stoppe videre opptak.'):
+      state?.phase==='processing'?'Opptak stoppet. Pi-en behandler siste lydbiter; utkastet kommer etterpå.':state?.phase==='done'?'Referatutkastet er klart.':!MR.available?'Referattjenesten på Pi-en er ikke klar ennå.':'Av. Møtelederen kan starte med synlig varsel til alle · maks 90 minutter.';
+  }
+  function minuteStreams(){const streams=new Map();if(S.mic)streams.set('me',S.mic);for(const [id,c] of S.conns)if(c.audioEl?.srcObject)streams.set(id,c.audioEl.srcObject);return streams;}
+  function minuteSync(){
+    const st=MR.state,should=st?.phase==='recording'&&st.owner===S.myId&&!!MR.ownerToken&&S.ws?.readyState===WebSocket.OPEN;
+    if(!should){clearTimeout(MR.timer);MR.timer=null;if(MR.capture){MR.capture.stop(false);MR.capture=null;}MR.pending=[];return;}
+    if(MR.epoch!==st.epoch){clearTimeout(MR.timer);MR.timer=null;MR.epoch=st.epoch;MR.capture?.stop(false);MR.capture=null;MR.pending=[];}
+    if(MR.capture){MR.capture.update(minuteStreams());return;}
+    if(MR.timer||MR.loading)return;
+    MR.timer=setTimeout(async()=>{
+      MR.timer=null;const epoch=st.epoch;
+      if(MR.state?.id!==st.id||MR.state?.phase!=='recording'||epoch!==MR.epoch)return;
+      try{
+        if(!window.MeetingMinutesCapture){await new Promise((resolve,reject)=>{const script=document.createElement('script');script.src=apiBase+'/meet/minutes-capture.js';script.onload=resolve;script.onerror=reject;document.head.append(script);});}
+        if(MR.state?.id!==st.id||MR.state?.phase!=='recording'||epoch!==MR.epoch)return;
+        const capture=new MeetingMinutesCapture(blob=>{if(MR.epoch===epoch){MR.pending.push({blob,epoch});if(MR.pending.length>4){minuteFailure('Nettverket henger etter. Referatet er stoppet og kan være ufullstendig.');return;}minuteUpload();}},minuteFailure);
+        MR.capture=capture;await capture.start();if(MR.capture!==capture){await capture.stop(false);return;}capture.update(minuteStreams());
+      }catch(e){minuteFailure(e.message||'Lyd for referat kunne ikke startes.');}
+    },Math.max(0,st.start_at*1000-Date.now()));
+  }
+  async function minuteUpload(){
+    if(MR.sending)return;MR.sending=true;
+    try{while(MR.pending.length){const item=MR.pending[0],seq=MR.seq;let sent=false;
+      for(let attempt=0;attempt<3;attempt++){
+        if(MR.state?.phase!=='recording'||item.epoch!==MR.epoch){MR.pending.shift();break;}
+        try{await minuteRequest('chunk/'+seq,{method:'POST',headers:{'Content-Type':'audio/wav','X-Minutes-Epoch':String(item.epoch)},body:item.blob});sent=true;break;}
+        catch(e){if(attempt===2)throw e;await new Promise(r=>setTimeout(r,1000*(attempt+1)));}
+      }
+      if(sent){MR.seq=seq+1;if(MR.pending[0]===item)MR.pending.shift();}else if(MR.pending[0]===item)MR.pending.shift();
+    }}catch(e){minuteFailure(e.message);}finally{MR.sending=false;}
+  }
+  function minuteFailure(text){$('minutesError').textContent=text;MR.capture?.stop(false);MR.capture=null;MR.pending=[];minuteFinish(true);}
+  async function minuteFinish(partial=false){
+    if(MR.finishing)return;MR.finishing=true;
+    try{
+      const capture=MR.capture;MR.capture=null;clearTimeout(MR.timer);MR.timer=null;
+      if(capture)await capture.stop(!partial);
+      // Finish uploads before stopping the session; never silently drop the final chunk.
+      if(!partial){await minuteUpload();while(MR.sending)await new Promise(r=>setTimeout(r,100));}
+      await minuteRequest('finish',{method:'POST',headers:{'X-Minutes-Partial':partial?'1':'0'}});
+      if(MR.report)minutePoll();
+    }catch(e){$('minutesError').textContent=e.message+' Hentelenken kan brukes når forbindelsen er tilbake.';}
+    finally{MR.finishing=false;}
+  }
+  $('minutesStart').onclick=async()=>{
+    if(!confirm('Start referat? Alle får et synlig varsel før lyden transkriberes. Du er ansvarlig for at møtelyden kan behandles. Hold denne fanen åpen. Bare teksten sendes til OpenAI for referatutkast.'))return;
+    MR.loading=true;minuteRender();$('minutesError').textContent='';
+    try{const value=await minuteRequest('start',{method:'POST'});MR.ownerToken=value.reader;MR.state=value;MR.seq=value.last_seq+1;minuteRemember(value.id,value.reader);MR.epoch=null;}
+    catch(e){$('minutesError').textContent=e.message;}finally{MR.loading=false;minuteRender();minuteSync();}
+  };
+  $('minutesStop').onclick=()=>minuteFinish(false);
+  async function minutePoll(){
+    if(!MR.report?.reader||MR.polling)return;MR.polling=true;clearTimeout(MR.poll);
+    try{
+      const report=MR.report;const value=await minuteRequest('report/'+report.id,{headers:{'X-Minutes-Token':report.reader}});
+      if(MR.report!==report)return;
+      $('minutesRecoverFinish').hidden=value.status!=='open';
+      $('minutesReportStatus').textContent=value.draft?(value.partial?'Utkastet er ufullstendig. Kontroller hull og manglende lyd.':'Utkast klart til kontroll.'):
+        value.status==='failed'&&value.attempts>=2?'Kunne ikke lage et ferdig utkast. Det er ikke laget et godkjent referat.':value.status==='open'?'Transkripsjon pågår. Ved brutt møte kan du avslutte opptaket her.':value.queued+' lydbiter gjenstår. Lager utkast når transkripsjonen er ferdig …';
+      if(value.draft){if(!MR.draft){MR.draft=value.draft;$('minutesDraft').value=value.draft;}$('minutesDownload').disabled=false;}
+      else if(!(value.status==='failed'&&value.attempts>=2))MR.poll=setTimeout(minutePoll,4000);
+    }catch(e){$('minutesReportStatus').textContent=e.message;if(![403,410].includes(e.status))MR.poll=setTimeout(minutePoll,10000);}
+    finally{MR.polling=false;}
+  }
+  function minuteOpen(){if(!$('minutesDialog').open)$('minutesDialog').showModal();if(MR.report?.reader)minutePoll();else if(MR.draft){$('minutesDraft').value=MR.draft;$('minutesDownload').disabled=false;$('minutesReportStatus').textContent='Utkast delt i møtet · kontroller før godkjenning.';}$('minutesDelete').hidden=!MR.report?.reader;}
+  $('minutesOpen').onclick=minuteOpen;$('minutesClose').onclick=()=>$('minutesDialog').close();
+  $('minutesLink').onclick=async()=>{try{await navigator.clipboard.writeText(location.origin+location.pathname+'#referat='+MR.report.id+'.'+MR.report.reader);notice('Hentelenken er kopiert. Den gir tilgang til å hente og slette utkastet og må oppbevares trygt.');}catch(e){$('minutesError').textContent='Kunne ikke kopiere hentelenken.';}};
+  $('minutesDownload').onclick=()=>{const url=URL.createObjectURL(new Blob([$('minutesDraft').value],{type:'text/plain;charset=utf-8'}));const a=document.createElement('a');a.href=url;a.download='referatutkast.txt';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);};
+  $('minutesRecoverFinish').onclick=async()=>{try{await minuteRequest('report/'+MR.report.id+'/finish',{method:'POST',headers:{'X-Minutes-Token':MR.report.reader}});minutePoll();}catch(e){$('minutesReportStatus').textContent=e.message;}};
+  $('minutesDelete').onclick=async()=>{if(!MR.report||!confirm('Slett lydrester, transkripsjon og utkast fra Pi-en? Nedlastede kopier beholdes.'))return;try{await minuteRequest('report/'+MR.report.id,{method:'DELETE',headers:{'X-Minutes-Token':MR.report.reader}});clearTimeout(MR.poll);MR.report=null;MR.draft=null;$('minutesDraft').value='';$('minutesDownload').disabled=true;$('minutesReportStatus').textContent='Slettet fra Pi-en.';try{sessionStorage.removeItem('motes-minutes-last');}catch(e){}}catch(e){$('minutesReportStatus').textContent=e.message;}};
+  function minuteMessage(message){
+    if(message.t==='minutes'){
+      const changed=message.id!==MR.state?.id;if(changed&&message.phase==='recording'){MR.draft=null;MR.ownerToken=null;}
+      MR.state=message;if(message.phase==='recording')notice('Møtelyden transkriberes for referat. Alle kan stoppe videre opptak.');minuteRender();minuteSync();
+      if(message.phase==='processing'&&MR.report?.reader)minutePoll();
+    }else if(message.t==='minutes-draft'){MR.draft=message.text;$('minutesDraft').value=message.text;$('minutesDownload').disabled=false;minuteRender();notice('Referatutkastet er klart. Åpne det og kontroller innholdet.');}
+  }
+  function minuteDisconnected(){MR.capture?.stop(false);MR.capture=null;MR.pending=[];clearTimeout(MR.timer);MR.timer=null;}
+  function minuteCheck(){minuteRequest('status').then(v=>{MR.available=!!v.available;minuteRender();}).catch(()=>{MR.available=false;minuteRender();});}
+
+  // ---------- landing ----------
+  const publicSite=["xn--mtes-gra.no","www.xn--mtes-gra.no","localhost","127.0.0.1"].includes(location.hostname);
+  let meetingMode=publicSite?"create":"join", joining=false;
+  const apiBase=location.pathname.replace(/\/meet\/?.*$/,"").replace(/\/$/,"");
+  try{ $("nameIn").value=localStorage.getItem("nammeet-name")||""; if(!publicSite) $("kodeIn").value=localStorage.getItem("nammeet-kode")||""; }catch(e){}
+  function parseMeeting(value){
+    value=value.trim();
+    if(value.includes("://")){
+      const url=new URL(value);
+      if(!["xn--mtes-gra.no","www.xn--mtes-gra.no","prisanalyse.no","www.prisanalyse.no",location.hostname].includes(url.hostname) || !["https:","http:"].includes(url.protocol)) throw new Error("Bruk en møtelenke fra møtes.no eller Prisanalyse.");
+      value=url.hash.slice(1);
+    }
+    value=value.replace(/^#/,"");
+    const [room,query]=value.split("?");
+    const inv=new URLSearchParams(query||"").get("inv")||"";
+    return {room:cleanRoom(decodeURIComponent(room||"")),inv:/^(?:\d+\.[0-9a-f]{32}|p\.[0-9a-f]{64})$/.test(inv)?inv:""};
+  }
+  let invitationVersion=0;
+  function updateInvitation(){
+    const version=++invitationVersion;$("guestCalendar").classList.add("hidden");
+    let d; try{d=meetingMode!=="join"?{room:"",inv:""}:parseMeeting($("roomIn").value);}catch(e){d={room:"",inv:""};}
+    S.inv=d.inv;
+    $("kodeWrap").classList.toggle("hidden",meetingMode!=="join"||!!d.inv);
+    const n=$("invitedNote"); n.classList.toggle("hidden",!d.inv);
+    if(d.inv.startsWith('p.')){
+      n.textContent='Henter planlagt møte …';
+      MeetPlanner.guest(d.room,d.inv).then(plan=>{if(version!==invitationVersion)return;n.textContent=plan.cancelled?'Dette møtet er avlyst.':plan.title+' · '+new Intl.DateTimeFormat('nb-NO',{dateStyle:'medium',timeStyle:'short',timeZone:plan.timezone}).format(new Date(plan.start))+' · '+plan.duration+' minutter. Du kan bli med før start.';$('guestCalendar').classList.remove('hidden');$('guestCalendar').onclick=()=>MeetPlanner.showGuest(plan,d.inv);}).catch(e=>{if(version===invitationVersion)n.textContent=e.message;});
+    }else if(d.inv){
+      const until=new Date(parseInt(d.inv,10)*1000);
+      n.textContent=until<Date.now()?"Invitasjonen har gått ut. Be møteverten om en ny lenke.":"Du er invitert. Skriv navnet ditt for å bli med. Lenken gjelder til "+until.toLocaleString("no-NO",{weekday:"long",hour:"2-digit",minute:"2-digit"})+".";
+    }
+  }
+  function setMode(mode){
+    if(joining) return;
+    meetingMode=mode;
+    $("createMode").setAttribute("aria-pressed",String(mode==="create"));
+    $("joinMode").setAttribute("aria-pressed",String(mode==="join"));
+    $("planMode").setAttribute("aria-pressed",String(mode==="plan"));
+    $("roomWrap").classList.toggle("hidden",mode!=="join");
+    $("formTitle").textContent=mode==="plan"?"Avtal neste møte.":mode==="create"?"Gjør plass til en god samtale.":"Hyggelig å se deg.";
+    $("formIntro").textContent=mode==="plan"?"Velg tidspunkt, og del en møtelenke og kalenderinvitasjon.":mode==="create"?"Skriv navnet ditt, opprett møtet og inviter med en lenke.":"Skriv navnet ditt og lim inn lenken du har fått.";
+    $("joinBtn").textContent=mode==="create"?"Opprett møte":"Bli med i møtet →";
+    $("joinBtn").disabled=false;$("landNote").textContent=""; updateInvitation();MeetPlanner.mode(mode);
+  }
+  $("createMode").classList.toggle("hidden",!publicSite);
+  $("createMode").onclick=()=>setMode("create"); $("joinMode").onclick=()=>setMode("join");
+  $("roomIn").addEventListener("input",updateInvitation);
+  if(location.hash.length>1&&!location.hash.startsWith('#referat=')&&!location.hash.startsWith('#plan-eier=')){ $("roomIn").value=location.hash.slice(1); meetingMode="join"; }
+  setMode(meetingMode);
+  MeetPlanner.init({base:apiBase,setMode,publicSite});
+  fetch(apiBase+'/meet/johnny/status',{cache:'no-store'}).then(r=>r.json()).then(d=>{J.available=!!d.available;renderYvonne();}).catch(()=>{J.available=false;renderYvonne();});
+  if(location.protocol!=="https:" && location.hostname!=="localhost" && location.hostname!=="127.0.0.1")
+    $("landNote").textContent="Siden må åpnes via https for at mikrofon og kamera skal virke.";
+  $("joinBtn").onclick=join;
+  for(const id of ["nameIn","roomIn","kodeIn"]) $(id).addEventListener("keydown",e=>{if(e.key==="Enter"){e.preventDefault();join();}});
+
+  async function join(){
+    if(joining) return;
+    if(meetingMode==='plan'){await MeetPlanner.save();return;}
+    const name=$("nameIn").value.trim().slice(0,40);
+    if(!name){$("landNote").textContent="Skriv inn navnet ditt først.";$("nameIn").focus();return;}
+    let room,kode="";
+    joining=true; $("joinBtn").disabled=true;
+    try{
+      if(meetingMode==="create"){
+        $("landNote").textContent="Oppretter møtet …";
+        const response=await fetch(apiBase+"/meet/create",{method:"POST",headers:{"Accept":"application/json"}});
+        if(!response.ok) throw new Error("Møtet kunne ikke opprettes. Prøv igjen om litt.");
+        const d=await response.json(); room=d.rom; S.inv=d.inv||"";
+        $("roomIn").value=room+(S.inv?"?inv="+S.inv:"");
+      }else{
+        const d=parseMeeting($("roomIn").value); room=d.room; S.inv=d.inv; kode=S.inv?"":$("kodeIn").value;
+        if(room.length<3) throw new Error("Lim inn en møtelenke eller en romkode med minst tre tegn.");
+        if(S.inv.startsWith('p.')){const plan=await MeetPlanner.guest(room,S.inv);if(plan.cancelled||new Date(plan.expires)<new Date())throw new Error('Møtet er avlyst eller invitasjonen er utløpt.');}
+        if(S.inv && !S.inv.startsWith('p.') && parseInt(S.inv,10)*1000<Date.now()) throw new Error("Invitasjonen har gått ut. Be møteverten om en ny lenke.");
+      }
+    }catch(e){ $("landNote").textContent=e.message||"Sjekk møtelenken og prøv igjen."; joining=false;$("joinBtn").disabled=false;return; }
+    Object.assign(S,{name,room,kode,leaving:false,retry:0});
+    const rnd=new Uint8Array(16); crypto.getRandomValues(rnd); S.cid=[...rnd].map(b=>b.toString(16).padStart(2,"0")).join("");
+    try{localStorage.setItem("nammeet-name",name);}catch(e){}
+    history.replaceState(null,"","#"+room+(S.inv?"?inv="+S.inv:""));
+    $("landNote").textContent="Kobler til …";
+    try{S.actx=new (window.AudioContext||window.webkitAudioContext)();}catch(e){S.actx=null;}
+    try{S.mic=await getMic();}
+    catch(e){S.mic=null;notice("Mikrofonen ble ikke koblet til – du er med som lytter.\n"+await micHelp(e));}
+    if(S.mic) addMeter("me",S.mic);
+    $("roomName").textContent=room;
+    await loadIce(); connect();
+  }
+
+  // Local wake-word recognition never permits cloud recognition fallback.
+  const Wake={enabled:false,recognizer:null,timer:null,epoch:0,preparing:false,lang:null,message:'Av. Krever en nettleser med lokal talegjenkjenning.',cooldown:0,restarts:0,hints:true,heardTimer:null};
+  function wakeAllowed(){return Wake.enabled&&J.active&&!!S.mic&&!S.muted&&!J.busy&&!J.speaking&&!J.sources.size&&!J.listening&&!J.recorder&&!J.controller&&!document.hidden&&S.ws?.readyState===WebSocket.OPEN;}
+  function pauseWake(){
+    clearTimeout(Wake.timer);Wake.timer=null;
+    const r=Wake.recognizer;Wake.recognizer=null;if(r){r.onstart=null;r.onend=null;r.onresult=null;r.onerror=null;try{r.abort();}catch(e){}}
+  }
+  function clearWakeHeard(){clearTimeout(Wake.heardTimer);$('yvonneWakeHeard').textContent='';$('yvonneWakeHeard').classList.add('hidden');}
+  $('yvonneWakeDebug').onchange=clearWakeHeard;
+  function disableWake(message){clearWakeHeard();Wake.preparing=false;Wake.enabled=false;Wake.epoch++;pauseWake();$('yvonneWake').checked=false;Wake.message=message||'Lokal navnegjenkjenning er av.';$('yvonneWakeStatus').textContent=Wake.message;}
+  function syncWake(){
+    $('yvonneWakeControls').classList.toggle('hidden',!J.active);
+    if(!wakeAllowed()){pauseWake();clearWakeHeard();if(Wake.enabled)$('yvonneWakeStatus').textContent='Navnegjenkjenning er pauset mens mikrofonen er dempet, et spørsmål pågår eller fanen er i bakgrunnen.';return;}
+    if(Wake.preparing||Wake.recognizer||Wake.timer)return;
+    Wake.timer=setTimeout(()=>{Wake.timer=null;startWake();},Math.max(400,Wake.cooldown-Date.now()));
+  }
+  function startWake(){
+    if(!wakeAllowed()||!Wake.lang)return;
+    const Engine=window.SpeechRecognition||window.webkitSpeechRecognition;
+    const r=new Engine();
+    if(!('processLocally' in r)){disableWake('Denne nettleseren støtter ikke lokal navnegjenkjenning. Bruk «Spør Yvonne».');return;}
+    r.processLocally=true;r.lang=Wake.lang;r.continuous=true;r.interimResults=true;r.maxAlternatives=3;
+    if(Wake.hints&&'phrases' in r&&typeof window.SpeechRecognitionPhrase==='function'){
+      try{r.phrases=['Yvonne','Hey Yvonne','Hei Yvonne','Ivonne'].map(name=>new SpeechRecognitionPhrase(name,8));}catch(e){Wake.hints=false;}
+    }
+    if(r.processLocally!==true){disableWake('Lokal behandling kunne ikke aktiveres. Bruk «Spør Yvonne».');return;}
+    Wake.recognizer=r;const started=Date.now();
+    r.onstart=()=>{if(Wake.recognizer!==r)return;if(!wakeAllowed()){pauseWake();return;}$('yvonneWakeStatus').textContent='Lytter lokalt etter «Yvonne» · '+(Wake.lang==='nb-NO'?'norsk språkpakke':'engelsk språkpakke for navnet')+'. Ingen møtelyd sendes til OpenAI før navnet oppdages. Prøv gjerne «Hey Yvonne».';};
+    r.onresult=e=>{
+      if(Wake.recognizer!==r||!wakeAllowed())return;
+      if($('yvonneWakeDebug').checked){
+        const heard=Array.from(e.results).slice(e.resultIndex).map(result=>result[0]?.transcript||'').join(' ').trim().slice(-160);
+        if(heard){clearWakeHeard();$('yvonneWakeHeard').textContent='Hørte lokalt: «'+heard+'». Vises bare på denne enheten.';$('yvonneWakeHeard').classList.remove('hidden');Wake.heardTimer=setTimeout(clearWakeHeard,8000);}
+      }
+      for(let i=e.resultIndex;i<e.results.length;i++){
+        for(const alternative of Array.from(e.results[i])){
+          if(/(?:^|[^\p{L}])(?:yvonne|ivonne|evonne|yvon|yvonn|yvone|ivon|evon)(?=$|[^\p{L}])/iu.test(alternative.transcript||'')){
+            pauseWake();Wake.cooldown=Date.now()+2500;S.actx?.resume().catch(()=>{});
+            if(!wakeAllowed())return;
+            startYvonneQuestion(true);notice('Yvonne hørte navnet. Still spørsmålet nå.');return;
+          }
+        }
+      }
+    };
+    r.onerror=e=>{if(Wake.recognizer!==r)return;if(e.error==='no-speech')return;if(e.error==='phrases-not-supported'&&Wake.hints){Wake.hints=false;pauseWake();syncWake();return;}disableWake('Lokal navnegjenkjenning stoppet ('+String(e.error||'ukjent feil')+'). Bruk «Spør Yvonne».');};
+    r.onend=()=>{if(Wake.recognizer!==r)return;Wake.recognizer=null;Wake.restarts=Date.now()-started<1500?Wake.restarts+1:0;if(Wake.restarts>=3){disableWake('Nettleseren kunne ikke holde lokal lytting i gang. Bruk «Spør Yvonne».');return;}Wake.cooldown=Date.now()+800;syncWake();};
+    try{r.start();}catch(e){disableWake('Kunne ikke starte lokal navnegjenkjenning. Bruk «Spør Yvonne».');}
+  }
+  $('yvonneWake').onchange=async()=>{
+    if(!$('yvonneWake').checked){disableWake();renderYvonne();return;}
+    if(!J.active){disableWake();return;}
+    S.actx?.resume().catch(()=>{});Wake.enabled=true;Wake.preparing=true;const epoch=++Wake.epoch;
+    const Engine=window.SpeechRecognition||window.webkitSpeechRecognition;
+    try{
+      if(!Engine||typeof Engine.available!=='function'||!('processLocally' in new Engine()))throw new Error('unsupported');
+      let chosen=null;
+      for(const lang of ['nb-NO','en-US']){const availability=await Engine.available({langs:[lang],processLocally:true});if(epoch!==Wake.epoch)return;if(['available','downloadable','downloading'].includes(availability)){chosen={lang,availability};break;}}
+      if(!chosen)throw new Error('unsupported');
+      if(chosen.availability!=='available'){
+        if(typeof Engine.install!=='function')throw new Error('unsupported');
+        $('yvonneWakeStatus').textContent='Laster ned lokal språkpakke. Vent her; ingen møtelyd sendes.';
+        const installed=await Engine.install({langs:[chosen.lang],processLocally:true});
+        if(epoch!==Wake.epoch)return;if(!installed)throw new Error('install');
+      }
+      if(epoch!==Wake.epoch||!Wake.enabled||!J.active)return;
+      Wake.lang=chosen.lang;Wake.restarts=0;Wake.hints=true;
+    }catch(e){if(epoch===Wake.epoch)disableWake('Lokal navnegjenkjenning er ikke tilgjengelig her. Prøv oppdatert Chrome på datamaskinen, eller bruk «Spør Yvonne».');}
+    finally{if(epoch===Wake.epoch){Wake.preparing=false;renderYvonne();}}
+  };
+  document.addEventListener('visibilitychange',()=>{if(document.hidden&&J.autoQuestion&&J.recorder){J.discard=true;J.recorder.stop();}syncWake();});
+  function stopQuestionMeter(){if(J.questionMeter){clearInterval(J.questionMeter.timer);try{J.questionMeter.source.disconnect();J.questionMeter.analyser.disconnect();}catch(e){}J.questionMeter=null;}}
+  function watchQuestionSilence(recorder){
+    if(!S.actx)return;
+    const source=S.actx.createMediaStreamSource(S.mic),analyser=S.actx.createAnalyser();analyser.fftSize=1024;source.connect(analyser);
+    const data=new Float32Array(analyser.fftSize),started=Date.now();let heard=false,lastSpeech=started;
+    const timer=setInterval(()=>{
+      if(recorder.state!=='recording'){stopQuestionMeter();return;}
+      analyser.getFloatTimeDomainData(data);const rms=Math.sqrt(data.reduce((sum,v)=>sum+v*v,0)/data.length);
+      if(rms>.018){heard=true;lastSpeech=Date.now();}
+      if(heard&&Date.now()-lastSpeech>1800&&Date.now()-started>2000)recorder.stop();
+      else if(!heard&&Date.now()-started>8000){J.discard=true;recorder.stop();$('johnnyError').textContent='Hørte ikke noe spørsmål. Si «Yvonne», ta en kort pause og spør igjen.';}
+    },100);J.questionMeter={source,analyser,timer};
+  }
+
+  // Only this participant's microphone is recorded, after button press or local wake word.
+  function renderYvonne(){
+    const mine=J.approved.includes(S.myId),recording=!!J.recorder&&J.recorder.state==='recording';
+    $('johnnyConsent').classList.toggle('hidden',!J.proposed||mine||!J.available);
+    $('johnnyPropose').classList.toggle('hidden',J.proposed);$('johnnyPropose').disabled=!J.available;
+    $('johnnyAsk').classList.toggle('hidden',!J.active);$('johnnyAsk').disabled=J.busy||J.speaking||(!recording&&(!S.mic||S.muted||!!J.listening&&J.listener!==S.myId));
+    $('johnnyAsk').textContent=recording?'Send spørsmålet':'Spør Yvonne';
+    $('johnnyStop').classList.toggle('hidden',!J.proposed);$('johnnyReplay').classList.toggle('hidden',!J.voiceComplete||!J.active);$('johnnyReplay').disabled=J.busy||J.speaking||!!J.listening;
+    const text=!J.available?'Yvonne er ikke aktivert av eieren ennå.':!J.proposed?'Yvonne er ikke med i møtet.':J.speaking?'Yvonne snakker.':J.busy?'Yvonne gjør klart svaret …':J.listening?'Yvonne får et spørsmål fra '+J.listening+'.':J.active?(Wake.enabled?'Yvonne er klar. Lokal navnegjenkjenning er valgt på denne enheten.':'Yvonne er klar. Trykk «Spør Yvonne» eller velg lokal navnegjenkjenning.'):J.approved.length+' av '+J.participants+' har godkjent. Venter på alle.';
+    $('johnnyStatus').textContent=recording?(J.autoQuestion?'Tar opp spørsmålet etter «Yvonne». Sendes etter en pause · maks 30 sekunder.':'Tar opp spørsmålet ditt · maks 30 sekunder. Trykk «Send spørsmålet» når du er ferdig.'):text;$('johnnyStatus').classList.toggle('johnny-recording',!!J.listening||recording);$('johnnyHeader').textContent=J.proposed?(J.active?'Yvonne · med alles godkjenning':'Yvonne · venter på godkjenning'):'';
+    syncWake();
+    if(J.active&&(!S.mic||S.muted)&&!recording)$('johnnyStatus').textContent+=' Slå på mikrofonen for å spørre.';
+  }
+  function stopYvonneLocal(){
+    disableWake();stopQuestionMeter();J.discard=true;clearTimeout(J.timer);J.controller?.abort();J.controller=null;
+    if(J.recorder&&J.recorder.state!=='inactive')J.recorder.stop();
+    stopVoice(true);
+  }
+  function stopVoice(clear){
+    for(const source of J.sources){try{source.stop();source.disconnect();}catch(e){}}
+    J.sources.clear();J.playAt=0;J.speaking=false;
+    if(clear){J.voiceChunks=[];J.voiceBytes=0;J.voiceId=null;J.voiceEnded=false;J.voiceComplete=false;}
+  }
+  function queueVoice(bytes,store=true){
+    if(!J.active||!bytes.length||bytes.length%2)return;
+    if(store){J.voiceBytes+=bytes.length;if(J.voiceBytes>24000*2*60){stopVoice(true);$('johnnyError').textContent='Lydsvaret ble for langt. Les svaret i chatten.';return;}J.voiceChunks.push(bytes);}
+    const context=S.actx;if(!context||context.state==='closed'){$('johnnyError').textContent='Kunne ikke starte lyd. Les svaret i chatten.';return;}
+    context.resume().catch(()=>{$('johnnyError').textContent='Trykk «Lytt til svaret» for å starte lyden.';});
+    const samples=bytes.length/2,buffer=context.createBuffer(1,samples,24000),data=buffer.getChannelData(0),view=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength);
+    for(let i=0;i<samples;i++)data[i]=view.getInt16(i*2,true)/32768;
+    const source=context.createBufferSource();source.buffer=buffer;source.connect(context.destination);J.sources.add(source);
+    J.playAt=Math.max(J.playAt,context.currentTime+.12);source.start(J.playAt);J.playAt+=buffer.duration;J.speaking=true;
+    source.onended=()=>{J.sources.delete(source);source.disconnect();if(!J.sources.size){J.speaking=false;renderYvonne();}};renderYvonne();
+  }
+  function replayYvonne(){if(!J.active||!J.voiceComplete)return;stopVoice(false);for(const chunk of J.voiceChunks)queueVoice(chunk,false);}
+  function addYvonneAnswer(message){
+    const empty=$('chatEmpty');if(empty)empty.remove();const box=el('div','johnny-answer');box.append(el('b',null,'Yvonne · AI'),el('p',null,'Spørsmål fra '+message.askedBy+': '+message.question));
+    const text=Array.from(String(message.text||'')),answer=el('p');let offset=0;
+    for(const cite of (message.citations||[]).sort((a,b)=>a.start-b.start)){
+      if(!/^https?:\/\//.test(cite.url)||cite.start<offset||cite.end>text.length||cite.end<=cite.start)continue;
+      answer.append(document.createTextNode(text.slice(offset,cite.start).join('')));const link=el('a',null,text.slice(cite.start,cite.end).join(''));link.href=cite.url;link.target='_blank';link.rel='noopener noreferrer';link.title=cite.title;answer.append(link);offset=cite.end;
+    }
+    answer.append(document.createTextNode(text.slice(offset).join('')));box.append(answer);
+    for(const cite of message.citations||[]){if(!/^https?:\/\//.test(cite.url))continue;const link=el('a','johnny-source',cite.title||cite.url);link.href=cite.url;link.target='_blank';link.rel='noopener noreferrer';box.append(link);}
+    box.append(el('small','subtle','AI-svar kan inneholde feil. Sjekk kildene.'));$('chatLog').append(box);$('chatLog').scrollTop=$('chatLog').scrollHeight;
+    if(!chatVisible()){S.unread++;updateBadge();notice('Yvonne har svart. Åpne chatten for å se svaret og kildene.');}
+  }
+  $('johnnyPropose').onclick=()=>{ $('johnnyError').textContent='';wsSend({t:'johnny-propose'});};
+  $('johnnyYes').onclick=()=>{S.actx?.resume().catch(()=>{});$('johnnyError').textContent='';wsSend({t:'johnny-consent',accept:true});};
+  const decline=()=>{stopYvonneLocal();wsSend({t:'johnny-consent',accept:false});};
+  $('johnnyNo').onclick=decline;$('johnnyStop').onclick=decline;$('johnnyReplay').onclick=replayYvonne;
+  $('johnnyAsk').onclick=()=>startYvonneQuestion(false);
+  function startYvonneQuestion(automatic){
+    if(J.recorder&&J.recorder.state==='recording'){J.recorder.stop();return;}
+    if(!J.active||!S.mic||S.muted||J.busy||J.speaking||J.controller||J.listening)return;
+    pauseWake();J.autoQuestion=automatic;
+    if(!window.MediaRecorder){$('johnnyError').textContent='Denne nettleseren støtter ikke lydspørsmål. Prøv Chrome eller Safari.';return;}
+    const mime=['audio/webm;codecs=opus','audio/mp4','audio/ogg;codecs=opus'].find(type=>MediaRecorder.isTypeSupported(type));
+    if(!mime){$('johnnyError').textContent='Denne nettleseren har ikke et støttet lydformat.';return;}
+    $('johnnyError').textContent='';J.discard=false;J.chunks=[];
+    try{J.recorder=new MediaRecorder(S.mic,{mimeType:mime,audioBitsPerSecond:64000});}catch(e){$('johnnyError').textContent='Kunne ikke starte lydspørsmålet.';return;}
+    const recorder=J.recorder;recorder.ondataavailable=e=>{if(e.data.size)J.chunks.push(e.data);};
+    recorder.onstop=async()=>{
+      stopQuestionMeter();Wake.cooldown=Date.now()+2500;clearTimeout(J.timer);J.recorder=null;wsSend({t:'johnny-listening',value:false});renderYvonne();
+      if(J.discard||!J.active){J.chunks=[];return;}
+      const body=new Blob(J.chunks,{type:mime});J.chunks=[];if(!body.size)return;
+      if(body.size>512*1024){$('johnnyError').textContent='Spørsmålet ble for stort. Prøv et kortere spørsmål.';return;}
+      J.controller=new AbortController();
+      try{const response=await fetch(apiBase+'/meet/johnny/ask',{method:'POST',headers:{'Content-Type':mime,'X-Meet-Room':S.room,'X-Meet-Client':S.cid},body,signal:J.controller.signal});if(!response.ok){let error;try{error=await response.json();}catch(e){}throw new Error(error?.detail||'Yvonne kunne ikke svare nå.');}}
+      catch(e){if(e.name!=='AbortError')$('johnnyError').textContent=e.message||'Spørsmålet kunne ikke sendes.';}finally{J.controller=null;renderYvonne();}
+    };
+    recorder.onerror=()=>{J.discard=true;$('johnnyError').textContent='Lydopptaket feilet. Prøv igjen.';};
+    recorder.start(250);if(automatic)watchQuestionSilence(recorder);wsSend({t:'johnny-listening',value:true});J.timer=setTimeout(()=>{if(recorder.state==='recording')recorder.stop();},30000);renderYvonne();
+  }
+
+  $('minutesLast').onclick=()=>{const last=minuteStored();if(last){MR.report=last;minuteOpen();}};
+  if(minuteStored())$('minutesLast').classList.remove('hidden');
+  minuteCheck();
+  const recovery=location.hash.match(/^#referat=([0-9a-f]{32})\.([0-9a-f]{64})$/);
+  if(recovery){minuteRemember(recovery[1],recovery[2]);minuteOpen();}
+
+  // ---------- websocket signaling ----------
+  function wsUrl(){
+    const base = apiBase;
+    return (location.protocol==="https:"?"wss://":"ws://") + location.host + base + "/meet/ws/" + encodeURIComponent(S.room)
+      + "?name=" + encodeURIComponent(S.name) + "&kode=" + encodeURIComponent(S.kode) + "&cid=" + S.cid + (S.inv ? "&inv=" + encodeURIComponent(S.inv) : "");
+  }
+  function connect(){
+    const ws = new WebSocket(wsUrl());
+    S.ws = ws;
+    ws.onmessage = ev=>{ let m; try{ m=JSON.parse(ev.data); }catch(e){ return; } onMsg(m); };
+    ws.onclose = ev=>{
+      if(S.ws!==ws) return;
+      minuteDisconnected();clearInterval(S.pingTimer);Object.assign(J,{active:false,proposed:false,approved:[],busy:false,listening:'',listener:''});stopYvonneLocal();renderYvonne();
+      if(S.leaving) return;
+      if(ev.code===4401){ backToLanding(S.inv?"Invitasjonen gjelder ikke lenger. Be den som inviterte deg om en ny lenke.":"Feil tilgangskode."); return; }
+      if(ev.code===4409){ backToLanding("Rommet er fullt."); return; }
+      if(ev.code===4400){ backToLanding("Ugyldig romkode."); return; }
+      if(!S.myId && S.retry>=3){ backToLanding("Får ikke kontakt med møteserveren. Prøv igjen om litt."); return; }
+      if(!S.myId && S.retry===0){ $("landNote").textContent="Får ikke kontakt med møteserveren. Prøver igjen …"; }
+      // Lyd og bilde går direkte mellom deltakerne, så samtalen fortsetter mens vi kobler til igjen.
+      // Forbindelser som ikke er oppe ennå, kan ikke fullføres uten server og bygges opp på nytt.
+      for(const [id,c] of [...S.conns]) if(c.pc.connectionState!=="connected") dropConn(id);
+      render();
+      const wait = Math.min(15000, 1000*Math.pow(2,S.retry++));
+      $("status").textContent=S.conns.size?"Mistet kontakten med møteserveren. Samtalen fortsetter, kobler til igjen …":"Mistet forbindelsen. Kobler til igjen …";
+      setTimeout(()=>{ if(!S.leaving) connect(); }, wait);
+    };
+  }
+  function wsSend(m){ if(S.ws && S.ws.readyState===1) S.ws.send(JSON.stringify(m)); }
+  function sendState(){ wsSend({t:"state", state:{muted:S.muted||!S.mic, sharing:!!S.screen, cam:!!S.cam, shareAt:S.shareAt, rec:!!REC.rec}}); }
+
+  function onMsg(m){
+    if(typeof m.t==='string'&&m.t.startsWith('minutes')){minuteMessage(m);return;}
+    if(m.t==="welcome"){
+      S.myId=m.id; S.retry=0; joining=false;
+      $("landing").classList.add("hidden"); $("app").classList.remove("hidden"); $("joinBtn").disabled=false; $("landNote").textContent="";
+      const nye=new Map((m.peers||[]).map(p=>[p.id,{name:p.name,state:keepState(p.id,p.state)}]));
+      for(const id of nye.keys()) backAgain(id);
+      for(const [id,p] of S.peers) if(!nye.has(id)){ if(liveConn(id)){ nye.set(id,p); markAway(id); } else { backAgain(id); dropConn(id); } }
+      S.peers=nye;
+      sendState();
+      clearInterval(S.pingTimer); S.pingTimer=setInterval(()=>wsSend({t:"ping"}), 25000);
+      for(const id of S.peers.keys()) if(S.myId<id) startOffer(id);
+      render(); updateBadge(); startMeterLoop();renderYvonne();
+    } else if(m.t==='johnny'){
+      Object.assign(J,{available:!!m.available,active:!!m.active,proposed:!!m.proposed,approved:m.approved||[],participants:m.participants||0,busy:!!m.busy,listening:m.listening||'',listener:m.listener||''});
+      if(!J.active)stopYvonneLocal();renderYvonne();
+    } else if(m.t==='johnny-answer'){
+      stopVoice(true);J.lastAnswer=m;J.voiceId=m.voiceId||null;addYvonneAnswer(m);renderYvonne();
+    } else if(m.t==='johnny-audio'){
+      if(J.active&&m.voiceId===J.voiceId&&m.rate===24000&&typeof m.data==='string'){
+        try{const raw=atob(m.data),bytes=Uint8Array.from(raw,c=>c.charCodeAt(0));queueVoice(bytes);}catch(e){$('johnnyError').textContent='Kunne ikke spille lydsvaret. Les svaret i chatten.';}
+      }
+    } else if(m.t==='johnny-audio-end'){
+      if(m.voiceId===J.voiceId){J.voiceEnded=true;J.voiceComplete=!m.failed&&J.voiceBytes>0;if(m.failed)stopVoice(true);renderYvonne();}
+    } else if(m.t==='johnny-error'){
+      $('johnnyError').textContent=m.text||'Yvonne er ikke tilgjengelig.';
+    } else if(m.t==="peer-joined" && m.peer){
+      backAgain(m.peer.id);
+      S.peers.set(m.peer.id,{name:m.peer.name,state:keepState(m.peer.id,m.peer.state)});
+      if(S.myId<m.peer.id) startOffer(m.peer.id);
+      render();
+    } else if(m.t==="peer-left"){
+      if(!m.bye && liveConn(m.id)){ markAway(m.id); return; }
+      removePeer(m.id);
+    } else if(m.t==="state"){
+      const p=S.peers.get(m.id); if(p){ p.state=m.state||{}; render(); }
+    } else if(m.t==="sig"){
+      onSig(m.from, m.data);
+    } else if(m.t==="chat"){
+      addChat(m);
+    }
+  }
+
+  // Deltakere som har mistet kontakten med serveren, men som vi fortsatt har lyd og bilde fra.
+  // Kommer de ikke tilbake innen AWAY_MS, eller dør forbindelsen, fjernes de.
+  const AWAY_MS=45000;
+  function liveConn(id){ const c=S.conns.get(id); return !!c && c.pc.connectionState==="connected"; }
+  function markAway(id){ if(!S.away.has(id)) S.away.set(id,setTimeout(()=>removePeer(id),AWAY_MS)); }
+  function backAgain(id){ const t=S.away.get(id); if(t!=null){ clearTimeout(t); S.away.delete(id); } }
+  // En deltaker som kobler til igjen, har tom status hos serveren til den rekker å sende sin egen.
+  // Behold den gamle så lenge, så kamera og skjermdeling ikke blinker bort.
+  function keepState(id,st){ const old=S.peers.get(id); return (st && Object.keys(st).length) ? st : old ? old.state : {}; }
+  function removePeer(id){ backAgain(id); S.peers.delete(id); dropConn(id); render(); }
+
+  // ---------- WebRTC (mesh: lowest id makes the offer) ----------
+  const trackOf = (s,k) => s ? (k==="audio"?s.getAudioTracks()[0]:s.getVideoTracks()[0]) || null : null;
+  function createConn(id, sid){
+    const pc=new RTCPeerConnection({iceServers:ICE});
+    const c={pc,id,sid,pending:[],aT:null,vT:null,cT:null,audioEl:null,screen:null,cam:null};
+    S.conns.set(id,c);
+    pc.onicecandidate=e=>{ if(e.candidate) wsSend({t:"sig",to:id,data:{k:"ice",sid,c:e.candidate.toJSON()}}); };
+    pc.ontrack=e=>{
+      const idx=pc.getTransceivers().indexOf(e.transceiver);
+      if(e.track.kind==="audio"){
+        const ms=new MediaStream([e.track]);
+        if(!c.audioEl){ c.audioEl=document.createElement("audio"); c.audioEl.autoplay=true; c.audioEl.className="hidden"; document.body.appendChild(c.audioEl); }
+        c.audioEl.srcObject=ms; c.audioEl.play().catch(()=>{}); addMeter(id,ms);minuteSync();
+      } else if(idx===2){ c.cam=new MediaStream([e.track]); render(); }
+      else { c.screen=new MediaStream([e.track]); render(); }
+    };
+    pc.onconnectionstatechange=()=>{
+      if(pc.connectionState==="failed" && S.conns.get(id)===c){ if(S.away.has(id)){ removePeer(id); return; } dropConn(id); if(S.myId<id && S.peers.has(id)) setTimeout(()=>startOffer(id),1500); }
+      render();
+    };
+    const early=S.earlyIce.get(sid); if(early){ c.pending.push(...early); S.earlyIce.delete(sid); }
+    return c;
+  }
+  async function startOffer(id){
+    if(S.conns.has(id)) return;
+    const sid=Math.random().toString(36).slice(2,10);
+    const c=createConn(id,sid);
+    c.aT=c.pc.addTransceiver(trackOf(S.mic,"audio")||"audio",{direction:"sendrecv"});
+    c.vT=c.pc.addTransceiver(trackOf(S.screen,"video")||"video",{direction:"sendrecv"});
+    c.cT=c.pc.addTransceiver(trackOf(S.cam,"video")||"video",{direction:"sendrecv"});
+    try{ await c.pc.setLocalDescription(await c.pc.createOffer()); wsSend({t:"sig",to:id,data:{k:"offer",sid,sdp:c.pc.localDescription.sdp}}); }
+    catch(e){ dropConn(id); }
+  }
+  async function onSig(from, d){
+    if(!d || typeof d!=="object" || typeof d.sid!=="string" || !S.peers.has(from)) return;
+    if(d.k==="offer" && typeof d.sdp==="string"){
+      let c=S.conns.get(from);
+      if(c && c.sid!==d.sid){ dropConn(from); c=null; }
+      if(!c) c=createConn(from,d.sid);
+      try{
+        await c.pc.setRemoteDescription({type:"offer",sdp:d.sdp});
+        const ts=c.pc.getTransceivers(); c.aT=ts[0]; c.vT=ts[1]; c.cT=ts[2];
+        for(const [t,tr] of [[c.aT,trackOf(S.mic,"audio")],[c.vT,trackOf(S.screen,"video")],[c.cT,trackOf(S.cam,"video")]])
+          if(t){ t.direction="sendrecv"; await t.sender.replaceTrack(tr); }
+        await c.pc.setLocalDescription(await c.pc.createAnswer());
+        wsSend({t:"sig",to:from,data:{k:"answer",sid:d.sid,sdp:c.pc.localDescription.sdp}});
+        flushIce(c);
+      }catch(e){ dropConn(from); }
+    } else if(d.k==="answer" && typeof d.sdp==="string"){
+      const c=S.conns.get(from);
+      if(!c || c.sid!==d.sid || c.pc.signalingState!=="have-local-offer") return;
+      try{ await c.pc.setRemoteDescription({type:"answer",sdp:d.sdp}); flushIce(c); }catch(e){}
+    } else if(d.k==="ice" && d.c && typeof d.c==="object"){
+      const c=S.conns.get(from);
+      if(c && c.sid===d.sid){ if(c.pc.remoteDescription) c.pc.addIceCandidate(d.c).catch(()=>{}); else c.pending.push(d.c); }
+      else { const a=S.earlyIce.get(d.sid)||[]; a.push(d.c); S.earlyIce.set(d.sid,a); if(S.earlyIce.size>40) S.earlyIce.delete(S.earlyIce.keys().next().value); }
+    }
+  }
+  function flushIce(c){ for(const x of c.pending.splice(0)) c.pc.addIceCandidate(x).catch(()=>{}); }
+  function dropConn(id){
+    const c=S.conns.get(id); if(!c) return;
+    S.conns.delete(id); try{ c.pc.close(); }catch(e){}
+    if(c.audioEl){ c.audioEl.srcObject=null; c.audioEl.remove(); }
+    S.meters.delete(id); S.speaking.delete(id);
+    if(S.pin && S.pin.key===id) S.pin=null;
+    if(S.autoCam===id) S.autoCam=null;
+  }
+  function resetPeers(){ for(const id of [...S.conns.keys()]) dropConn(id); S.peers.clear(); }
+  function replaceAll(slot, track){ for(const c of S.conns.values()){ const t=c[slot]; if(t) t.sender.replaceTrack(track).catch(()=>{}); } }
+
+  // ---------- lokalt opptak (podkast) ----------
+  // Opptaket lages i nettleseren til den som trykker «Ta opp» og lastes aldri opp.
+  // Alle i møtet ser at det tas opp (rec i deltakerstatus).
+  function recAudio(){
+    const m=new Map(); if(S.mic) m.set('me',{name:S.name||'Meg',stream:S.mic});
+    for(const [id,c] of S.conns) if(c.audioEl?.srcObject) m.set(id,{name:S.peers.get(id)?.name||'Deltaker',stream:c.audioEl.srcObject});
+    return m;
+  }
+  function recVisuals(){
+    const out=[];
+    if(S.screen) out.push({kind:'screen',key:'me',name:S.name,stream:S.screen,speaking:false});
+    for(const [id,p] of S.peers){ const c=S.conns.get(id); if(p.state.sharing&&c&&c.screen) out.push({kind:'screen',key:id,name:p.name,stream:c.screen,speaking:false}); }
+    out.push({kind:S.cam?'cam':'none',key:'me',name:S.name,stream:S.cam||null,speaking:S.speaking.has('me')});
+    for(const [id,p] of S.peers){ const c=S.conns.get(id), on=p.state.cam&&c&&c.cam; out.push({kind:on?'cam':'none',key:id,name:p.name,stream:on?c.cam:null,speaking:S.speaking.has(id)}); }
+    return out;
+  }
+  const recClock=s=>{s=Math.floor(s);const h=Math.floor(s/3600),m=Math.floor(s%3600/60);return (h?h+':'+String(m).padStart(2,'0'):m)+':'+String(s%60).padStart(2,'0');};
+  function recRender(){
+    const b=$("recBtn"); b.disabled=REC.starting;
+    b.className="btn "+(REC.rec?"rec-on":"");
+    btnLabel(b,ICON.rec,REC.rec?"Stopp opptak "+recClock(REC.rec.elapsed()):"Ta opp");
+    const who=[]; if(REC.rec) who.push("deg");
+    for(const [id,p] of S.peers) if(p.state.rec) who.push(p.name);
+    const live=$("recLive"); live.classList.toggle("show",who.length>0);
+    live.textContent=who.length?"Opptak pågår ("+who.join(", ")+")":"";
+    // Varsle når noen andre starter opptak (også ved oppkobling midt i et opptak).
+    const now=new Set([...S.peers].filter(([,p])=>p.state.rec).map(([id])=>id));
+    for(const id of now) if(!REC.seen.has(id)) notice((S.peers.get(id)?.name||"En deltaker")+" tar opp møtet (lyd og bilde). Opptaket lagres på deres enhet.");
+    for(const id of REC.seen) if(!now.has(id)&&S.peers.has(id)) notice(S.peers.get(id).name+" har stoppet opptaket.");
+    REC.seen=now;
+  }
+  async function recStart(){
+    if(!confirm("Ta opp møtet?\n\nLyd og bilde lagres bare i denne nettleseren og lastes ikke opp noe sted. Alle i møtet får beskjed om at du tar opp. Du er ansvarlig for at deltakerne er enige i opptaket og hvordan det brukes.\n\nHold fanen åpen til du har stoppet og lastet ned filene."))return;
+    REC.starting=true; render();
+    try{
+      if(!window.MeetingRecorder) await new Promise((resolve,reject)=>{const sc=document.createElement('script');sc.src=apiBase+'/meet/recorder.js';sc.onload=resolve;sc.onerror=()=>reject(Error('Kunne ikke laste opptaksfunksjonen.'));document.head.append(sc);});
+      const r=new MeetingRecorder({getVisuals:recVisuals,getAudio:recAudio,onError:t=>{notice(t);recStop();}});
+      await r.start();
+      REC.rec=r; REC.timer=setInterval(()=>{ if(REC.rec){ recRender(); if(REC.rec.elapsed()>4*3600){ notice("Opptaket er stoppet etter 4 timer."); recStop(); } } },1000);
+      sendState(); notice("Opptaket er startet. Alle i møtet ser at du tar opp.");
+    }catch(e){ notice(e.message||"Opptaket kunne ikke startes."); }
+    finally{ REC.starting=false; render(); }
+  }
+  async function recStop(){
+    const r=REC.rec; if(!r) return; REC.rec=null; clearInterval(REC.timer);
+    sendState(); render();
+    let result=null; try{ result=await r.stop(); }catch(e){ notice("Opptaket kunne ikke fullføres."); }
+    if(!result||!result.files.length){ notice("Opptaket ble tomt."); return; }
+    recShow(result);
+  }
+  function recShow(result){
+    REC.files=result.files;
+    const mb=b=>b.size>1e9?(b.size/1e9).toFixed(1)+" GB":(b.size/1e6).toFixed(1)+" MB";
+    $("recSummary").textContent="Varighet "+recClock(result.duration)+" · "+result.files.length+" filer · "+mb({size:result.files.reduce((a,f)=>a+f.blob.size,0)});
+    const ul=$("recFiles"); ul.replaceChildren();
+    for(const f of result.files){
+      const li=el("li"), info=el("span",null,f.label); info.appendChild(el("small",null,f.name+" · "+mb(f.blob)));
+      const b=el("button","sbtn","Last ned"); b.type="button"; b.onclick=()=>recDownload(f);
+      li.append(info,b); ul.appendChild(li);
+    }
+    if(!$("recDialog").open) $("recDialog").showModal();
+  }
+  function recDownload(f){ const url=URL.createObjectURL(f.blob); const a=document.createElement('a'); a.href=url; a.download=f.name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(()=>URL.revokeObjectURL(url),60000); }
+  $("recBtn").onclick=()=>REC.rec?recStop():recStart();
+  $("recAll").onclick=async()=>{ for(const f of REC.files||[]){ recDownload(f); await new Promise(r=>setTimeout(r,700)); } };
+  $("recClose").onclick=()=>$("recDialog").close();
+  $("recDiscard").onclick=()=>{ if(!confirm("Forkaste opptaket? Filer som ikke er lastet ned, går tapt."))return; REC.files=null; $("recFiles").replaceChildren(); $("recDialog").close(); };
+  window.addEventListener("beforeunload",e=>{ if(REC.rec||REC.files){ e.preventDefault(); e.returnValue=""; } });
+
+  // ---------- controls ----------
+  $("micBtn").onclick=async()=>{
+    if(!S.mic){
+      if(S.micAsking) return; S.micAsking=true;
+      try{ S.mic=await getMic(); }
+      catch(e){ notice("Mikrofonen ble fortsatt ikke koblet til.\n"+await micHelp(e)); return; }
+      finally{ S.micAsking=false; }
+      addMeter("me",S.mic); replaceAll("aT",trackOf(S.mic,"audio")); S.muted=false; notice(""); minuteSync(); sendState(); render(); return;
+    }
+    S.muted=!S.muted;if(S.muted&&J.recorder){J.discard=true;J.recorder.stop();} S.mic.getAudioTracks().forEach(t=>t.enabled=!S.muted); sendState(); render(); };
+  $("camBtn").onclick=async()=>{
+    if(S.cam){ stopCam(); return; }
+    try{ S.cam=await navigator.mediaDevices.getUserMedia({video:{width:{max:960},height:{max:960},frameRate:{ideal:15,max:24}}}); }
+    catch(e){ notice("Fikk ikke tilgang til kameraet ("+mediaErr(e)+")."); return; }
+    const tr=S.cam.getVideoTracks()[0]; tr.addEventListener("ended",stopCam);
+    replaceAll("cT",tr); sendState(); render();
+  };
+  function stopCam(){ if(!S.cam) return; S.cam.getTracks().forEach(t=>t.stop()); S.cam=null; replaceAll("cT",null); sendState(); render(); }
+  $("shareBtn").onclick=async()=>{
+    if(S.screen){ stopShare(); return; }
+    try{ S.screen=await navigator.mediaDevices.getDisplayMedia({video:{frameRate:{ideal:15,max:30}},audio:false}); }
+    catch(e){ if(e&&e.name!=="NotAllowedError") notice("Skjermdeling startet ikke ("+mediaErr(e)+")."); return; }
+    const tr=S.screen.getVideoTracks()[0]; try{ tr.contentHint="detail"; }catch(e){}
+    tr.addEventListener("ended",stopShare);
+    S.shareAt=Date.now(); S.pin=null; replaceAll("vT",tr); sendState(); render();
+  };
+  function stopShare(){ if(!S.screen) return; S.screen.getTracks().forEach(t=>t.stop()); S.screen=null; replaceAll("vT",null); sendState(); render(); }
+
+  $("leaveBtn").onclick=()=>backToLanding("Du har forlatt møtet.");
+  window.addEventListener("pagehide",()=>{ minuteDisconnected();stopYvonneLocal();if(S.ws) { S.leaving=true; wsSend({t:"bye"}); try{ S.ws.close(); }catch(e){} } });
+  function backToLanding(msg){
+    if(REC.rec) recStop();
+    if(MR.state?.phase==='recording'&&MR.state.owner===S.myId){minuteFinish(true);if(MR.report)minuteOpen();}minuteDisconnected();
+    stopYvonneLocal();Object.assign(J,{active:false,proposed:false,approved:[],lastAnswer:null});
+    S.leaving=true; clearInterval(S.pingTimer);
+    wsSend({t:"bye"}); try{ S.ws && S.ws.close(); }catch(e){} S.ws=null; S.myId=null;
+    for(const id of [...S.away.keys()]) backAgain(id);
+    resetPeers();
+    for(const k of ["screen","cam","mic"]) if(S[k]){ S[k].getTracks().forEach(t=>t.stop()); S[k]=null; }
+    if(S.actx){ try{ S.actx.close(); }catch(e){} S.actx=null; }
+    S.meters.clear(); S.speaking.clear(); S.muted=false;
+    const emptyChat=el('span','subtle','Meldinger lagres ikke og forsvinner når møtet er over.');emptyChat.id='chatEmpty';$('chatLog').replaceChildren(emptyChat);
+    for(const [,o] of S.camEls) o.box.remove(); S.camEls.clear();
+    $("app").classList.add("hidden"); $("landing").classList.remove("hidden");
+    joining=false; setMode("join"); $("joinBtn").disabled=false; $("landNote").textContent=msg||""; notice(""); closeChat(); S.unread=0; updateBadge();
+  }
+
+  // Inviter: lager en lenke som gir tilgang til dette rommet i 24 timer uten tilgangskode,
+  // og åpner delingsmenyen (SMS, WhatsApp, e-post …) der den finnes. Ellers kopieres lenken.
+  $("copyBtn").onclick=async()=>{
+    const b=$("copyBtn"), reset=()=>setTimeout(()=>b.textContent="Inviter",2500);
+    let d;
+    try{
+      const base=apiBase;
+      const r=await fetch(base+"/meet/invite?rom="+encodeURIComponent(S.room)+"&kode="+encodeURIComponent(S.kode)+"&inv="+encodeURIComponent(S.inv),{cache:"no-store"});
+      if(!r.ok) throw new Error(r.status);
+      d=await r.json();
+    }catch(e){ notice("Fikk ikke laget invitasjonslenke. Prøv igjen om litt."); return; }
+    const url=location.origin+location.pathname+"#"+S.room+(d.inv?"?inv="+d.inv:"");
+    const tekst="Bli med på møtes.no"+(d.inv?" (lenken gjelder i 24 timer, du trenger ingen kode)":"")+":";
+    if(navigator.share && matchMedia("(pointer:coarse)").matches){
+      try{ await navigator.share({title:"møtes.no",text:tekst,url}); return; }
+      catch(e){ if(e && e.name==="AbortError") return; }
+    }
+    try{ await navigator.clipboard.writeText(tekst+" "+url); b.textContent="Lenken er kopiert"; }
+    catch(e){ window.prompt("Kopier lenken og send den:",url); }
+    reset();
+  };
+  $("autoBtn").onclick=()=>{ S.pin=null; render(); };
+  { const go=()=>{ if(S.cam){ S.pin={kind:"cam",key:"me"}; render(); } };
+    $("pip").onclick=go; $("pip").onkeydown=e=>{ if(e.key==="Enter"||e.key===" "){ e.preventDefault(); go(); } }; }
+  // Hovedfeltet og det lille bildet får samme form som videoen de viser.
+  const fitTo=(vid,box,prop)=>{ const f=()=>{ if(vid.videoWidth&&vid.videoHeight) box.style.setProperty(prop,vid.videoWidth+"/"+vid.videoHeight); };
+    vid.addEventListener("resize",f); vid.addEventListener("loadedmetadata",f); };
+  fitTo($("stageVideo"),$("stage"),"--ar"); fitTo($("pipVideo"),$("pip"),"--par");
+  function remoteCam(id){ const p=S.peers.get(id), c=S.conns.get(id); return !!(p && p.state.cam && c && c.cam); }
+  let bigScreenKey=null; const curBigScreen=()=>bigScreenKey;
+  $("fullBtn").onclick=()=>{ const s=$("stage"); try{ document.fullscreenElement?document.exitFullscreen():s.requestFullscreen(); }catch(e){} };
+
+  // ---------- chat ----------
+  $("chatForm").onsubmit=e=>{ e.preventDefault(); const v=$("chatInput").value.trim(); if(!v) return; if(!(S.ws&&S.ws.readyState===1)){ notice("Ikke koblet til møtet akkurat nå."); return; } wsSend({t:"chat",text:v.slice(0,500)}); $("chatInput").value=""; };
+  // Mobil: chatten er skjult bak en knapp med teller for uleste meldinger.
+  const mobil=window.matchMedia("(max-width:860px)");
+  const chatVisible=()=>!mobil.matches || document.body.classList.contains("chat-open");
+  function btnLabel(b,icon,text){ b.innerHTML=icon+'<span class="lbl">'+text+'</span>'; b.title=text; b.setAttribute("aria-label",text); }
+  function updateBadge(){
+    const b=$("chatBtn"); b.innerHTML=ICON.chat+'<span class="lbl">Chat</span>'+(S.unread?'<span class="badge">'+(S.unread>9?"9+":S.unread)+'</span>':"");
+    b.setAttribute("aria-label",S.unread?"Chat, "+S.unread+" uleste":"Chat");
+  }
+  function fitChat(){ // tastaturet på mobil krymper synlig område; hold skrivefeltet over tastaturet
+    const p=document.querySelector(".panel.chat"), vv=window.visualViewport;
+    if(document.body.classList.contains("chat-open") && vv){ p.style.height=vv.height+"px"; p.style.top=vv.offsetTop+"px"; }
+    else { p.style.height=""; p.style.top=""; }
+  }
+  function openChat(){ document.body.classList.add("chat-open"); S.unread=0; updateBadge(); fitChat(); const log=$("chatLog"); log.scrollTop=log.scrollHeight; $("chatInput").focus(); }
+  function closeChat(){ document.body.classList.remove("chat-open"); fitChat(); }
+  $("chatBtn").onclick=()=>document.body.classList.contains("chat-open")?closeChat():openChat();
+  $("chatClose").onclick=closeChat;
+  document.addEventListener("keydown",e=>{ if(e.key==="Escape" && document.body.classList.contains("chat-open")) closeChat(); });
+  if(window.visualViewport){ visualViewport.addEventListener("resize",fitChat); visualViewport.addEventListener("scroll",fitChat); }
+  mobil.addEventListener?.("change",()=>{ if(!mobil.matches) closeChat(); if(chatVisible()){ S.unread=0; updateBadge(); } });
+
+  function addChat(d){
+    if(typeof d.text!=="string") return;
+    if(d.from!==S.myId && !chatVisible()){ S.unread++; updateBadge(); }
+    const empty=$("chatEmpty"); if(empty) empty.remove();
+    const row=el("div"); row.appendChild(el("b",null,d.from===S.myId?"Du":String(d.name||"Deltaker")));
+    d.text.split(/(https?:\/\/[^\s]+)/g).forEach((part,i)=>{
+      if(i%2){ const a=el("a",null,part); a.href=part; a.target="_blank"; a.rel="noopener noreferrer"; row.appendChild(a); }
+      else row.appendChild(document.createTextNode(part));
+    });
+    const log=$("chatLog"); log.appendChild(row); log.scrollTop=log.scrollHeight;
+  }
+
+  // ---------- speaking meters ----------
+  function addMeter(key,stream){ if(!S.actx) return; try{ const src=S.actx.createMediaStreamSource(stream); const an=S.actx.createAnalyser(); an.fftSize=512; src.connect(an); S.meters.set(key,{an,buf:new Uint8Array(512)}); }catch(e){} }
+  let meterTimer=null;
+  function startMeterLoop(){
+    if(meterTimer) return;
+    meterTimer=setInterval(()=>{
+      if(!S.ws){ clearInterval(meterTimer); meterTimer=null; return; }
+      if(S.actx && S.actx.state==="suspended") S.actx.resume().catch(()=>{});
+      let ch=false;
+      for(const [k,m] of S.meters){ m.an.getByteTimeDomainData(m.buf); let s=0; for(let i=0;i<m.buf.length;i++){ const v=(m.buf[i]-128)/128; s+=v*v; }
+        const on=Math.sqrt(s/m.buf.length)>0.035 && !(k==="me"&&S.muted);
+        if(on!==S.speaking.has(k)){ on?S.speaking.add(k):S.speaking.delete(k); ch=true; if(on) S.speakSince.set(k,Date.now()); else S.speakSince.delete(k); } }
+      if(ch) document.querySelectorAll("[data-key]").forEach(e=>e.classList.toggle("speaking",S.speaking.has(e.dataset.key)));
+      // Automatisk visning med flere deltakere: bytt til den som har snakket i over ett sekund,
+      // men bare når den som vises nå er stille.
+      if(!S.pin && S.autoCam && !S.speaking.has(S.autoCam)){
+        for(const [k,t] of S.speakSince) if(k!=="me" && k!==S.autoCam && Date.now()-t>1000 && remoteCam(k)){ S.autoCam=k; render(); break; }
+      }
+    },120);
+  }
+
+  // ---------- render ----------
+  function render(){
+    minuteSync();
+    const n=S.peers.size+1;
+    if(S.myId && S.ws && S.ws.readyState===1) $("status").textContent = n===1?"Bare du i møtet":n+" i møtet";
+    renderYvonne();
+    const mb=$("micBtn"); mb.disabled=false; mb.className="btn "+(S.muted||!S.mic?"off":"");
+    btnLabel(mb,S.muted||!S.mic?ICON.micOff:ICON.mic,S.mic?(S.muted?"Slå på mikrofon":"Demp mikrofon"):"Slå på mikrofon (gi tilgang)");
+    const cb=$("camBtn"); cb.className="btn "+(S.cam?"on":""); btnLabel(cb,S.cam?ICON.cam:ICON.camOff,S.cam?"Slå av kamera":"Slå på kamera");
+    recRender();
+    const sb=$("shareBtn"); sb.className="btn "+(S.screen?"on":"")+(canShare?"":" hidden"); btnLabel(sb,ICON.screen,S.screen?"Stopp deling":"Del skjerm");
+
+    // Hva som kan vises stort: delte skjermer og kameraer.
+    const sh=[]; if(S.screen) sh.push({kind:"screen",key:"me",name:"Du",at:Infinity,stream:S.screen});
+    for(const [id,p] of S.peers) if(p.state.sharing){ const c=S.conns.get(id); sh.push({kind:"screen",key:id,name:p.name,at:p.state.shareAt||0,stream:c&&c.screen}); }
+    sh.sort((a,b)=>b.at-a.at);
+    const mine=S.cam?{kind:"cam",key:"me",name:"Du",stream:S.cam,self:true}:null;
+    const remote=[]; for(const [id,p] of S.peers){ const c=S.conns.get(id); if(p.state.cam && c && c.cam) remote.push({kind:"cam",key:id,name:p.name,stream:c.cam}); }
+    const find=(kind,key)=>kind==="screen"?sh.find(x=>x.key===key):key==="me"?mine:remote.find(x=>x.key===key);
+
+    // Eget valg (gjelder bare på denne skjermen) – ellers automatisk:
+    // delt skjerm > den andre deltakeren (den som snakker) > ditt eget kamera når ingen andre har kamera på.
+    if(S.pin && !find(S.pin.kind,S.pin.key)) S.pin=null;
+    if(S.autoCam && !remote.find(x=>x.key===S.autoCam)) S.autoCam=null;
+    if(!S.autoCam && remote.length){
+      let best=remote[0]; for(const r of remote) if((S.speakSince.get(r.key)||0)>(S.speakSince.get(best.key)||0)) best=r;
+      S.autoCam=best.key;
+    }
+    const big = S.pin ? find(S.pin.kind,S.pin.key) : sh[0] || (S.autoCam && find("cam",S.autoCam)) || mine || null;
+
+    const v=$("stageVideo"), st=big&&big.stream;
+    if(v.srcObject!==(st||null)) v.srcObject=st||null; if(st) v.play().catch(()=>{});
+    v.classList.toggle("mirror",!!(big&&big.self));
+    $("stage").classList.toggle("live",!!st);
+    $("stageLabel").textContent=!big?"":big.kind==="screen"?(big.key==="me"?"Du deler skjermen":big.name+" deler skjermen"):big.name;
+    $("stage").setAttribute("aria-label",big&&big.kind==="cam"?"Kamera":"Delt skjerm");
+    $("autoBtn").classList.toggle("hidden",!S.pin);
+    bigScreenKey=big&&big.kind==="screen"?big.key:null;
+    if(!st) $("stage").style.removeProperty("--ar");
+
+    // Ditt eget kamera som lite bilde i hjørnet når noe annet vises stort.
+    const pipOn=!!(mine && big && !big.self), pv=$("pipVideo");
+    $("pip").classList.toggle("show",pipOn);
+    if(pv.srcObject!==(pipOn?S.cam:null)){ pv.srcObject=pipOn?S.cam:null; if(pipOn) pv.play().catch(()=>{}); }
+
+    // Små bilder under hovedfeltet: de andres kameraer som ikke vises stort.
+    const small=remote.filter(r=>!(big && big.kind==="cam" && big.key===r.key));
+    const keys=new Set(small.map(w=>w.key));
+    for(const [k,o] of S.camEls) if(!keys.has(k)){ o.v.srcObject=null; o.box.remove(); S.camEls.delete(k); }
+    for(const w of small){
+      let o=S.camEls.get(w.key);
+      if(!o){
+        const box=el("div","cam"); box.dataset.key=w.key; box.tabIndex=0; box.setAttribute("role","button"); box.title="Vis stort";
+        const vv=document.createElement("video"); vv.autoplay=true; vv.playsInline=true; vv.muted=true; const lab=el("span"); box.append(vv,lab); $("cams").appendChild(box);
+        const key=w.key, go=()=>{ S.pin={kind:"cam",key}; render(); };
+        box.onclick=go; box.onkeydown=e=>{ if(e.key==="Enter"||e.key===" "){ e.preventDefault(); go(); } };
+        o={box,v:vv,lab}; S.camEls.set(w.key,o);
+      }
+      if(o.v.srcObject!==w.stream){ o.v.srcObject=w.stream; o.v.play().catch(()=>{}); }
+      o.lab.textContent=w.name;
+      o.box.classList.toggle("speaking",S.speaking.has(w.key));
+    }
+
+    const ul=$("people"); ul.innerHTML="";
+    const rows=[{key:"me",name:S.name,you:true,muted:S.muted||!S.mic,sharing:!!S.screen,cam:!!S.cam,rec:!!REC.rec,state:"connected"}];
+    for(const [id,p] of S.peers){ const c=S.conns.get(id); rows.push({key:id,name:p.name,muted:!!p.state.muted,sharing:!!p.state.sharing,cam:!!p.state.cam,rec:!!p.state.rec,state:c?c.pc.connectionState:"new"}); }
+    for(const r of rows){
+      const li=el("li","person"+(r.sharing?" clickable":"")+(curBigScreen()===r.key?" on-stage":"")+(S.speaking.has(r.key)?" speaking":""));
+      li.dataset.key=r.key;
+      const nm=el("span","pname",r.name); const extra=r.you?"(deg)":r.state!=="connected"?"kobler til …":"";
+      if(extra) nm.appendChild(el("small",null,extra));
+      const ic=el("span","icons");
+      if(r.rec) ic.insertAdjacentHTML("beforeend",'<span class="rec" title="Tar opp møtet">'+ICON.rec+'</span>');
+      if(r.sharing) ic.insertAdjacentHTML("beforeend",'<span class="share" title="Deler skjerm">'+ICON.screen+'</span>');
+      if(r.cam) ic.insertAdjacentHTML("beforeend",'<span title="Kamera på">'+ICON.cam+'</span>');
+      if(r.muted) ic.insertAdjacentHTML("beforeend",'<span title="Mikrofon av">'+ICON.micOff+'</span>');
+      li.append(el("span","avatar",initials(r.name)),nm,ic);
+      if(r.sharing){ li.tabIndex=0; const go=()=>{ S.pin={kind:"screen",key:r.key}; render(); }; li.onclick=go; li.onkeydown=e=>{ if(e.key==="Enter"||e.key===" "){ e.preventDefault(); go(); } }; }
+      ul.appendChild(li);
+    }
+  }
+})();
+</script>
+</body>
+</html>

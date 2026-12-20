@@ -19,6 +19,7 @@ import json
 import os
 import re
 import time
+import uuid
 import zipfile
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
@@ -28,7 +29,16 @@ from xml.etree import ElementTree as ET
 import requests
 import urllib3
 from bs4 import BeautifulSoup
-from flask import Blueprint, jsonify, make_response, render_template, request, session, url_for
+from flask import (
+    Blueprint,
+    current_app,
+    jsonify,
+    make_response,
+    render_template,
+    request,
+    session,
+    url_for,
+)
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 
@@ -47,6 +57,33 @@ USER_AGENT = (
 )
 TIMEOUT = 15
 BATCH_WORKERS = 4
+
+
+def _detect_accept_encoding() -> str:
+    """Bygg Accept-Encoding ut fra hva requests faktisk kan dekode.
+
+    Proff serverer br-komprimert (brotli) innhold når det annonseres. Uten
+    brotli/brotlicffi installert klarer ikke requests å pakke ut svaret, og
+    r.text blir råbyte-søppel der __NEXT_DATA__ og HTML-tabellene mangler –
+    som ga feilen «Ingen __NEXT_DATA__ på siden». Vi tar derfor bare med "br"
+    når en brotli-dekoder er tilgjengelig.
+    """
+    encodings = ["gzip", "deflate"]
+    try:
+        import brotli  # noqa: F401
+
+        encodings.append("br")
+    except ImportError:
+        try:
+            import brotlicffi  # noqa: F401
+
+            encodings.append("br")
+        except ImportError:
+            pass
+    return ", ".join(encodings)
+
+
+_ACCEPT_ENCODING = _detect_accept_encoding()
 EXPORT_PAGE_SIZE = 500
 EXPORT_MAX_ROWS = 50000
 
@@ -186,7 +223,10 @@ def make_session() -> requests.Session:
             "User-Agent": USER_AGENT,
             "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
             "Accept-Language": "nb-NO,nb;q=0.9,no;q=0.8,en;q=0.7",
-            "Accept-Encoding": "gzip, deflate, br",
+            # Ikke annonser "br" (brotli) med mindre brotli-pakken er installert;
+            # ellers returnerer Proff br-komprimert innhold som requests ikke kan
+            # dekode, og __NEXT_DATA__/HTML-tabellene blir borte.
+            "Accept-Encoding": _ACCEPT_ENCODING,
             "Connection": "keep-alive",
         }
     )
@@ -218,6 +258,64 @@ def format_percent(value: float | None) -> str:
     except (TypeError, ValueError):
         return ""
     return f"{num:,.1f}".replace(",", "\u00a0").replace(".", ",") + " %"
+
+
+def csv_number(value: Any) -> str:
+    """Format a numeric value for CSV export.
+
+    Uses a period as decimal separator and no thousands separator (no space),
+    so the numbers are clean and machine-readable. Non-numeric values are
+    returned unchanged.
+    """
+    if value is None:
+        return ""
+    if isinstance(value, str) and value.strip() == "":
+        return ""
+    try:
+        num = float(value)
+    except (TypeError, ValueError):
+        return str(value)
+    if num == int(num):
+        return str(int(num))
+    return f"{num:.2f}".rstrip("0").rstrip(".")
+
+
+def csv_integer(value: Any) -> str:
+    """Format a numeric value as a whole number for CSV export.
+
+    Rounds to the nearest integer and uses no thousands separator, so large
+    amounts come out as clean integers. Non-numeric values are returned
+    unchanged.
+    """
+    if value is None:
+        return ""
+    if isinstance(value, str) and value.strip() == "":
+        return ""
+    try:
+        num = float(value)
+    except (TypeError, ValueError):
+        return str(value)
+    return str(int(round(num)))
+
+
+def csv_decimal_comma(value: Any) -> str:
+    """Format a decimal value for CSV export using a comma as decimal separator.
+
+    Keeps up to two decimals (no thousands separator) and uses a comma as the
+    decimal separator, matching Norwegian convention. Non-numeric values are
+    returned unchanged.
+    """
+    if value is None:
+        return ""
+    if isinstance(value, str) and value.strip() == "":
+        return ""
+    try:
+        num = float(value)
+    except (TypeError, ValueError):
+        return str(value)
+    if num == int(num):
+        return str(int(num))
+    return f"{num:.2f}".rstrip("0").rstrip(".").replace(".", ",")
 
 
 def first_present(data: dict[str, Any] | None, *keys: str) -> Any:
@@ -409,7 +507,7 @@ def build_dataset_from_payload(payload: dict, regnskap_url: str) -> FinancialDat
     records_sorted = sorted(records, key=lambda r: (r.get("year", 0) or 0, str(r.get("period") or "")))
     return FinancialDataset(
         company=get_company_name(payload),
-        orgnr=normalize_orgnr(company_data.get("orgNumber", "")),
+        orgnr=normalize_orgnr(first_present(company_data, "orgnr", "orgNumber") or ""),
         url_used=regnskap_url,
         currency=currency,
         records=records_sorted,
@@ -713,7 +811,7 @@ def lookup_orgnr(
     period = latest.get("period")
 
     company_data = payload.get("props", {}).get("pageProps", {}).get("company", {})
-    found_orgnr = normalize_orgnr(company_data.get("orgNumber", orgnr))
+    found_orgnr = normalize_orgnr(first_present(company_data, "orgnr", "orgNumber") or orgnr)
 
     return LookupResult(
         company=get_company_name(payload),
@@ -1080,6 +1178,9 @@ def _proxy_analysis_api_locally(path: str, params: dict[str, Any] | None = None)
             get_industry_suggest_payload,
             get_industry_overview_payload,
             get_kart_payload,
+            get_fylke_aggregat_payload,
+            get_fylke_list_payload,
+            get_fylke_toppselskaper_payload,
         )
     except Exception:
         return None
@@ -1163,6 +1264,38 @@ def _proxy_analysis_api_locally(path: str, params: dict[str, Any] | None = None)
             limit=int(params.get("limit") or 50),
             kommune_limit=int(params.get("kommune_limit") or 50),
         )
+    elif path == "/analysis-api/fylke/list":
+        payload = get_fylke_list_payload()
+    elif path == "/analysis-api/fylke/aggregat":
+        _orgform_raw = params.get("orgform")
+        if "orgform" not in params:
+            _orgform = "AS"
+        elif str(_orgform_raw or "").strip().lower() in {"alle", "all", "*"}:
+            _orgform = None
+        else:
+            _orgform = _orgform_raw
+        payload = get_fylke_aggregat_payload(
+            fylke=params.get("fylke"),
+            orgform=_orgform,
+            regnskapsaar=int(params["regnskapsaar"]) if params.get("regnskapsaar") else None,
+            kommune_limit=int(params.get("kommune_limit") or 60),
+        )
+    elif path == "/analysis-api/fylke/toppselskaper":
+        _orgform_raw = params.get("orgform")
+        if "orgform" not in params:
+            _orgform = "AS"
+        elif str(_orgform_raw or "").strip().lower() in {"alle", "all", "*"}:
+            _orgform = None
+        else:
+            _orgform = _orgform_raw
+        payload = get_fylke_toppselskaper_payload(
+            fylke=params.get("fylke"),
+            sektor=params.get("sektor"),
+            kommune=params.get("kommune"),
+            orgform=_orgform,
+            regnskapsaar=int(params["regnskapsaar"]) if params.get("regnskapsaar") else None,
+            limit=int(params.get("limit") or 25),
+        )
     elif path == "/analysis-api/industry/suggest":
         payload = get_industry_suggest_payload(
             q=str(params.get("q") or ""),
@@ -1189,7 +1322,11 @@ def _proxy_analysis_api_locally(path: str, params: dict[str, Any] | None = None)
             max_omsetning=float(params["max_omsetning"]) if params.get("max_omsetning") else None,
             has_regnskap=str(params.get("has_regnskap") or "").strip().lower() in {"1", "true", "yes", "on"},
             regnskapsaar=int(params["regnskapsaar"]) if params.get("regnskapsaar") else None,
-            limit=int(params.get("limit") or 500),
+            # Ingen limit sendt = ingen tak på antall kartpunkter.
+            limit=int(params["limit"]) if params.get("limit") else None,
+            # Zoom bestemmer hvor store klyngene blir når utvalget er for stort
+            # å tegne som enkeltselskaper.
+            zoom=float(params["zoom"]) if params.get("zoom") else None,
         )
     else:
         return None
@@ -1199,7 +1336,46 @@ def _proxy_analysis_api_locally(path: str, params: dict[str, Any] | None = None)
     response.headers["X-Analysis-API-Base"] = "local-compat"
     return response
 
+def safe_api_error_response(exc: BaseException, detail: str, *, status: int = 500):
+    """Gjør en uventet feil om til et JSON-svar klienten kan vise.
+
+    Uten dette bobler f.eks. HTTPException fra datalaget (``DB error: ...``) helt
+    ut av Flask, og nettleseren får HTML-feilsiden – som bare kan vises som
+    «datatjenesten returnerte en nettside». Referansen knytter meldingen i
+    nettleseren til stakksporet i serverloggen, og vi sender aldri SQL,
+    tilkoblingsstrenger eller andre databasedetaljer videre: bare navnet på
+    unntaksklassen, som er nok til å skille tidsavbrudd fra nedetid.
+    """
+    reference = uuid.uuid4().hex[:12]
+    try:
+        current_app.logger.exception("Analysis-API feilet, referanse %s", reference)
+    except Exception:
+        pass
+
+    error_code = type(exc).__name__
+    raw_detail = getattr(exc, "detail", "")
+    match = re.match(r"DB error: ([A-Za-z][A-Za-z0-9_]*)\(", raw_detail if isinstance(raw_detail, str) else "")
+    if match:
+        error_code = match.group(1)
+
+    return jsonify({
+        "detail": detail,
+        "error_code": error_code,
+        "reference": reference,
+    }), status
+
+
 def proxy_analysis_api(path: str, params: dict[str, Any] | None = None):
+    try:
+        return _proxy_analysis_api(path, params)
+    except Exception as exc:
+        return safe_api_error_response(
+            exc,
+            "Serveren klarte ikke å hente regnskapsdata fra databasen.",
+        )
+
+
+def _proxy_analysis_api(path: str, params: dict[str, Any] | None = None):
     if not (os.environ.get("ANALYSIS_API_URL") or "").strip():
         local_response = _proxy_analysis_api_locally(path, params)
         if local_response is not None:
@@ -1217,6 +1393,17 @@ def proxy_analysis_api(path: str, params: dict[str, Any] | None = None):
             )
         except requests.RequestException as exc:
             last_error = f"{base_url}: {exc}"
+            local_response = _proxy_analysis_api_locally(path, params)
+            if local_response is not None:
+                return local_response
+            continue
+
+        # A proxy/login/challenge page is not an API response, even with HTTP 200.
+        # Use the existing local data path rather than forwarding HTML to clients.
+        try:
+            json.loads(resp.text)
+        except (ValueError, TypeError):
+            last_error = f"{base_url}: Ugyldig JSON-svar (HTTP {resp.status_code})"
             local_response = _proxy_analysis_api_locally(path, params)
             if local_response is not None:
                 return local_response
@@ -1278,9 +1465,9 @@ def batch_download_csv():
                 row.company,
                 row.regnskapsperiode or "",
                 row.year or "",
-                format_amount(row.omsetning),
-                format_amount(row.resultat_etter_skatt),
-                format_amount(row.egenkapital),
+                csv_integer(row.omsetning),
+                csv_integer(row.resultat_etter_skatt),
+                csv_integer(row.egenkapital),
                 row.url_used,
                 row.error,
                 row.debug,
@@ -1309,7 +1496,7 @@ def detailed_download_csv():
         for col in dataset.columns:
             val = rec.get(col, "")
             if isinstance(val, float):
-                row.append(f"{val:.2f}")
+                row.append(csv_number(val))
             else:
                 row.append(val)
         writer.writerow(row)
@@ -1481,10 +1668,33 @@ def regnskap_api_companies_filter_export_csv():
         "oppdatert_dato",
         "matched_bedr_navn",
     ]
+    # Large amounts are exported as whole integers; the two percentage columns
+    # keep decimals but use a comma as the decimal separator (Norwegian convention).
+    integer_columns = {
+        "ansatte",
+        "omsetning",
+        "sum_driftsinntekter",
+        "aarsresultat",
+        "driftsresultat",
+        "omsetning_per_ansatt",
+        "resultat_per_ansatt",
+    }
+    decimal_comma_columns = {
+        "netto_margin",
+        "egenkapitalandel",
+    }
+
+    def _format_cell(col: str, value: Any) -> Any:
+        if col in integer_columns:
+            return csv_integer(value)
+        if col in decimal_comma_columns:
+            return csv_decimal_comma(value)
+        return value
+
     writer.writerow(columns)
     for row in all_rows:
         row_dict = row if isinstance(row, dict) else {}
-        writer.writerow([row_dict.get(col, "") for col in columns])
+        writer.writerow([_format_cell(col, row_dict.get(col, "")) for col in columns])
 
     csv_content = "\ufeff" + buffer.getvalue()
     resp = make_response(csv_content)
@@ -1567,6 +1777,53 @@ def regnskap_api_companies_sector_breakdown():
     }
     params = {key: value for key, value in request.args.items() if key in allowed and str(value).strip() != ""}
     return proxy_analysis_api("/analysis-api/companies/sector-breakdown", params)
+
+
+@regnskap_bp.route("/api/fylke/list")
+def regnskap_api_fylke_list():
+    return proxy_analysis_api("/analysis-api/fylke/list", {})
+
+
+@regnskap_bp.route("/api/fylke/aggregat")
+def regnskap_api_fylke_aggregat():
+    allowed = {"fylke", "orgform", "regnskapsaar", "kommune_limit"}
+    params = {key: value for key, value in request.args.items() if key in allowed and str(value).strip() != ""}
+    response_obj = proxy_analysis_api("/analysis-api/fylke/aggregat", params)
+    # Gjør ukjent fylke om til en tydelig 400 i stedet for 200-med-feilfelt.
+    flask_response, status_code, payload = _parse_proxy_json_response(response_obj)
+    if status_code == 200 and isinstance(payload, dict) and payload.get("error") == "ukjent_fylke":
+        flask_response.status_code = 400
+    return flask_response
+
+
+@regnskap_bp.route("/api/fylke/toppselskaper")
+def regnskap_api_fylke_toppselskaper():
+    allowed = {"fylke", "sektor", "kommune", "orgform", "regnskapsaar", "limit"}
+    params = {key: value for key, value in request.args.items() if key in allowed and str(value).strip() != ""}
+    response_obj = proxy_analysis_api("/analysis-api/fylke/toppselskaper", params)
+    flask_response, status_code, payload = _parse_proxy_json_response(response_obj)
+    if status_code == 200 and isinstance(payload, dict) and payload.get("error") == "ukjent_fylke":
+        flask_response.status_code = 400
+    return flask_response
+
+
+@regnskap_bp.route("/api/fylke/oppdater", methods=["POST"])
+def regnskap_api_fylke_oppdater():
+    """Starter forhåndsberegning av fylkestall i bakgrunnen (åpen knapp)."""
+    try:
+        from analysis_api_compat import start_fylke_snapshot_oppdatering
+    except Exception as exc:
+        return jsonify({"status": "feil", "detail": str(exc)}), 500
+    return jsonify(start_fylke_snapshot_oppdatering())
+
+
+@regnskap_bp.route("/api/fylke/oppdater/status")
+def regnskap_api_fylke_oppdater_status():
+    try:
+        from analysis_api_compat import fylke_snapshot_status
+    except Exception as exc:
+        return jsonify({"kjorer": False, "sist_oppdatert": None, "detail": str(exc)}), 500
+    return jsonify(fylke_snapshot_status())
 
 
 @regnskap_bp.route("/analyse")

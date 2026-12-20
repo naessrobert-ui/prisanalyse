@@ -256,7 +256,10 @@
                 <a class="cta cta-secondary" href="/strom">Se strømkartet</a>
                 <a class="cta cta-secondary" href="{{ url_for('regnskap.regnskap_hub') }}">Åpne Regnskap</a>
                 <a class="cta cta-secondary" href="{{ url_for('aksjonaer.aksjonaer_sok') }}">Søk aksjonærer</a>
+                <a class="cta cta-secondary" href="{{ url_for('media_mentions.robert_naess_page') }}">Medieovervåking</a>
                 <a class="cta cta-secondary" href="/internal/portfolio-rebalancer/">Portfolio Rebalancer</a>
+                <a class="cta cta-secondary" href="/newsweb/">NewsWeb – AI-nyheter</a>
+                <a class="cta cta-secondary" href="/meet">NAM Meet – møterom</a>
             </div>
         </div>
         <div class="hero-metrics">
@@ -353,9 +356,9 @@
             <a class="card-link" href="/hormuz/">
                 <div class="card">
                     <div class="card-icon">🚢</div>
-                    <div class="card-title">Hormuz-trafikk</div>
+                    <div class="card-title">Global oljeflyt</div>
                     <div class="card-desc">
-                        Følg skipstrafikken gjennom Hormuz med graf og tabell i samme modul.
+                        Følg lastede råoljetankere mot Kina, India og andre viktige importmarkeder.
                     </div>
                 </div>
             </a>
@@ -368,6 +371,15 @@
                     </div>
                 </div>
             </a>
+            <a class="card-link" href="/skatt/">
+                <div class="card">
+                    <div class="card-icon">💰</div>
+                    <div class="card-title">Skattelister</div>
+                    <div class="card-desc">
+                        Inntekt, formue og skatt på kart per kommune (2012–2025) og postnummer, med topplister og personsøk.
+                    </div>
+                </div>
+            </a>
             <a class="card-link" href="{{ url_for('aksjonaer.aksjonaer_sok') }}">
                 <div class="card">
                     <div class="card-icon">🧑‍💼</div>
@@ -377,12 +389,48 @@
                     </div>
                 </div>
             </a>
+            <a class="card-link" href="/flypriser/">
+                <div class="card">
+                    <div class="card-icon">✈️</div>
+                    <div class="card-title">Flypriser</div>
+                    <div class="card-desc">
+                        Lavpriskalender ut fra Bergen og investor-dashboard for Norwegian (NAS): prisindeks, avvik og konkurrent-gap.
+                    </div>
+                </div>
+            </a>
             <a class="card-link" href="{{ url_for('shipping.shipping_hub') }}">
                 <div class="card">
                     <div class="card-icon">⛴</div>
                     <div class="card-title">Shipping</div>
                     <div class="card-desc">
                         Fraktrateprognoser, flåteverdier, implisitte rater og handelssignaler for shippingselskaper.
+                    </div>
+                </div>
+            </a>
+            <a class="card-link" href="{{ url_for('media_mentions.robert_naess_page') }}">
+                <div class="card">
+                    <div class="card-icon">NY</div>
+                    <div class="card-title">Medieovervåking</div>
+                    <div class="card-desc">
+                        Følg omtale av Robert Næss i nyheter, se trender over tid og finn de viktigste treffene.
+                    </div>
+                </div>
+            </a>
+            <a class="card-link" href="{{ url_for('newsweb.dashboard') }}">
+                <div class="card">
+                    <div class="card-icon">📰</div>
+                    <div class="card-title">NewsWeb – Nyhetsmonitor</div>
+                    <div class="card-desc">
+                        AI-vurderte børsmeldinger fra Oslo Børs, med kvartalstall, utsikter og handler i aksjen før meldingen.
+                    </div>
+                </div>
+            </a>
+            <a class="card-link" href="/meet">
+                <div class="card">
+                    <div class="card-icon">🎥</div>
+                    <div class="card-title">NAM Meet</div>
+                    <div class="card-desc">
+                        Møterom med lyd, kamera, skjermdeling og chat rett i nettleseren. Krever tilgangskode.
                     </div>
                 </div>
             </a>

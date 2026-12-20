@@ -1,0 +1,928 @@
+<!doctype html>
+<html lang="no">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>NewsWeb AI-monitor | Prisanalyse</title>
+<style>
+:root{color-scheme:dark;--bg:#070e20;--panel:#111c34;--line:#293956;--muted:#9caec6;--text:#f1f5fd;--blue:#5fa8ff}
+*{box-sizing:border-box}body{background:radial-gradient(circle at 0% 0%,#172c55 0,transparent 42%),var(--bg);font-family:system-ui,-apple-system,Segoe UI,Arial,sans-serif;color:var(--text);margin:0}
+main{max-width:1160px;margin:0 auto;padding:26px 22px 70px}
+a{color:#8fbcff;text-decoration:none}a:hover{text-decoration:underline}
+.top{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap}
+.kicker{font-size:12px;text-transform:uppercase;letter-spacing:.18em;color:#77b6ff;font-weight:800}
+h1{font-size:clamp(29px,4vw,44px);margin:8px 0 8px}.lead{font-size:15px;line-height:1.6;color:var(--muted);max-width:770px}
+.banner{padding:14px 17px;border:1px solid #d9aa48;color:#ffdf96;background:#3a2917;border-radius:12px;margin:22px 0;font-size:14px;line-height:1.5}
+.metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin:28px 0}
+.metric{border:1px solid var(--line);border-radius:15px;background:var(--panel);padding:20px}
+.number{font-size:31px;font-weight:800;margin-top:7px;font-variant-numeric:tabular-nums}.tiny{color:var(--muted);font-size:12px}
+.toolbar{display:flex;gap:8px;margin:24px 0 14px;flex-wrap:wrap}
+button{border:1px solid #364968;background:#122039;color:#d6e4ff;border-radius:24px;padding:9px 15px;font-size:13px;cursor:pointer}
+button.active{background:#2764bd;border-color:#438eea;color:#fff}
+.item{padding:20px 22px;margin:12px 0;border:1px solid var(--line);border-radius:14px;background:#101b32}
+.item-head{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+.ticker{font-weight:800;color:#92c0ff}.dim{color:var(--muted);font-size:12px}.title{font-size:18px;margin:11px 0 9px;font-weight:700;line-height:1.35}
+.tag{font-size:12px;font-weight:800;border-radius:12px;padding:5px 9px;background:#263c5b}
+.tag.urgent{background:#662332;color:#ffd2d8}.tag.interesting{background:#64470d;color:#fff0b9}.tag.quiet{background:#233246;color:#b8c9df}
+.item p{line-height:1.55;font-size:14px;margin:8px 0}
+.item .news-lead{font-size:15px;line-height:1.55;color:#e4eefc;margin:12px 0 16px;max-width:920px}
+.expectation-note{color:#d7dfe9;font-size:12px;border-left:2px solid #5b7aaf;padding-left:11px}.story-more,.story-source{margin:9px 0;color:var(--muted);font-size:13px}
+.story-more summary,.story-source summary{cursor:pointer;color:#99bee9;font-weight:600}
+.story-more p,.story-source p{padding:6px 0}
+.story-source{margin-top:18px;border-top:1px solid #263851;padding-top:12px}.reason{color:#b8c9df}
+.meta{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:13px;font-size:12px;color:var(--muted)}
+.live-status{font-size:13px;color:#9de5ba;margin:20px 0;padding:11px 15px;border-radius:10px;border:1px solid #285943;background:#0d2a24}.live-dot{display:inline-block;width:9px;height:9px;background:#45c987;border-radius:50%;margin-right:7px}.fin-details{margin:15px 0;border:1px solid #324867;border-radius:10px;padding:12px}.fin-details summary{cursor:pointer;color:#a3c7ff;font-weight:650}.fin-table{width:100%;border-collapse:collapse;font-size:12px;margin-top:12px}.fin-table th,.fin-table td{padding:9px 8px;text-align:right;border-bottom:1px solid #26374e}.fin-table th:first-child,.fin-table td:first-child{text-align:left}.fin-scroll{overflow-x:auto}.private-compare{border-color:#346f5d;background:#0b2926}.private-compare>strong{color:#a3e0c1}.nav-extra{font-size:13px;display:flex;gap:16px;flex-wrap:wrap}.footer{padding-top:23px;font-size:12px;line-height:1.6;color:var(--muted)}
+@media(max-width:720px){.metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.metric{padding:14px}.number{font-size:25px}}
+
+main{max-width:1500px;padding:25px 28px 65px}
+h1{font-size:clamp(27px,3vw,37px)}
+.lead{max-width:920px;font-size:14px;margin:9px 0}
+.live-status{margin:13px 0 10px;padding:8px 12px;font-size:12px;background:#0f2630}
+.nav-extra{font-size:12px}
+.tally{display:flex;align-items:center;flex-wrap:wrap;gap:6px 16px;border-top:1px solid #2b3c56;
+ border-bottom:1px solid #2b3c56;margin:12px 0 21px;padding:9px 2px;color:var(--muted);font-size:12px}
+.tally b{font-size:13px;color:#e7effe;font-variant-numeric:tabular-nums}
+.section-heading{margin:18px 0 6px;font-weight:750}
+.controls{display:flex;gap:14px;align-items:center;justify-content:space-between;flex-wrap:wrap;margin:16px 0 8px}
+.filters{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.filter-chip{display:inline-flex;align-items:center;gap:7px;padding:9px 11px;
+ font-size:12px;cursor:pointer;border:1px solid #324766;border-radius:9px;background:#101d35;
+ color:#bfcfe6;user-select:none;transition:background .15s,border-color .15s}
+.filter-chip:has(input:checked){background:#224779;border-color:#5796e1;color:#fff}
+.filter-chip input{margin:0;accent-color:#75b7ff;width:14px;height:14px;cursor:pointer}
+.filter-chip .count{color:#b0c7e8;font-weight:650}
+.sort-controls{display:flex;align-items:center;gap:9px;font-size:12px;color:var(--muted)}
+.sort-controls select,.sort-controls input{background:#13213b;border:1px solid #334a6e;border-radius:9px;
+ padding:9px 12px;color:#e7effe;font:inherit;min-width:150px}
+.sort-controls input{min-width:160px;max-width:220px}
+.filter-status{margin:4px 0 14px;color:#a5b8d1;font-size:12px}
+.message-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;align-items:start}
+.item{min-width:0;margin:0;padding:17px 18px;border:1px solid #30425c;border-radius:13px;
+ background:linear-gradient(155deg,#11213c 0%,#0e1a30 75%)}
+.item[hidden]{display:none!important}
+.item-head{align-items:flex-start;flex-wrap:nowrap}
+.ticker{font-size:13px;overflow-wrap:anywhere}
+.ticker .dim{font-weight:500;font-size:11px}
+.tag{white-space:nowrap;padding:4px 8px;font-size:11px}
+.title{font-size:17px;line-height:1.35;margin:12px 0 8px;letter-spacing:-.012em}
+.item .news-lead{font-size:13px;line-height:1.55;margin:8px 0 13px;color:#d1deed;max-width:none}
+.story-more,.story-source{font-size:12px;margin:8px 0}
+.story-source{margin-top:12px;padding-top:10px}
+.meta{margin-top:14px;gap:7px 11px;font-size:11px}
+.fin-details{margin:10px 0;padding:10px;border-radius:9px;font-size:12px}
+.fin-table{font-size:11px}
+.fin-table th,.fin-table td{padding:7px 5px}
+.private-compare{background:#0e2824;border-color:#347c62}
+.private-compare.is-simulation{background:#332614;border-color:#ac7a31}
+.private-compare.is-simulation .private-heading{color:#fce1a1}
+.private-heading{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;color:#b2e9ca}
+.private-kpi{font-size:12px;color:inherit;font-weight:700}
+.private-foot{font-size:11px!important;line-height:1.45!important;color:#c2cbcd}
+.consensus-compact{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums;margin-top:8px}
+.consensus-compact th,.consensus-compact td{text-align:right;border-bottom:1px solid #48604f;padding:6px 3px;font-size:11px}
+.consensus-compact th:first-child,.consensus-compact td:first-child{text-align:left}
+.dimmed-summary{font-size:12px;color:#a0b4cd}
+@media(max-width:1150px){.message-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:740px){main{padding:20px 14px 55px}.message-grid{grid-template-columns:1fr}
+ .controls{align-items:stretch}.sort-controls{width:100%;flex-wrap:wrap}
+ .sort-controls select{flex:1}.sort-controls input{flex:1}
+ .filter-chip{padding:8px 9px}.title{font-size:17px}}
+
+
+/* Keep explanatory copy available, but below the stories on narrow screens.
+   PC layout stays untouched; short hero means headlines appear immediately. */
+.mobile-about{display:none}
+@media(max-width:740px){
+ h1{font-size:24px;line-height:1.18;margin:7px 0 11px}
+ .intro-top,.live-status{display:none}
+ .mobile-about{display:block;margin:20px 0 6px;padding:12px 14px;
+   border:1px solid #2d4262;border-radius:11px;background:#101c33;
+   color:#aebfd7;font-size:12px;line-height:1.5}
+ .mobile-about summary{cursor:pointer;font-weight:650;color:#b8d5f9}
+ .mobile-about p{margin:12px 0 4px}
+ .tally{margin:9px 0 16px}
+ .tally>.dim{display:none}
+}
+
+.story-languages{font-size:12px;border:1px solid #344965;border-radius:9px;padding:9px 11px;margin:12px 0}
+.story-languages summary{cursor:pointer;color:#b9d6fd;font-weight:650}
+.language-links{display:grid;gap:8px;margin-top:10px}
+.language-links a{font-size:12px;line-height:1.4;overflow-wrap:anywhere}
+.checkline{font-size:11px;color:#a4b5cc;margin:6px 0 12px;line-height:1.4}
+.check-dot{display:inline-block;width:6px;height:6px;border-radius:50%;background:#65c79a;margin-right:5px;vertical-align:middle}
+@media(max-width:740px){.checkline{font-size:10px;margin:5px 0 10px}}
+.outlook-panel{border:1px solid #3b6b7a;border-radius:10px;padding:12px 14px;margin:12px 0;background:rgba(26,74,85,.22)}
+.outlook-panel p{margin:7px 0;font-size:13px;line-height:1.55}
+.manual-refresh{display:flex;align-items:center;gap:13px;flex-wrap:wrap;margin:8px 0 15px;color:var(--muted);font-size:12px}
+.manual-refresh form{margin:0}.refresh-button{border-color:#4784b5;background:#173a60;color:#f1f7ff;font-weight:700}
+.refresh-feedback{color:#b8dfff;font-size:13px;margin:5px 0 12px}
+.trades-panel{margin:10px 0;font-size:12px}
+.trades-panel.loaded{border:1px solid #3d5a7e;border-radius:9px;padding:10px;background:#0f2038}
+.trades-load{padding:6px 11px;font-size:12px}
+.trades-heading{display:flex;justify-content:space-between;gap:8px;color:#b9d6fd;font-weight:700;margin-bottom:6px}
+.trades-sub{color:#cfdcee;font-weight:650;margin:9px 0 3px}
+.trades-table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+.trades-table td{padding:4px 3px;border-bottom:1px solid #26374e;font-size:11px}
+.trades-table td:last-child{text-align:right;white-space:nowrap}
+.trades-table .pos{color:#8fe3b0}.trades-table .neg{color:#ff9ea9}
+.item .trades-note{color:var(--muted);font-size:11px;margin:7px 0 0;line-height:1.4}
+.kurs-panel{margin:10px 0;font-size:12px;border:1px solid #33507a;border-radius:9px;padding:9px 11px;background:#0d1d36}
+.kurs-line{display:flex;flex-wrap:wrap;gap:4px 12px;align-items:baseline;font-variant-numeric:tabular-nums}
+.kurs-line b{font-size:14px}.kurs-line .pos{color:#8fe3b0}.kurs-line .neg{color:#ff9ea9}
+.kurs-badge{font-size:10px;font-weight:800;letter-spacing:.04em;text-transform:uppercase;border-radius:6px;padding:2px 6px;background:#6b2c87;color:#f5ddff}
+.imp-badge{font-size:10px;font-weight:750;border-radius:6px;padding:2px 6px;background:#1f4c6e;color:#cfe8ff;margin-left:6px;vertical-align:middle}
+.affected{margin:9px 0 0;padding:0;list-style:none;display:grid;gap:5px}
+.affected li{display:grid;grid-template-columns:auto 1fr auto;gap:8px;align-items:baseline;font-size:11px;line-height:1.4;color:#c9d6e8}
+.affected .t{font-weight:800;color:#a8cbff}.affected .r{font-variant-numeric:tabular-nums;white-space:nowrap}
+.affected .pos,.affected .dir-positiv{color:#8fe3b0}.affected .neg,.affected .dir-negativ{color:#ff9ea9}
+.affected-head{font-size:11px;color:#b9d6fd;font-weight:700;margin-top:10px}
+.indirect{margin:6px 0 22px}
+.indirect-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.indirect-card{border:1px solid #4a3d6b;border-radius:12px;padding:13px 15px;background:linear-gradient(155deg,#1b1838 0%,#121a31 80%);font-size:12px}
+.indirect-card h3{font-size:15px;line-height:1.35;margin:6px 0 7px}.indirect-card p{margin:6px 0;line-height:1.5;color:#d3dcec}
+@media(max-width:1150px){.indirect-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:740px){.indirect-grid{grid-template-columns:1fr}}
+.drivers{margin:6px 0 22px;border:1px solid #6b3f8a;border-radius:13px;padding:14px 16px;background:linear-gradient(155deg,#231636 0%,#111a31 80%)}
+.drivers>summary{cursor:pointer}
+.drivers-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-top:10px}
+.driver{border:1px solid #40507a;border-radius:11px;padding:11px 13px;background:#0f1a31;font-size:12px;min-width:0}
+.driver-head{display:flex;justify-content:space-between;gap:8px;align-items:baseline}
+.driver-head .t{font-weight:800;color:#a8cbff;font-size:14px}
+.driver-move{font-weight:800;font-size:16px;font-variant-numeric:tabular-nums}
+.driver h3{font-size:13px;line-height:1.4;margin:5px 0 8px;font-weight:650}
+.driver .pos{color:#8fe3b0}.driver .neg{color:#ff9ea9}
+.peer-table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+.peer-table td{padding:4px 3px;border-top:1px solid #26374e;font-size:11px;vertical-align:top}
+.peer-table td.n{text-align:right;white-space:nowrap}
+.peer-why{color:#9fb2cc;font-size:10px}
+.sig{font-size:10px;font-weight:750;border-radius:5px;padding:1px 5px;white-space:nowrap}
+.sig-følger{background:#173f2f;color:#a6ecc6}.sig-etterslep{background:#4a3a10;color:#ffe39a}.sig-motsatt{background:#4a1c27;color:#ffc3cc}
+@media(max-width:1150px){.drivers-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:740px){.drivers-grid{grid-template-columns:1fr}}
+.profile-bar{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:6px 0 14px;font-size:12px;color:var(--muted)}
+.profile-bar a.p{border:1px solid #364968;border-radius:16px;padding:5px 11px;color:#d6e4ff;background:#122039}
+.profile-bar a.p.on{background:#2764bd;border-color:#438eea;color:#fff;font-weight:700}
+.profile-bar a.p:hover{text-decoration:none;border-color:#5796e1}
+.owner{font-size:10px;font-weight:700;border-radius:5px;padding:1px 5px;background:#24395c;color:#cfe0f7;margin-left:4px;vertical-align:middle;white-space:nowrap}
+.item[data-mine="1"]{border-color:#4f78b8}
+.peer-table tr.mine td:first-child b{color:#ffd98a}
+
+/* --- Overblikk: hovedfelt + ticker --- */
+.layout{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:22px;align-items:start}
+.main-col{min-width:0}
+.message-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+.drivers-grid,.indirect-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+.day-head{grid-column:1/-1;display:flex;align-items:baseline;gap:10px;margin:10px 0 0;padding-bottom:6px;border-bottom:1px solid #2b3c56;font-weight:750;font-size:15px}
+.day-head:first-child{margin-top:0}
+.day-head .dim{font-weight:500}
+.older-toggle{grid-column:1/-1;justify-self:start;border-radius:9px}
+.since-line{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin:4px 0 16px;padding:10px 14px;border:1px solid #3f6fb0;border-radius:11px;background:#12284a;font-size:13px}
+.since-line[hidden]{display:none}
+.since-line b{font-size:15px}
+.since-line button{padding:5px 11px;font-size:12px;border-radius:9px}
+.new-badge{font-size:10px;font-weight:800;letter-spacing:.05em;border-radius:6px;padding:2px 6px;background:#2f7de0;color:#fff;margin-left:6px;vertical-align:middle}
+.item.is-new{border-color:#4d8fe6;box-shadow:inset 3px 0 0 #4d8fe6}
+.item.flash{animation:nwflash 1.6s ease-out}
+@keyframes nwflash{from{box-shadow:0 0 0 3px #7fb5ff}to{box-shadow:0 0 0 0 transparent}}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0 2px}
+.chip{font-size:10px;font-weight:700;border-radius:6px;padding:2px 7px;background:#1d2f4d;color:#c4d6f0;border:1px solid #31486b}
+.chip.c-kons{background:#123a31;border-color:#347c62;color:#b2e9ca}
+.chip.c-guide{background:#17373f;border-color:#3b6b7a;color:#bfe6ee}
+.bbg{display:flex;flex-wrap:wrap;align-items:center;gap:5px;margin:8px 0 2px;font-size:11px}
+.bbg a{border:1px solid #6a5320;background:#2a2110;color:#ffd98a;border-radius:6px;padding:2px 7px;font-weight:700}
+.bbg a:hover{background:#3d3015;text-decoration:none}
+.analyst-line{display:flex;flex-wrap:wrap;gap:4px 12px;align-items:baseline;margin:8px 0 2px;font-size:12px;font-variant-numeric:tabular-nums}
+.analyst-line .pos{color:#8fe3b0}.analyst-line .neg{color:#ff9ea9}
+.upcoming{margin:6px 0 18px;padding:11px 14px;border:1px solid #30425c;border-radius:12px;background:#0f1b33}
+.upcoming-list{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.up{font-size:12px;border:1px solid #31486b;border-radius:7px;padding:3px 8px;background:#14233f;color:#c9d8ee}
+.up b{color:#a8cbff}.up.soon{border-color:#b98a2e;background:#3a2c10;color:#ffe3a1}
+.card-more{margin-top:8px}
+.card-more>summary{cursor:pointer;color:#99bee9;font-weight:650;font-size:12px}
+.tk-panel{position:sticky;top:12px;border:1px solid #30425c;border-radius:13px;background:#0e1a30;display:flex;flex-direction:column;max-height:calc(100vh - 24px);min-width:0}
+.tk-head{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:11px 13px;border-bottom:1px solid #26374e;font-size:13px}
+.tk-head label{font-size:11px;color:var(--muted);display:inline-flex;gap:5px;align-items:center;cursor:pointer}
+.tk-list{overflow-y:auto;padding:4px 0 8px}
+.tk-day{padding:9px 13px 4px;font-size:10px;font-weight:800;letter-spacing:.1em;text-transform:uppercase;color:#77b6ff}
+.tk{display:grid;grid-template-columns:38px 9px minmax(0,1fr);gap:7px;align-items:baseline;padding:6px 13px;font-size:12px;line-height:1.35;color:#d6e2f3;border-left:3px solid transparent}
+.tk:hover{background:#14264a;text-decoration:none}
+.tk[hidden]{display:none}
+.tk-time{color:var(--muted);font-size:11px;font-variant-numeric:tabular-nums}
+.tk-dot{width:8px;height:8px;border-radius:50%;background:#3b4d68;align-self:center}
+.tk-urgent .tk-dot{background:#ff6b81}.tk-interesting .tk-dot{background:#f2c14e}
+.tk-quiet{color:#8497b2}
+.tk-t{font-weight:800;color:#a8cbff}
+.tk-quiet .tk-t{color:#7f95b5}
+.tk-move{font-weight:700;font-variant-numeric:tabular-nums;white-space:nowrap}
+.tk-move.pos{color:#8fe3b0}.tk-move.neg{color:#ff9ea9}
+.tk.is-new{border-left-color:#4d8fe6;background:#101f3c}
+.tk[data-mine="1"] .tk-t::after{content:" ★";color:#ffd98a}
+.admin{margin:28px 0 0;border-top:1px solid #2b3c56;padding-top:12px;font-size:12px;color:var(--muted)}
+.admin>summary{cursor:pointer;font-weight:650;color:#99bee9}
+@media(max-width:1250px){.message-grid{grid-template-columns:1fr}}
+@media(max-width:1000px){.layout{grid-template-columns:1fr}.tk-panel{position:static;order:-1;max-height:none}.tk-list{max-height:250px}
+ .message-grid,.drivers-grid,.indirect-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:740px){.message-grid,.drivers-grid,.indirect-grid{grid-template-columns:1fr}}
+</style>
+</head>
+<body><main>
+<header class="top">
+  <div class="kicker">Prisanalyse / Nyhetsanalyse</div>
+  <div class="nav-extra"><a href="/newsweb/konsensus/">Konsensus / Last opp estimater</a> &nbsp; <a href="/">← Til prisanalyse.no</a></div>
+</header>
+<h1>Oslo Børs – Nyhetsmonitor</h1>
+{% if can_view_consensus %}
+<div class="manual-refresh">
+  <form method="post" action="{{url_for('newsweb.run_now')}}">
+    <input type="hidden" name="csrf" value="{{refresh_csrf}}">
+    <button type="submit" class="refresh-button">↻ Oppdater nå</button>
+  </form>
+  <span>Starter ny analyse i bakgrunnen. Minst 10 minutter mellom bestillinger.</span>
+</div>
+{% endif %}
+<p class="dim">Automatisk oppdatering hver time kl. 07–19 norsk tid.{% if report.get("generated_at") %} Sist oppdatert: {{report.generated_at|norsk_tid}}.{% endif %}</p>
+{% if can_view_consensus %}
+<nav class="profile-bar" aria-label="Velg analytikerprofil">
+  <span>Profil:</span>
+  <a class="p{% if not profile %} on{% endif %}" href="{{url_for('newsweb.dashboard', profil='')}}">Alle</a>
+  {% for name in profile_names %}<a class="p{% if profile==name %} on{% endif %}" href="{{url_for('newsweb.dashboard', profil=name)}}">{{name}}</a>{% endfor %}
+  <a href="{{url_for('newsweb.profiles_page')}}" style="margin-left:6px">Rediger profiler →</a>
+  {% if profile %}<span>· {{profile_tickers|length}} selskaper, {{mine_count}} meldinger om dem eller selskaper de påvirker</span>{% endif %}
+  {% if profile_error %}<span>· {{profile_error}}</span>{% endif %}
+</nav>
+{% if run_status == 'queued' %}<p class="refresh-feedback">Kjøringen er sendt til GitHub. Nyheter vises når analysen er ferdig; oppdater siden om noen minutter.</p>
+{% elif run_status == 'running' %}<p class="refresh-feedback">Oppdatering pågår allerede. Nye resultater vises når analysen er ferdig.</p>
+{% elif run_status == 'cooldown' %}<p class="refresh-feedback">En kjøring ble nettopp bestilt. Vent minst 10 minutter før neste forsøk.</p>
+{% elif run_status == 'not_configured' %}<p class="refresh-feedback">Knappen krever NEWSWEB_GITHUB_TOKEN i nettstedets servermiljø.</p>
+{% elif run_status == 'failed' %}<p class="refresh-feedback">Klarte ikke starte jobben. Kontroller GitHub-token og Actions-tilgang.</p>{% endif %}
+{% endif %}
+{% if report.get("error") %}<div class="banner">{{report.error}}</div>
+{% elif report.get("mode") == "live" %}
+{% if report.get('last_checked_at') %}
+<div class="checkline" title="Siste vellykkede kildeavlesning. Det betyr ikke nødvendigvis at det kom nye nyheter.">
+  <span class="check-dot"></span>Sist sjekket: {{report.last_checked_at|norsk_tid}} norsk tid
+  {% if report.get('monitor_stats') %} · {{report.monitor_stats.get('analyzed',0)}} nye analyser{% endif %}
+</div>
+{% endif %}
+{% endif %}
+{% if private_error %}<div class="banner">{{private_error}}</div>{% endif %}
+<div class="since-line" id="since-line" hidden></div>
+<div class="layout">
+<div class="main-col">
+{% if can_view_consensus %}
+<details class="drivers" id="drivers" open>
+  <summary class="section-heading">Dagens kursdrivere og sammenlignbare selskaper</summary>
+  <div class="sort-controls" style="margin:8px 0 4px">
+    <label for="drivers-window">Tidsvindu</label>
+    <select id="drivers-window" aria-label="Tidsvindu for kursdrivere">
+      <option value="slutt" selected>Siden forrige børsslutt (hele dagen + kvelden før)</option>
+      <option value="idag">I dag (fra midnatt)</option>
+      <option value="24">Siste 24 timer</option>
+      <option value="48">Siste 48 timer</option>
+      <option value="72">Siste 72 timer</option>
+      <option value="120">Siste 5 døgn</option>
+    </select>
+  </div>
+  <p class="dimmed-summary" id="drivers-note">Henter kurser …</p>
+  <div class="drivers-grid" id="drivers-grid"></div>
+</details>
+{% endif %}
+{% set indirect = report.get('indirect') or [] %}
+{% if indirect %}
+<section class="indirect" aria-label="Indirekte nyheter">
+<details>
+<summary class="section-heading">Indirekte nyheter som kan påvirke noterte selskaper ({{indirect|length}})</summary>
+<p class="dimmed-summary">Saker som ikke er børsmeldinger, men som AI vurderer kan påvirke inntjeningen (regulering, råvarer, renter, politikk o.l.). Kilde: {{indirect|map(attribute='source')|unique|join(', ')}}.</p>
+<div class="indirect-grid">
+{% set shown = namespace(n=0) %}
+{% for x in indirect %}
+{% set hit = (not profile) or (x.affected|map(attribute='ticker')|select('in', profile_tickers)|list|length > 0) %}
+{% if hit and shown.n < 12 %}{% set shown.n = shown.n + 1 %}
+<article class="indirect-card">
+  <div class="item-head"><span class="dim">{{x.source}} · <span class="published-at" data-timestamp="{{x.published_at}}">{{x.published_at}}</span></span><span class="tag {% if x.score>=75 %}urgent{% else %}interesting{% endif %}">{{x.score}} / 100</span></div>
+  <h3><a href="{{x.url}}" target="_blank" rel="noopener noreferrer">{{x.title}} ↗</a></h3>
+  <p>{{x.comment}}</p>
+  <div class="kurs-panel" data-kurs-published="{{x.published_at or x.analyzed_at}}" data-kurs-ticker=""><span class="dim">Henter kurs …</span></div>
+  <ul class="affected" data-affected-for="indirect">
+  {% for a in x.affected %}<li data-ticker="{{a.ticker}}"><span class="t">{{a.ticker}}{% if a.ticker in profile_tickers %} ★{% endif %}</span><span class="dir-{{a.direction}}">{{a.direction}}: {{a.reason}}</span><span class="r"></span></li>{% endfor %}
+  </ul>
+</article>
+{% endif %}
+{% endfor %}
+{% if shown.n == 0 %}<p class="dimmed-summary">Ingen indirekte nyheter berører {{profile}} sine selskaper akkurat nå.</p>{% endif %}
+</div>
+</details>
+</section>
+{% endif %}
+{% if can_view_consensus and upcoming %}
+<section class="upcoming" aria-label="Kommende rapporter">
+  <span class="section-heading" style="margin:0">Kommer snart</span>
+  <span class="dim">forventet rapport neste 14 dager{% if profile %} for {{profile}} sine selskaper{% endif %}</span>
+  <div class="upcoming-list">{% for u in upcoming[:40] %}<span class="up{% if u.days <= 1 %} soon{% endif %}"><b>{{u.ticker}}</b> {{u.label}}</span>{% endfor %}</div>
+</section>
+{% endif %}
+<div class="section-heading">Nyheter</div>
+<div class="controls">
+  <div class="filters" role="group" aria-label="Velg prioriterte nyheter">
+    {% if profile %}<label class="filter-chip"><input type="checkbox" id="mine-filter" checked> Bare {{profile}} sine selskaper <span class="count">{{mine_count}}</span></label>{% endif %}
+    <label class="filter-chip"><input type="checkbox" data-priority-filter="urgent" checked> Høy prioritet <span class="count">{{focus}}</span></label>
+    <label class="filter-chip"><input type="checkbox" data-priority-filter="interesting"{% if profile %} checked{% endif %}> Interessante <span class="count">{{interesting}}</span></label>
+    <label class="filter-chip"><input type="checkbox" data-priority-filter="quiet"> Lav / filtrert <span class="count">{{ignored}}</span></label>
+  </div>
+  <div class="sort-controls">
+    <label for="news-sort">Sortering</label>
+    <select id="news-sort" aria-label="Sorter nyheter">
+      <option value="latest" selected>Nyeste først</option>
+      <option value="score">Høyeste prioritet</option>
+      <option value="surprise">Største konsensusavvik</option>
+      {% if can_view_consensus %}<option value="move">Største kursreaksjon</option>{% endif %}
+      <option value="oldest">Eldste først</option>
+      <option value="ticker">Ticker A–Å</option>
+    </select>
+    <input type="search" id="news-search" aria-label="Søk etter selskap eller nyhet" placeholder="Søk selskap / nyhet">
+  </div>
+</div>
+<div class="filter-status" id="filter-status" aria-live="polite">Viser nyeste meldinger med høy prioritet</div>
+<section id="messages" class="message-grid">
+{% for item in items %}
+{% set score = item.get('score',0)|int %}
+{% set quiet = item.get('skipped') or score < 45 %}
+<article class="item" id="m-{{loop.index}}" data-priority="{% if quiet %}quiet{% elif score >= 75 %}urgent{% else %}interesting{% endif %}"
+  data-date="{{item.get('published_at','')}}" data-score="{{score}}" data-ticker="{{item.get('ticker','')}}"
+  data-surprise="{{item.get('largest_surprise_abs', -1)}}" data-mine="{{'1' if item.get('mine') else '0'}}" {% if quiet or score < 75 or (profile and not item.get('mine')) %}hidden{% endif %}>
+<div class="item-head"><div class="ticker">{{item.get('ticker') or 'UKJENT'}} <span class="dim">· {{item.get('issuer') or ''}}</span>{% for o in item.get('owners') or [] %}<span class="owner" title="Følges av {{o}}">{{o}}</span>{% endfor %}{% if item.get('importance')=='stor' %}<span class="imp-badge" title="Vektet opp som viktig selskap{% if item.get('score_ai') is not none %} (AI-skår {{item.score_ai}}){% endif %}">Viktig</span>{% endif %}</div>
+<span class="tag {% if quiet %}quiet{% elif score>=75 %}urgent{% else %}interesting{% endif %}">{{'Filtrert' if item.get('skipped') else (score|string + ' / 100')}}</span></div>
+<h2 class="title">{{item.get('headline') or item.get('title','Uten tittel')}}</h2>
+<p class="news-lead">{{item.get('lead') or item.get('summary') or 'Ingen ingress tilgjengelig'}}</p>
+{% if can_view_consensus and item.get('ticker') and not item.get('skipped') %}
+<div class="kurs-panel" data-kurs-ticker="{{item.ticker}}" data-kurs-published="{{item.get('published_at','')}}"><span class="dim">Henter kurs …</span></div>
+{% endif %}
+{% set an = item.get('analyst') %}
+{% if can_view_consensus and an %}
+<div class="analyst-line" title="Fra siste opplastede Bloomberg-ark{% if an.get('asof') %}, {{an.asof|norsk_tid}}{% endif %}. Kurs og kursmål er fra opplastingstidspunktet.">
+<span class="dim">Analytikere</span>
+{% if an.get('buy') is not none or an.get('hold') is not none or an.get('sell') is not none %}<span><b class="pos">{{an.get('buy',0)}}</b> kjøp / <b>{{an.get('hold',0)}}</b> hold / <b class="neg">{{an.get('sell',0)}}</b> selg</span>{% endif %}
+{% if an.get('target_price') is not none %}<span>kursmål <b>{{'%g'|format(an.target_price)}}</b>{% if an.get('currency') %} {{an.currency}}{% endif %}{% if an.get('upside_pct') is not none %} <span class="{{'pos' if an.upside_pct > 0 else 'neg'}}">({{'%+.0f'|format(an.upside_pct)}} %)</span>{% endif %}</span>{% endif %}
+{% if an.get('next_report') %}<span class="dim">neste rapport {{an.next_report}}</span>{% endif %}
+</div>
+{% endif %}
+{% set outlook = (item.get('financial_report') or {}).get('outlook') or {} %}
+<div class="chips">
+{% if can_view_consensus and item.get('consensus_comparison') %}<span class="chip c-kons">Mot konsensus{% if item.get('largest_surprise_abs',-1) >= 0 %}: avvik inntil {{item.largest_surprise_abs|round(1)}} %{% endif %}</span>{% endif %}
+{% if outlook.get('summary') or outlook.get('points') %}<span class="chip c-guide">Utsikter / guiding</span>{% endif %}
+{% if (item.get('financial_report') or {}).get('metrics') %}<span class="chip">Nøkkeltall</span>{% endif %}
+{% if item.get('affected') %}<span class="chip">Påvirker {{item.affected|length}} andre</span>{% endif %}
+</div>
+{% if can_view_consensus and item.get('ticker') %}
+{# Åpner Bloomberg Terminal direkte (bbg://). Virker bare på PC med Terminal innlogget. #}
+{% set bb = 'bbg://securities/' ~ (item.ticker ~ ' NO Equity')|urlencode ~ '/' %}
+<div class="bbg" aria-label="Åpne i Bloomberg Terminal"><span class="dim">Bloomberg</span>
+<a href="{{bb}}CN" title="Selskapsnyheter">Nyheter</a><a href="{{bb}}BRC" title="Megleranalyser">Analyser</a><a href="{{bb}}ANR" title="Anbefalinger og kursmål">Anbefalinger</a><a href="{{bb}}EE" title="Estimater og konsensus">Estimater</a><a href="{{bb}}DES" title="Selskapsbeskrivelse">DES</a></div>
+{% endif %}
+<details class="card-more">
+<summary>Detaljer</summary>
+{% if item.get('affected') %}
+<div class="affected-head">Kan påvirke andre selskaper</div>
+<ul class="affected">
+{% for a in item.affected %}<li data-ticker="{{a.ticker}}"><span class="t">{{a.ticker}}{% if a.ticker in profile_tickers %} ★{% endif %}</span><span class="dir-{{a.direction}}">{{a.direction}}: {{a.reason}}</span><span class="r"></span></li>{% endfor %}
+</ul>
+{% endif %}
+{% if can_view_consensus and item.get('ticker') %}
+<div class="trades-panel" data-trades-ticker="{{item.ticker}}" data-trades-published="{{item.get('published_at','')}}"
+  data-trades-auto="{{'1' if (not item.get('skipped') and score >= 75) else '0'}}">
+  <button type="button" class="trades-load">Vis handler før meldingen</button>
+</div>
+{% endif %}
+
+{% if can_view_consensus and item.get('consensus_comparison') %}
+<div class="fin-details private-compare{% if item.get('consensus_kind')=='simulation' %} is-simulation{% endif %}">
+  <div class="private-heading">
+    {% if item.get('consensus_kind')=='simulation' %}
+      <span>TEST · Mot simulert konsensus</span>
+      <span class="private-kpi">Ikke faktisk historisk forventning</span>
+    {% else %}
+      <span>Mot konsensus før børsmeldingen</span>
+      <span class="private-kpi">Privat</span>
+    {% endif %}
+  </div>
+  <table class="consensus-compact">
+    <thead><tr><th>Nøkkeltall</th><th>Rapportert</th><th>Konsensus</th><th>Avvik</th></tr></thead>
+    <tbody>{% for c in item.consensus_comparison %}
+    <tr><td>{{c.label}}</td><td>{{c.actual}}</td><td>{{c.consensus}}</td>
+    <td>{{(c.surprise_pct|string ~ '%') if c.surprise_pct is not none else '–'}}</td></tr>
+    {% endfor %}</tbody>
+  </table>
+  <details class="story-more">
+    <summary>Om sammenligningen</summary>
+    {% if item.get('consensus_kind')=='simulation' %}
+    <p class="private-foot">Denne opplastingstesten later som estimatene var tilgjengelige {{item.get('consensus_simulated_asof')}}. De ble lastet opp senere. Dette er ikke en dokumentert resultatoverraskelse.</p>
+    {% else %}
+    <p class="private-foot">Siste lagrede konsensus før publisering. Kontroller valuta, enhet og definisjon.</p>
+    {% endif %}
+  </details>
+</div>
+{% endif %}
+{% set outlook = (item.get('financial_report') or {}).get('outlook') or {} %}
+{% if outlook.get('summary') or outlook.get('points') %}
+<details class="outlook-panel" open>
+  <summary><strong>Utsikter fremover og guiding</strong></summary>
+  {% if outlook.get('summary') %}<p>{{outlook.summary}}</p>{% endif %}
+  {% if outlook.get('change') %}<p><strong>Endring fra forrige kvartal{% if outlook.get('compared_periods') %} ({{outlook.compared_periods[0]}}){% endif %}:</strong> {{outlook.change}}</p>{% endif %}
+  {% if outlook.get('trend') %}<p><strong>Utvikling over {{outlook.compared_periods|length}} foregående kvartaler ({{outlook.compared_periods|reverse|join(', ')}}):</strong> {{outlook.trend}}</p>{% endif %}
+  {% for point in outlook.get('points',[]) %}
+  <p><strong>{{point.topic}}:</strong> {{point.statement}} {% if point.page %}<span class="dim">({{point.page}})</span>{% endif %}</p>
+  {% endfor %}
+</details>
+{% endif %}
+{% if item.get('reason') %}
+<details class="story-more">
+  <summary>Hvorfor er dette viktig?</summary>
+  <p class="reason">{{item.reason}}</p>
+</details>
+{% endif %}
+{% set fin = item.get('financial_report') %}
+{% if fin and fin.get('document') and fin.document.get('name') %}
+<details class="fin-details">
+  <summary>Regnskapsrapport: {{fin.get('period') or 'periode ikke identifisert'}} · {{fin.get('status') or 'venter'}}</summary>
+  <p><strong>Dokument:</strong> {{fin.document.get('name')}}
+     {% if fin.document.get('url') %} · <a href="{{fin.document.url}}" target="_blank" rel="noopener noreferrer">Se PDF ↗</a>{% endif %}</p>
+  {% if can_view_consensus and item.get('consensus_comparison') %}
+  <p class="expectation-note"><strong>Mot analytikernes forventninger:</strong> Se den private konsensustabellen over. Rapporterte tall og estimater er sammenlignet for {{fin.get('period') or 'aktuell periode'}}.</p>
+  {% else %}
+  <p class="expectation-note"><strong>Mot analytikernes forventninger:</strong> Ingen sammenlignbare estimater tilgjengelige for denne rapporten. Vekst fra i fjor er ikke det samme som avvik mot konsensus.</p>
+  {% endif %}
+
+  {% if fin.get('metrics') %}
+  <div class="fin-scroll"><table class="fin-table"><thead><tr><th>Nøkkeltall</th><th>Rapportert</th><th>I fjor</th><th>Forrige kv.</th><th>Å/Å</th><th>Kv/Kv</th></tr></thead>
+  <tbody>
+  {% for m in fin.metrics %}
+    <tr><td>{{m.get('label','')}} ({{m.get('unit','')}})</td>
+    <td>{{m.get('current') if m.get('current') is not none else '–'}}</td>
+    <td>{{m.get('prior_year') if m.get('prior_year') is not none else '–'}}</td>
+    <td>{{m.get('prev_quarter') if m.get('prev_quarter') is not none else '–'}}</td>
+    <td>{{(m.get('yoy_pct')|string ~ '%') if m.get('yoy_pct') is not none else '–'}}</td>
+    <td>{{(m.get('qoq_pct')|string ~ '%') if m.get('qoq_pct') is not none else '–'}}</td></tr>
+  {% endfor %}
+  </tbody></table></div>
+  {% else %}
+  <p class="reason">Nøkkeltall er ikke ekstrahert ennå. PDF-en kan likevel åpnes via lenken.</p>
+  {% endif %}
+</details>
+{% endif %}
+{% if item.get('language_versions') and item.language_versions|length > 1 %}
+<details class="story-languages">
+  <summary>Originalmeldinger på norsk og engelsk ({{item.language_versions|length}})</summary>
+  <div class="language-links">
+    {% for version in item.language_versions %}
+    <a href="{{version.url}}" target="_blank" rel="noopener noreferrer">{{version.language}} – {{version.title}} ↗</a>
+    {% endfor %}
+  </div>
+</details>
+{% endif %}
+<details class="story-source">
+  <summary>Selskapets opprinnelige børsmelding</summary>
+  <p>{{item.get('title','Original overskrift ikke tilgjengelig')}}</p>
+  {% if item.get('url','').startswith('https://') %}<a href="{{item.url}}" target="_blank" rel="noopener noreferrer">Les hele meldingen hos Oslo Børs ↗</a>{% endif %}
+</details>
+</details>
+
+<div class="meta"><span class="published-at" data-timestamp="{{item.get('published_at','')}}">{{item.get('published_at','')}}</span><span>{{item.get('assessment_source','')}}</span>
+{% if item.get('url','').startswith('https://') %}<a href="{{item.url}}" target="_blank" rel="noopener noreferrer">Børsmelding ↗</a>{% endif %}</div>
+</article>
+{% endfor %}
+{% if not items %}<div class="item">Ingen meldinger tilgjengelig ennå.</div>{% endif %}
+</section>
+</div>
+<aside class="tk-panel" aria-label="Alle meldinger, nyeste først">
+  <div class="tk-head"><strong>Siste meldinger</strong>
+    <label><input type="checkbox" id="tk-all"> Vis også lav prioritet</label></div>
+  <div class="tk-list" id="tk-list">
+  {% for item in items %}
+  {% set score = item.get('score',0)|int %}
+  {% set quiet = item.get('skipped') or score < 45 %}
+  <a class="tk tk-{% if quiet %}quiet{% elif score >= 75 %}urgent{% else %}interesting{% endif %}" href="#m-{{loop.index}}" data-for="m-{{loop.index}}"
+     data-date="{{item.get('published_at','')}}" data-mine="{{'1' if item.get('mine') else '0'}}" title="{{'Filtrert' if item.get('skipped') else 'Prioritet ' ~ score ~ ' / 100'}}">
+    <span class="tk-time"></span><span class="tk-dot"></span>
+    <span><span class="tk-t">{{item.get('ticker') or '–'}}</span> {{item.get('headline') or item.get('title','Uten tittel')}} <span class="tk-move"></span></span>
+  </a>
+  {% endfor %}
+  {% if not items %}<p class="dimmed-summary" style="padding:8px 13px">Ingen meldinger ennå.</p>{% endif %}
+  </div>
+</aside>
+</div>
+<details class="admin">
+  <summary>Drift, status og oppdatering</summary>
+
+<p class="lead intro-top">De viktigste børsmeldingene, med nyeste først. Bytt prioritet og sortering for å finne aktuelle saker. Prioritetsscore er en vurdering av nyhetsverdi, ikke et kursmål.</p>
+{% if report.get("mode") == "live" and not report.get("error") %}
+<div class="live-status"><span class="live-dot"></span> Automatisk oppdatert fra NewsWeb gjennom GitHub Actions. Viser de siste {{items|length}} meldingene i historikken. Oppdateres hver time kl. 07–19 (norsk tid).</div>
+{% endif %}
+{% if can_view_consensus and (consensus_matches or simulated_matches) %}<p class="dimmed-summary">Privat konsensus: {{consensus_matches}} meldinger med før-publisering-estimater{% if simulated_matches %} · {{simulated_matches}} med <strong>simulert test</strong> (som om estimatene var fra dagen før){% endif %}. <a href="/newsweb/konsensus/">Se opplastingsrapport →</a></p>{% endif %}
+<div class="tally" aria-label="Antall meldinger">
+ <span><b>{{items|length}}</b> meldinger totalt</span>
+ <span><b>{{focus}}</b> høy prioritet</span>
+ <span><b>{{interesting}}</b> interessante</span>
+ <span><b>{{ignored}}</b> lav prioritet / filtrert</span>
+ <span class="dim">Kilde: {{report.get('source','NewsWeb')}}{% if report.get('generated_at') %} · {{report.generated_at|norsk_tid}}{% endif %}</span>
+</div>
+</details>
+<aside class="mobile-about" aria-label="Om NewsWeb og oppdateringer">
+  <details>
+    <summary>Om nyhetsmonitoren og oppdateringer</summary>
+    <p>De viktigste børsmeldingene, med nyeste først. Bytt prioritet og sortering for å finne aktuelle saker. Prioritetsscore er en vurdering av nyhetsverdi, ikke et kursmål.</p>
+    <p>NewsWeb analyseres automatisk hvert 15. minutt mellom kl. 06 og 10, og hver time mellom kl. 10 og 23, norsk tid. Viser de siste {{items|length}} meldingene.</p>
+  </details>
+</aside>
+<div class="footer">Løsningen er en prototype. AI-vurderinger må kvalitetssikres, og lisensierte data skal ikke vises offentlig uten nødvendige rettigheter. <a href="https://github.com/naessrobert-ui/prisanalyse/actions">Se GitHub Actions</a>.</div>
+</main>
+<script>
+(() => {
+  const container=document.getElementById('messages');
+  const cards=Array.from(container.querySelectorAll('article[data-priority]'));
+  const filters=Array.from(document.querySelectorAll('input[data-priority-filter]'));
+  const sort=document.getElementById('news-sort');
+  const search=document.getElementById('news-search');
+  const status=document.getElementById('filter-status');
+  const mineFilter=document.getElementById('mine-filter');
+  const number=(card,key,fallback=0)=>{
+    const n=Number(card.dataset[key]);
+    return Number.isFinite(n)?n:fallback;
+  };
+  const published=card=>{
+    const t=Date.parse(card.dataset.date||'');
+    return Number.isFinite(t)?t:0;
+  };
+  const keyFmt=new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Oslo'});
+  const dayKey=t=>t?keyFmt.format(new Date(t)):'';
+  const longDay=new Intl.DateTimeFormat('nb-NO',{timeZone:'Europe/Oslo',weekday:'long',day:'numeric',month:'short'});
+  const todayKey=dayKey(Date.now()),yesterdayKey=dayKey(Date.now()-864e5);
+  const dayLabel=(key,t)=>key===todayKey?'I dag':key===yesterdayKey?'I går':
+    (s=>s.charAt(0).toUpperCase()+s.slice(1))(longDay.format(new Date(t)));
+  cards.forEach(c=>{c.dataset.day=dayKey(published(c));});
+  // «Ferske» dager = de to nyeste dagene med meldinger. Eldre vises først når man ber om det.
+  const freshDays=new Set([...new Set(cards.map(c=>c.dataset.day))].sort().reverse().slice(0,2));
+  let showOlder=false,newOnly=false;
+  // Siden sist: forrige besøk huskes i nettleseren. Samme fane beholder merkingen ved oppfrisking.
+  let since=0;
+  try{
+    since=Number(sessionStorage.getItem('nw-since'))||0;
+    if(!since){since=Number(localStorage.getItem('nw-last-seen'))||-1;sessionStorage.setItem('nw-since',String(since));}
+    localStorage.setItem('nw-last-seen',String(Date.now()));
+  }catch(e){}
+  const rows=Array.from(document.querySelectorAll('#tk-list .tk'));
+  const timeFmt=new Intl.DateTimeFormat('nb-NO',{timeZone:'Europe/Oslo',hour:'2-digit',minute:'2-digit'});
+  const sinceLine=document.getElementById('since-line');
+  function markNew(){
+    let n=0,high=0;
+    cards.forEach(c=>{
+      const isNew=since>0&&published(c)>since;
+      c.classList.toggle('is-new',isNew);
+      const head=c.querySelector('.ticker');let badge=head&&head.querySelector('.new-badge');
+      if(isNew&&head&&!badge){badge=document.createElement('span');badge.className='new-badge';badge.textContent='NY';head.append(badge);}
+      if(!isNew&&badge)badge.remove();
+      if(isNew&&c.dataset.priority!=='quiet'){n++;if(c.dataset.priority==='urgent')high++;}
+    });
+    rows.forEach(r=>r.classList.toggle('is-new',since>0&&Date.parse(r.dataset.date||'')>since));
+    if(!sinceLine)return;
+    sinceLine.replaceChildren();
+    if(since<=0){sinceLine.hidden=true;newOnly=false;return;}
+    sinceLine.hidden=false;
+    const when=new Intl.DateTimeFormat('nb-NO',{timeZone:'Europe/Oslo',weekday:'short',day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}).format(new Date(since));
+    const b=document.createElement('b');b.textContent=n;
+    const txt=document.createElement('span');
+    txt.textContent=(n===1?' ny melding':' nye meldinger')+' siden forrige besøk ('+when+')'+(n?', '+high+' med høy prioritet':'');
+    const lead=document.createElement('span');lead.append(b,txt);sinceLine.append(lead);
+    if(!n){newOnly=false;return;}
+    const only=document.createElement('button');only.type='button';only.textContent=newOnly?'Vis alle':'Vis bare nye';
+    only.className=newOnly?'active':'';
+    only.addEventListener('click',()=>{newOnly=!newOnly;markNew();refresh();});
+    const seen=document.createElement('button');seen.type='button';seen.textContent='Merk som sett';
+    seen.addEventListener('click',()=>{since=Date.now();newOnly=false;
+      try{sessionStorage.setItem('nw-since',String(since));}catch(e){}markNew();refresh();});
+    sinceLine.append(only,seen);
+  }
+  function refresh(){
+    const selected=new Set(filters.filter(f=>f.checked).map(f=>f.dataset.priorityFilter));
+    const query=(search.value||'').trim().toLocaleLowerCase('nb-NO');
+    const mineOnly=!!(mineFilter&&mineFilter.checked);
+    const choice=sort.value;
+    let visible=0,older=0;
+    cards.forEach(card=>{
+      const pinned=card.dataset.pinned==='1';
+      let show=selected.has(card.dataset.priority) && (!mineOnly||card.dataset.mine==='1') &&
+        (!query || card.textContent.toLocaleLowerCase('nb-NO').includes(query)) &&
+        (!newOnly || card.classList.contains('is-new'));
+      if(show&&!query&&!showOlder&&!newOnly&&!freshDays.has(card.dataset.day)){show=false;older++;}
+      card.hidden=!(show||pinned);
+      if(!card.hidden)visible++;
+    });
+    cards.sort((a,b)=>{
+      if(choice==='score')return number(b,'score')-number(a,'score')||published(b)-published(a);
+      if(choice==='oldest')return published(a)-published(b);
+      if(choice==='ticker')return (a.dataset.ticker||'').localeCompare(b.dataset.ticker||'','nb')
+        ||published(b)-published(a);
+      if(choice==='surprise')return number(b,'surprise',-1)-number(a,'surprise',-1)
+        ||published(b)-published(a);
+      if(choice==='move')return number(b,'move',-1)-number(a,'move',-1)
+        ||published(b)-published(a);
+      return published(b)-published(a);
+    });
+    container.querySelectorAll('.day-head,.older-toggle').forEach(n=>n.remove());
+    container.append(...cards);
+    if(choice==='latest'||choice==='oldest'){
+      const counts={};
+      cards.forEach(c=>{if(!c.hidden)counts[c.dataset.day]=(counts[c.dataset.day]||0)+1;});
+      let last=null;
+      cards.forEach(c=>{
+        if(c.hidden||c.dataset.day===last)return;
+        last=c.dataset.day;
+        const h=document.createElement('div');h.className='day-head';
+        const name=document.createElement('span');name.textContent=dayLabel(last,published(c));
+        const cnt=document.createElement('span');cnt.className='dim';
+        cnt.textContent=counts[last]+(counts[last]===1?' melding':' meldinger');
+        h.append(name,cnt);container.insertBefore(h,c);
+      });
+    }
+    if(older||showOlder){
+      const btn=document.createElement('button');btn.type='button';btn.className='older-toggle';
+      btn.textContent=showOlder?'Skjul eldre meldinger':'Vis '+older+' eldre '+(older===1?'melding':'meldinger');
+      btn.addEventListener('click',()=>{showOlder=!showOlder;refresh();});
+      container.append(btn);
+    }
+    status.textContent='Viser '+visible+' av '+cards.length+' meldinger · '+
+      sort.options[sort.selectedIndex].textContent.toLocaleLowerCase('nb-NO')+
+      (older?' · '+older+' eldre skjult':'');
+  }
+  // Ticker: alle meldinger, én linje hver. Klikk henter frem kortet selv om filteret skjuler det.
+  const tkAll=document.getElementById('tk-all'),tkList=document.getElementById('tk-list');
+  function refreshTicker(){
+    if(!tkList)return;
+    tkList.querySelectorAll('.tk-day').forEach(n=>n.remove());
+    let last=null;
+    rows.forEach(r=>{
+      const t=Date.parse(r.dataset.date||'');
+      r.hidden=r.classList.contains('tk-quiet')&&!(tkAll&&tkAll.checked);
+      if(!Number.isFinite(t))return;
+      r.querySelector('.tk-time').textContent=timeFmt.format(new Date(t));
+      if(r.hidden)return;
+      const key=dayKey(t);
+      if(key!==last){last=key;const d=document.createElement('div');d.className='tk-day';
+        d.textContent=dayLabel(key,t);tkList.insertBefore(d,r);}
+    });
+  }
+  try{if(tkAll)tkAll.checked=localStorage.getItem('nw-tk-all')==='1';}catch(e){}
+  if(tkAll)tkAll.addEventListener('change',()=>{try{localStorage.setItem('nw-tk-all',tkAll.checked?'1':'0');}catch(e){}refreshTicker();});
+  rows.forEach(r=>r.addEventListener('click',e=>{
+    const card=document.getElementById(r.dataset.for);
+    if(!card)return;
+    e.preventDefault();
+    card.dataset.pinned='1';
+    refresh();
+    const more=card.querySelector('.card-more');if(more)more.open=true;
+    card.scrollIntoView({block:'center',behavior:'smooth'});
+    card.classList.remove('flash');void card.offsetWidth;card.classList.add('flash');
+  }));
+  filters.forEach(f=>f.addEventListener('change',refresh));
+  if(mineFilter)mineFilter.addEventListener('change',refresh);
+  sort.addEventListener('change',refresh);
+  search.addEventListener('input',refresh);
+  const formatter=new Intl.DateTimeFormat('nb-NO',{
+    timeZone:'Europe/Oslo',day:'2-digit',month:'short',
+    hour:'2-digit',minute:'2-digit'
+  });
+  document.querySelectorAll('.published-at[data-timestamp]').forEach(el=>{
+    const timestamp=Date.parse(el.dataset.timestamp||'');
+    if(Number.isFinite(timestamp)){
+      el.textContent=formatter.format(new Date(timestamp));
+      el.title=el.dataset.timestamp;
+    }
+  });
+  markNew();
+  refreshTicker();
+  refresh();
+  window.newswebRefresh=refresh;
+})();
+(() => {
+  const panels=Array.from(document.querySelectorAll('.trades-panel'));
+  if(!panels.length)return;
+  const el=(tag,cls,text)=>{
+    const node=document.createElement(tag);
+    if(cls)node.className=cls;
+    if(text!==undefined)node.textContent=text;
+    return node;
+  };
+  const mnok=v=>{
+    const n=Number(v)||0;
+    return (n>0?'+':'')+n.toLocaleString('nb-NO',{maximumFractionDigits:Math.abs(n)<1?2:1})+' MNOK';
+  };
+  const table=(rows,label)=>{
+    const t=el('table','trades-table');
+    rows.forEach(r=>{
+      const tr=el('tr');
+      tr.append(el('td','',label?label(r):r.eier),
+                el('td',r.netto_mnok>=0?'pos':'neg',mnok(r.netto_mnok)));
+      t.append(tr);
+    });
+    return t;
+  };
+  function render(panel,data){
+    panel.replaceChildren();
+    if(data.error){panel.append(el('p','trades-note',data.error));return;}
+    if(!data.notert){
+      if(panel.dataset.tradesAuto==='1'){panel.remove();return;}
+      panel.append(el('p','trades-note','Fant ikke '+data.ticker+' som aksje i handler-databasen.'));
+      return;
+    }
+    panel.classList.add('loaded');
+    const head=el('div','trades-heading');
+    head.append(el('span','','Handler før meldingen'),el('span','dim','Privat'));
+    panel.append(head);
+    panel.append(el('div','trades-sub','Viktige / Beste siste '+data.viktige_dager+' dager'));
+    if(data.viktige.length)panel.append(table(data.viktige,r=>r.eier+' ('+r.liste+')'));
+    else panel.append(el('p','trades-note','Ingen handler fra investorene i listene.'));
+    panel.append(el('div','trades-sub','Største kjøpere siste '+data.storste_dager+' dager'));
+    panel.append(data.kjopere.length?table(data.kjopere):el('p','trades-note','Ingen kjøp registrert.'));
+    panel.append(el('div','trades-sub','Største selgere siste '+data.storste_dager+' dager'));
+    panel.append(data.selgere.length?table(data.selgere):el('p','trades-note','Ingen salg registrert.'));
+    let note='Netto til og med '+data.til+', uten nominee-konti.';
+    if(data.siste_data&&data.siste_data<data.til)note+=' Handler-data finnes til og med '+data.siste_data+'.';
+    panel.append(el('p','trades-note',note));
+  }
+  // Panels that become visible together are fetched in ONE request: the server
+  // answers a batch far faster than many parallel requests.
+  const queue=[];
+  let timer=null;
+  function flush(){
+    timer=null;
+    const batch=queue.splice(0,40);
+    if(!batch.length)return;
+    const q=new URLSearchParams();
+    batch.forEach(p=>q.append('m',p.dataset.tradesTicker+'|'+p.dataset.tradesPublished));
+    fetch('{{url_for("newsweb.trades_before_message")}}?'+q,{credentials:'same-origin'})
+      .then(r=>r.json().catch(()=>({error:'Klarte ikke hente handler ('+r.status+').'})))
+      .then(data=>batch.forEach(p=>render(p,(data.results||{})[p.dataset.tradesTicker+'|'+p.dataset.tradesPublished]
+                                         ||{error:data.error||'Klarte ikke hente handler.'})))
+      .catch(()=>batch.forEach(p=>render(p,{error:'Klarte ikke hente handler.'})));
+    if(queue.length)timer=setTimeout(flush,0);
+  }
+  function load(panel){
+    if(panel.dataset.tradesState)return;
+    panel.dataset.tradesState='loading';
+    panel.replaceChildren(el('p','trades-note','Henter handler …'));
+    queue.push(panel);
+    if(!timer)timer=setTimeout(flush,60);
+  }
+  panels.forEach(p=>p.querySelector('.trades-load')?.addEventListener('click',()=>load(p)));
+  const auto=panels.filter(p=>p.dataset.tradesAuto==='1');
+  if('IntersectionObserver' in window){
+    // Load when the card becomes visible, so hidden/filtered cards cost nothing.
+    const io=new IntersectionObserver(entries=>entries.forEach(e=>{
+      if(e.isIntersecting){io.unobserve(e.target);load(e.target);}
+    }),{rootMargin:'300px'});
+    auto.forEach(p=>io.observe(p));
+  }else auto.forEach(load);
+})();
+</script>
+{% if can_view_consensus %}
+<script>
+(() => {
+  const grid=document.getElementById('drivers-grid'),note=document.getElementById('drivers-note');
+  if(!grid)return;
+  const pct=v=>v===undefined||v===null?'–':(v>0?'+':'')+Number(v).toLocaleString('nb-NO',{minimumFractionDigits:1,maximumFractionDigits:1})+' %';
+  const cls=v=>v>0?'pos':(v<0?'neg':'');
+  const el=(tag,c,text)=>{const n=document.createElement(tag);if(c)n.className=c;if(text!==undefined)n.textContent=text;return n;};
+  const SIG={'følger':'Følger','etterslep':'Ikke reagert','motsatt':'Motsatt'};
+  function render(data){
+    grid.replaceChildren();
+    const since=new Date(data.since).toLocaleString('nb-NO',{timeZone:'Europe/Oslo',weekday:'short',hour:'2-digit',minute:'2-digit'});
+    if(!data.drivers.length){note.textContent='Ingen kursdrivende nyheter publisert fra '+since+''+(data.profile?' for '+data.profile+' sine selskaper eller deres sammenlignbare.':'.');return;}
+    const lead=data.window==='slutt'
+      ?'Alle nyheter publisert etter forrige børsslutt ('+since+') og frem til nå – det er disse som kan ha drevet kursen i dagens handel.'
+      :'Nyheter publisert fra '+since+' og frem til nå. Kursendring måles fra siste handel før hver melding.';
+    note.textContent=lead+' Kursdrivende = minst 3 % mot OSEBX etter meldingen'+
+      (data.market_open?'. Oppdateres hvert 2. minutt (forsinket ca. 15 min).':'. Børsen er stengt.')+
+      ' «Ikke reagert» = sammenlignbart selskap har beveget seg under 1 % mot OSEBX.';
+    data.drivers.forEach(d=>{
+      const r=d.reaction||{},move=r.abnormal_pct!==undefined?r.abnormal_pct:r.change_pct;
+      const box=el('article','driver');
+      const head=el('div','driver-head');
+      const left=el('span');left.append(el('span','t',d.ticker),el('span','dim',' · '+d.issuer));
+      (d.owners||[]).forEach(o=>left.append(el('span','owner',o)));
+      head.append(left,el('span','driver-move '+cls(move),d.status==='kursdrivende'?pct(move):d.status));
+      box.append(head);
+      const h=el('h3');
+      if(d.url&&d.url.startsWith('https://')){const a=el('a','',d.headline);a.href=d.url;a.target='_blank';a.rel='noopener noreferrer';h.append(a);}else h.textContent=d.headline;
+      box.append(h);
+      if(!r.error)box.append(el('p','dim',(r.traded_since?'Kurs '+pct(r.change_pct)+', OSEBX '+pct(r.index_pct):'Ingen handel ennå')+
+        (r.rel_volume?', volum '+r.rel_volume.toLocaleString('nb-NO')+'×':'')+' · skår '+d.score));
+      if(d.peers.length){
+        const t=el('table','peer-table');
+        d.peers.forEach(p=>{
+          const pr=p.reaction||{},tr=el('tr',p.mine?'mine':'');
+          const who=el('td');who.append(el('b','',p.ticker+(p.mine?' ★':'')),...(p.owners||[]).map(o=>el('span','owner',o)),el('div','peer-why',(p.expected&&p.expected!=='uklar'?p.expected+': ':'')+p.reason));
+          const mv=pr.abnormal_pct!==undefined?pr.abnormal_pct:pr.change_pct;
+          const num=el('td','n '+cls(mv),pr.error?'–':pct(mv));
+          if(!pr.error)num.title='Kurs '+pct(pr.change_pct)+' siden meldingen';
+          const sig=el('td','n');if(p.signal)sig.append(el('span','sig sig-'+p.signal,SIG[p.signal]));
+          tr.append(who,num,sig);t.append(tr);
+        });
+        box.append(t);
+      }
+      grid.append(box);
+    });
+  }
+  let open=false;
+  const win=document.getElementById('drivers-window');
+  try{const saved=localStorage.getItem('newsweb-drivers-window');if(saved&&[...win.options].some(o=>o.value===saved))win.value=saved;}catch(e){}
+  win.addEventListener('change',()=>{try{localStorage.setItem('newsweb-drivers-window',win.value);}catch(e){}note.textContent='Henter kurser …';load();});
+  const load=()=>fetch('{{url_for("newsweb.price_drivers", profil=profile)}}&vindu='+encodeURIComponent(win.value),{credentials:'same-origin'}).then(r=>r.json())
+    .then(d=>{open=!!d.market_open;render(d);}).catch(()=>{note.textContent='Klarte ikke hente kursdrivere.';});
+  load();
+  setInterval(()=>{if(open&&!document.hidden)load();},120000);
+})();
+(() => {
+  const panels=Array.from(document.querySelectorAll('.kurs-panel'));
+  if(!panels.length)return;
+  const url='{{url_for("newsweb.price_reaction")}}';
+  const pct=v=>(v>0?'+':'')+Number(v).toLocaleString('nb-NO',{minimumFractionDigits:1,maximumFractionDigits:1})+' %';
+  const cls=v=>v>0?'pos':(v<0?'neg':'');
+  const el=(tag,c,text)=>{const n=document.createElement(tag);if(c)n.className=c;if(text!==undefined)n.textContent=text;return n;};
+  const scope=p=>p.closest('article');
+  const affectedRows=p=>Array.from(scope(p).querySelectorAll('.affected li[data-ticker]'));
+  const keys=p=>{
+    const when=p.dataset.kursPublished;
+    const own=p.dataset.kursTicker?[p.dataset.kursTicker+'|'+when]:[];
+    return own.concat(affectedRows(p).map(li=>li.dataset.ticker+'|'+when));
+  };
+  function render(p,results,open){
+    const card=scope(p);
+    const own=p.dataset.kursTicker?results[p.dataset.kursTicker+'|'+p.dataset.kursPublished]:null;
+    p.replaceChildren();
+    if(own){
+      
+      if(own.error){p.append(el('span','dim','Kurs: '+own.error));}
+      else{
+        const line=el('div','kurs-line');
+        const sent=new Date(p.dataset.kursPublished);
+        const day=d=>d.toLocaleDateString('nb-NO',{timeZone:'Europe/Oslo'});
+        const since=day(sent)===day(new Date())?'':' ('+sent.toLocaleDateString('nb-NO',{timeZone:'Europe/Oslo',day:'2-digit',month:'short'})+')';
+        line.append(el('span','dim',own.traded_since?'Kurs siden meldingen'+since:'Ingen handel siden meldingen ennå'));
+        line.append(el('b',cls(own.change_pct),pct(own.change_pct)));
+        if(own.abnormal_pct!==undefined)line.append(el('span',cls(own.abnormal_pct),'mot OSEBX '+pct(own.abnormal_pct)));
+        if(own.rel_volume)line.append(el('span','dim','volum i dag '+own.rel_volume.toLocaleString('nb-NO')+'× snitt'));
+        line.append(el('span','dim',own.price_before+' → '+own.price_now+' '+own.currency));
+        if(own.price_driver)line.append(el('span','kurs-badge','Kursdrivende'));
+        p.append(line);
+        const move=Math.abs(own.abnormal_pct!==undefined?own.abnormal_pct:own.change_pct);
+        if(card){
+          card.dataset.move=move;
+          const signed=own.abnormal_pct!==undefined?own.abnormal_pct:own.change_pct;
+          const tk=own.traded_since&&document.querySelector('.tk[data-for="'+card.id+'"] .tk-move');
+          if(tk){tk.textContent=pct(signed);tk.className='tk-move '+cls(signed);}
+        }
+      }
+    }
+    affectedRows(p).forEach(li=>{
+      const r=results[li.dataset.ticker+'|'+p.dataset.kursPublished];
+      const cell=li.querySelector('.r');
+      if(!r||r.error){cell.textContent='–';cell.title=(r&&r.error)||'';return;}
+      cell.textContent=pct(r.change_pct)+(r.abnormal_pct!==undefined?' ('+pct(r.abnormal_pct)+' mot OSEBX)':'');
+      cell.className='r '+cls(r.change_pct);
+    });
+    if(!own&&affectedRows(p).length){p.append(el('span','dim',open?'Børsen er åpen – kurs siden saken, forsinket ca. 15 min':'Kurs siden saken (børsen er stengt)'));}
+  }
+  let marketOpen=false;
+  function load(list){
+    list=list.filter(p=>keys(p).length);
+    for(let i=0;i<list.length;){
+      const chunk=[];let n=0;
+      while(i<list.length&&n+keys(list[i]).length<=80){chunk.push(list[i]);n+=keys(list[i]).length;i++;}
+      if(!chunk.length){i++;continue;}
+      const q=new URLSearchParams();
+      chunk.forEach(p=>{p.dataset.kursLoaded='1';keys(p).forEach(k=>q.append('m',k));});
+      fetch(url+'?'+q,{credentials:'same-origin'}).then(r=>r.json())
+        .then(data=>{marketOpen=!!data.market_open;chunk.forEach(p=>render(p,data.results||{},marketOpen));
+                     if(document.getElementById('news-sort').value==='move'&&window.newswebRefresh)window.newswebRefresh();})
+        .catch(()=>chunk.forEach(p=>{p.textContent='Klarte ikke hente kurs.';}));
+    }
+  }
+  const auto=panels;
+  if('IntersectionObserver' in window){
+    let pending=[],timer=null;
+    const io=new IntersectionObserver(entries=>entries.forEach(e=>{
+      if(e.isIntersecting&&!e.target.closest('[hidden]')){io.unobserve(e.target);pending.push(e.target);
+        if(!timer)timer=setTimeout(()=>{timer=null;load(pending.splice(0));},80);}
+    }),{rootMargin:'300px'});
+    auto.forEach(p=>io.observe(p));
+  }else load(auto);
+  // Sortering på kursreaksjon: hent kurs for alle synlige meldinger først.
+  document.getElementById('news-sort')?.addEventListener('change',e=>{
+    if(e.target.value==='move')load(panels.filter(p=>!p.dataset.kursLoaded&&!p.closest('[hidden]')));
+  });
+  // Mens børsen er åpen: oppdater lastede kurser hvert 2. minutt.
+  setInterval(()=>{if(marketOpen&&!document.hidden)load(panels.filter(p=>p.dataset.kursLoaded));},120000);
+})();
+</script>
+{% endif %}
+</body></html>

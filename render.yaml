@@ -1,5 +1,27 @@
 services:
   - type: cron
+    autoDeployTrigger: "off"
+    name: global-oil-flow-refresh
+    runtime: python
+    schedule: "17 */3 * * *"
+    buildCommand: pip install -r requirements.txt
+    startCommand: python -m scripts.oil_flow_collector
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.11.10
+      - key: AWS_ACCESS_KEY_ID
+        sync: false
+      - key: AWS_SECRET_ACCESS_KEY
+        sync: false
+      - key: AWS_REGION
+        value: eu-north-1
+      - key: S3_BUCKET_NAME
+        value: prisanalyse-data
+      - key: OIL_TRACKER_S3_PREFIX
+        value: oil-tanker-data
+
+  - type: cron
+    autoDeployTrigger: "off"
     name: weather-station-metrics-refresh
     runtime: python
     schedule: "0 */3 * * *"
@@ -26,6 +48,69 @@ services:
         value: "10800"
 
   - type: cron
+    autoDeployTrigger: "off"
+    name: media-arkiv-robert-naess
+    runtime: python
+    # Hver 6. time: henter alle kilder, merger nye treff inn i parquet-
+    # arkivet paa S3 og beriker nye rader (sentiment/tema via Anthropic,
+    # og:image + sitat fra artikkelsidene). Backfill manuelt med
+    # `python -m scripts.oppdater_media_arkiv --days 365`.
+    schedule: "0 */6 * * *"
+    buildCommand: pip install -r requirements.txt
+    startCommand: python -m scripts.oppdater_media_arkiv
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.11.10
+      - key: AWS_ACCESS_KEY_ID
+        sync: false
+      - key: AWS_SECRET_ACCESS_KEY
+        sync: false
+      - key: AWS_REGION
+        value: eu-north-1
+      - key: S3_BUCKET_NAME
+        sync: false
+      - key: ANTHROPIC_API_KEY
+        sync: false
+      - key: X_BEARER_TOKEN
+        sync: false
+      - key: YOUTUBE_API_KEY
+        sync: false
+
+  - type: cron
+    autoDeployTrigger: "off"
+    name: media-digest-robert-naess
+    runtime: python
+    # Mandager kl 06:00 UTC: ukentlig e-postdigest fra media-arkivet.
+    # Sender bare naar SMTP_HOST og MEDIA_DIGEST_TO er satt.
+    schedule: "0 6 * * 1"
+    buildCommand: pip install -r requirements.txt
+    startCommand: python -m scripts.media_digest
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.11.10
+      - key: AWS_ACCESS_KEY_ID
+        sync: false
+      - key: AWS_SECRET_ACCESS_KEY
+        sync: false
+      - key: AWS_REGION
+        value: eu-north-1
+      - key: S3_BUCKET_NAME
+        sync: false
+      - key: SMTP_HOST
+        sync: false
+      - key: SMTP_PORT
+        value: "587"
+      - key: SMTP_USER
+        sync: false
+      - key: SMTP_PASSWORD
+        sync: false
+      - key: MEDIA_DIGEST_TO
+        sync: false
+      - key: MEDIA_DIGEST_FROM
+        sync: false
+
+  - type: cron
+    autoDeployTrigger: "off"
     name: bil-daglig-aggregat
     runtime: python
     # Daglig kl 04:00 UTC (06:00 norsk sommertid). Velges etter at scraperen
@@ -44,4 +129,97 @@ services:
       - key: AWS_REGION
         value: eu-north-1
       - key: S3_BUCKET_NAME
+        sync: false
+
+  - type: cron
+    autoDeployTrigger: "off"
+    name: oppdater-fylke-snapshot
+    runtime: python
+    # Ukentlig (mandag 03:30 UTC): ber web-tjenesten om aa forhaandsberegne
+    # fylkestallene, via et HTTPS-kall til det aapne endepunktet. Web-tjenesten
+    # gjoer selve DB-jobben. Denne cron-tjenesten trenger derfor hverken
+    # DB-tilgang eller AWS-noekler (dens egen utgaaende IP naar ikke RDS -> gav
+    # ConnectionTimeout ved direkte tilkobling). Bare vanlig utgaaende HTTPS.
+    schedule: "30 3 * * 1"
+    buildCommand: python --version
+    startCommand: python scripts/trigg_fylke_oppdatering.py
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.11.10
+      - key: FYLKE_OPPDATER_URL
+        value: https://prisanalyse.no/regnskap/api/fylke/oppdater
+
+  - type: cron
+    autoDeployTrigger: "off"
+    name: opprett-fylke-indekser
+    runtime: python
+    # Engangsjobb: oppretter DB-indeksene som gjoer fylkes-uttrekk raske
+    # (scripts/sql/idx_entity_kommune_prefix.sql). Kjoeres manuelt via
+    # "Trigger Run" i Render-dashbordet. Idempotent (IF NOT EXISTS), saa den
+    # rare aarlige planen er bare for aa ha en gyldig schedule; kan slettes
+    # naar indeksene er paa plass. Bruker appens IAM-tilkobling mot RDS.
+    schedule: "0 4 1 1 *"
+    buildCommand: pip install -r requirements.txt
+    startCommand: python -m scripts.opprett_fylke_indekser
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.11.10
+      - key: AWS_ACCESS_KEY_ID
+        sync: false
+      - key: AWS_SECRET_ACCESS_KEY
+        sync: false
+      - key: AWS_REGION
+        value: eu-north-1
+
+  - type: cron
+    autoDeployTrigger: "off"
+    name: vaer-treffsikkerhet
+    runtime: python
+    # 20 over hver time: MET har lagt ut timens varsel, og Frost har rukket å
+    # publisere observasjonen for forrige hele time.
+    schedule: "20 * * * *"
+    buildCommand: pip install -r requirements.txt
+    startCommand: python -m scripts.weather_scoreboard_run
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.11.10
+      - key: GOOGLE_WEATHER_API_KEY
+        sync: false
+      - key: FROST_CLIENT_ID
+        sync: false
+      - key: FROST_CLIENT_SECRET
+        sync: false
+      - key: AWS_ACCESS_KEY_ID
+        sync: false
+      - key: AWS_SECRET_ACCESS_KEY
+        sync: false
+      - key: AWS_REGION
+        value: eu-north-1
+      - key: S3_BUCKET_NAME
+        sync: false
+      - key: WEATHER_SCOREBOARD_S3_PREFIX
+        value: weather-scoreboard
+      # WeatherNext 3 (Earth Engine). Uten EE_PROJECT hoppes WN3 over.
+      # EE_USER_CREDENTIALS: innholdet i ~/.config/earthengine/credentials
+      # etter `earthengine authenticate` på egen PC (se docs/weather-scoreboard.md).
+      - key: EE_PROJECT
+        sync: false
+      - key: EE_USER_CREDENTIALS
+        sync: false
+
+  - type: cron
+    autoDeployTrigger: "off"
+    name: newsweb-monitor-klokke
+    runtime: python
+    # Hver time 05–18 UTC (dekker 07–19 Oslo både vinter og sommer).
+    # Starter GitHub-workflowen NewsWeb AI monitor, fordi GitHub sin egen
+    # schedule ofte blir forsinket eller hoppet over. Scriptet sjekker selv
+    # Oslo-vinduet, slik at bare kl. 07–19 starter analyser.
+    schedule: "0 5-18 * * *"
+    buildCommand: python --version
+    startCommand: python scripts/trigg_newsweb_monitor.py
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.11.10
+      - key: NEWSWEB_GITHUB_TOKEN
         sync: false

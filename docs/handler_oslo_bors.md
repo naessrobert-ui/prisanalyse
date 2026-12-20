@@ -286,3 +286,44 @@ Oppførsel:
 Tips: last opp filene til samme prefix, f.eks.:
 - `s3://prisanalyse-data/calc/lister/Beste.csv`
 - `s3://prisanalyse-data/calc/lister/Viktige.csv`
+
+
+## Handelsdato vs. oppgjørsdato (T+2)
+En TopChanges-fil merket D viser beholdning i VPS etter **oppgjør** D. `Kurs idag` er
+sluttkurs D og `Kurs igaar` sluttkurs forrige handelsdag, men selve handelen ble gjort
+**to handelsdager før D** (helger og Oslo Børs-helligdager hoppes over).
+
+Ved innlesing lagres derfor:
+- `date_today` = handelsdato (D minus to handelsdager), `date_yesterday` = handelsdagen før,
+- `settle_date` = filens dato (oppgjørsdato),
+- `price_today` / `price_yesterday` = sluttkurs på handelsdagen og dagen før, hentet fra
+  tabellen `security_close` som samler alle sluttkursene filene inneholder.
+
+Data lest inn før denne endringen (rader uten `settle_date`) flyttes automatisk ved neste
+CSV-opplasting, etter at originalen er lagret som `topchanges.for_handelsdato.db` i S3.
+Vil du gjøre det med en gang:
+
+```bash
+python scripts/flytt_til_handelsdato.py --s3
+```
+
+Merk: EU går over til T+1 11. oktober 2027. Da må `OPPGJOR_HANDELSDAGER` i
+`handler_data.py` gjøres datoavhengig.
+
+## Støyfilter i e-postvarselet
+
+Etter at signalene er funnet (`handler_varsel.finn_signaler`), renses de i `_rens_stoy`:
+
+- **Meglerkonti** («MEGLERKONTO …») regnes som nominee og utelates i «Flinke investorer» og
+  «Topp 10-eier selger», på linje med depot- og nomineekonti (`handler_data_beste.NOMINEE_MONSTRE`).
+  Enkeltkonti legges i `Ekskluder.csv`.
+- **Selskapshendelser**: når minst 3 eiere går helt ut av samme aksje samme dag, og de eide minst
+  30 % av aksjene (`security.issued_shares`), regnes det som oppkjøp, innløsning, fusjon o.l. Signalene
+  flyttes til en egen del, «Trolige selskapshendelser». Viktige-investorene blir stående, med merknad.
+  Uten kjent aksjeantall kreves minst 5 eiere ute.
+- **Motparter / blokkhandler**: for hvert signal finnes investorer som handlet motsatt vei i samme aksje i
+  samme periode, med ¼ til 4 ganger antallet. Dekker de minst 80 %, merkes signalet «Blokkhandel med …»,
+  ellers «Motpart: …». AI-oppsummeringen får beskjed om å skrive slike som én handel.
+
+Tersklene er konstanter øverst i støyfilter-delen av `handler_varsel.py`. Endres logikken, øk
+`_SIG_VERSJON` så lagrede signaler regnes ut på nytt.

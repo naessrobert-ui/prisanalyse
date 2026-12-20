@@ -15,6 +15,7 @@ import io
 import json
 import logging
 import os
+import secrets
 import sqlite3
 import time
 from pathlib import Path
@@ -27,14 +28,58 @@ from flask import (
     render_template,
     request,
     jsonify,
+    session,
     Response,
 )
 from werkzeug.exceptions import RequestEntityTooLarge
 
 import handler_data as hd
 import handler_data_beste as hdb
+import handler_redaksjon as hr
+import handler_varsel as hv
+from scripts import estimer_portefolje as ep
 
 _LOG = logging.getLogger(__name__)
+
+# =========================================================
+# Token for maskin-til-maskin-opplasting (automatisk jobb)
+# =========================================================
+# Settes som miljøvariabel HANDLER_UPLOAD_TOKEN (f.eks. i Render).
+# Når den er satt, må CSV-opplastings-endepunktet enten ha en gyldig
+# token (Authorization: Bearer <token>) ELLER en innlogget sesjon
+# (nettleser som har tastet tilgangskoden). Er den ikke satt, beholdes
+# gammel oppførsel, slik at ingenting brekker før token aktiveres.
+HANDLER_UPLOAD_TOKEN = (os.environ.get("HANDLER_UPLOAD_TOKEN", "") or "").strip()
+
+
+def upload_token_valid() -> bool:
+    """True hvis forespørselen bærer en gyldig opplastings-token.
+
+    Leses fra `Authorization: Bearer <token>` eller `X-Upload-Token`.
+    Returnerer alltid False hvis HANDLER_UPLOAD_TOKEN ikke er konfigurert.
+    """
+    if not HANDLER_UPLOAD_TOKEN:
+        return False
+    token = ""
+    auth = request.headers.get("Authorization", "") or ""
+    if auth.startswith("Bearer "):
+        token = auth[len("Bearer "):].strip()
+    if not token:
+        token = (request.headers.get("X-Upload-Token", "") or "").strip()
+    return bool(token) and secrets.compare_digest(token, HANDLER_UPLOAD_TOKEN)
+
+
+def _upload_request_authorized() -> bool:
+    """Opplasting tillates hvis token er gyldig, eller brukeren er innlogget.
+
+    Hvis HANDLER_UPLOAD_TOKEN ikke er satt, faller vi tilbake til gammel
+    oppførsel (tillatt) – nettsidene er uansett beskyttet av tilgangskoden.
+    """
+    if not HANDLER_UPLOAD_TOKEN:
+        return True
+    if upload_token_valid():
+        return True
+    return bool(session.get("access_granted"))
 
 _BEST_VIKTIGE_SELECTIONS: dict[str, dict] = {}
 _BEST_VIKTIGE_SELECTION_TTL_SEC = 30 * 60
@@ -45,6 +90,21 @@ handler_bp = Blueprint(
     template_folder="templates",
     url_prefix="/handler-oslo-bors",
 )
+
+
+_SISTE_DATO_CACHE: dict[str, tuple[float | None, str | None]] = {}
+
+
+@handler_bp.context_processor
+def _siste_dato_ctx() -> dict:
+    """Siste handelsdato i DB, brukt som øvre grense i alle datovelgerne."""
+    mtime = _db_mtime()
+    hit = _SISTE_DATO_CACHE.get("siste")
+    if hit is None or hit[0] != mtime:
+        d = _siste_dato_lokal() if mtime is not None else None
+        hit = (mtime, d.isoformat() if d else None)
+        _SISTE_DATO_CACHE["siste"] = hit
+    return {"handler_siste_dato": hit[1]}
 
 
 _BV_INVESTOR_CACHE: dict[str, dict] = {}
@@ -423,6 +483,7 @@ def api_reload_db_from_s3():
     if not hd.HANDLER_DB_S3_URI:
         return jsonify({"error": "HANDLER_DB_S3_URI er ikke satt på serveren."}), 400
 
+    for_dato = _siste_dato_lokal()
     try:
         reloaded = hd.refresh_local_db_from_s3()
     except Exception as exc:
@@ -432,7 +493,8 @@ def api_reload_db_from_s3():
     if not reloaded:
         return jsonify({"error": "Filen ble lastet opp, men lokal DB ble ikke oppdatert fra S3."}), 500
 
-    return jsonify({"ok": True, "message": "Lokal DB-cache ble oppdatert fra S3."})
+    startet = _start_varsel(for_dato, _siste_dato_lokal())
+    return jsonify({"ok": True, "message": "Lokal DB-cache ble oppdatert fra S3.", "varsel_startet": startet})
 
 
 @handler_bp.route("/api/upload-db-to-s3", methods=["POST"])
@@ -462,6 +524,7 @@ def api_upload_db_to_s3():
             )
         }), 413
 
+    for_dato = _siste_dato_lokal()
     try:
         s3_uri = hd.upload_db_bytes_to_s3(payload, filename=filename)
     except Exception as exc:
@@ -475,8 +538,10 @@ def api_upload_db_to_s3():
     except Exception:
         _LOG.warning("S3-opplasting ok, men klarte ikke oppdatere lokal DB-cache", exc_info=True)
 
+    varsel_startet = _start_varsel(for_dato, _siste_dato_lokal())
     return jsonify({
         "ok": True,
+        "varsel_startet": varsel_startet,
         "message": "Ny DB er lastet opp til S3.",
         "s3_uri": s3_uri,
         "size_bytes": payload_size,
@@ -485,6 +550,9 @@ def api_upload_db_to_s3():
 
 @handler_bp.route("/api/upload-csv-update-db", methods=["POST"])
 def api_upload_csv_update_db():
+    if not _upload_request_authorized():
+        return jsonify({"error": "Ikke autorisert. Mangler gyldig token eller innlogging."}), 401
+
     if not hd.HANDLER_DB_S3_URI:
         return jsonify({"error": "HANDLER_DB_S3_URI er ikke satt på serveren."}), 400
 
@@ -511,7 +579,257 @@ def api_upload_csv_update_db():
         _LOG.exception("Feil ved CSV-opplasting og DB-oppdatering")
         return jsonify({"error": f"Klarte ikke oppdatere database fra CSV: {exc}"}), 500
 
+    result["varsel_startet"] = _start_varsel(
+        _iso_date(result.get("db_last_date_before")), _iso_date(result.get("db_last_date_after")))
     return jsonify({"ok": True, **result})
+
+
+def _iso_date(v) -> dt.date | None:
+    try:
+        return dt.date.fromisoformat(str(v)[:10]) if v else None
+    except ValueError:
+        return None
+
+
+def _siste_dato_lokal() -> dt.date | None:
+    try:
+        if not os.path.exists(hd.HANDLER_DB_PATH):
+            return None
+        conn = sqlite3.connect(hd.HANDLER_DB_PATH)
+        try:
+            return _iso_date(hd.get_last_data_date(conn))
+        finally:
+            conn.close()
+    except Exception:
+        return None
+
+
+def _start_varsel(for_dato: dt.date | None, etter_dato: dt.date | None) -> bool:
+    """Start e-postvarsel for nye datoer i bakgrunnen. Feil her skal aldri stoppe opplastingen."""
+    try:
+        return hv.kjor_etter_opplasting(for_dato, etter_dato)
+    except Exception:
+        _LOG.warning("Klarte ikke starte handler-varsel", exc_info=True)
+        return False
+
+
+def _varsel_status_html(melding: str | None = None, ok: bool | None = None) -> str:
+    """Statusboks øverst på forhåndsvisningen: oppsett, siste kjøring og knapper."""
+    e = hv.html.escape
+    st = hv.oppsett_status()
+    rad = lambda k, v: f"<tr><td style='color:#6b7280;padding:2px 12px 2px 0'>{k}</td><td>{v}</td></tr>"
+    ja = "<span style='color:#15803d'>✓</span>"
+    nei = "<span style='color:#b91c1c'>✗ mangler</span>"
+    oppsett = (
+        rad("SMTP_HOST", e(st["smtp_host"]) if st["smtp_host"] else nei)
+        + rad("SMTP_PORT", e(st["smtp_port"]))
+        + rad("SMTP_USER", e(st["smtp_user"] or "(tom)"))
+        + rad("SMTP_PASSWORD", ja if st["passord_satt"] else nei)
+        + rad("Til (HANDLER_VARSEL_TIL)", e(", ".join(st["til"])) if st["til"] else nei)
+        + rad("Fra (HANDLER_VARSEL_FRA)", e(st["fra"]) if st["fra"] and "@" in st["fra"]
+              else f"{e(st['fra'] or '')} <span style='color:#b91c1c'>✗ må være en e-postadresse</span>")
+    )
+    if st["av"]:
+        oppsett += rad("Automatisk varsel", "<span style='color:#b91c1c'>skrudd av (HANDLER_VARSEL_AV)</span>")
+
+    siste = hv.siste_kjoring()
+    if siste:
+        if siste.get("sendt"):
+            utfall = "<span style='color:#15803d'>E-post sendt</span>"
+        elif siste.get("feil"):
+            utfall = f"<span style='color:#b91c1c'>Feil: {e(siste['feil'])}</span>"
+        else:
+            utfall = e(siste.get("grunn") or "Ikke sendt")
+        periode = f"{siste.get('fra')} til {siste.get('til')}" if siste.get("fra") else ""
+        siste_html = (f"{e(siste.get('tid',''))} ({e(siste.get('kilde',''))}) {e(periode)}: {utfall}"
+                      + (f", {siste['signaler']} signaler" if siste.get("signaler") is not None else ""))
+    else:
+        siste_html = "Ingen kjøring siden tjenesten startet sist (nullstilles ved deploy)."
+
+    boks = ""
+    if melding:
+        farge = "#15803d" if ok else "#b91c1c"
+        boks = (f"<div style='border:1px solid {farge};color:{farge};padding:8px 12px;border-radius:8px;"
+                f"margin-bottom:10px'>{e(melding)}</div>")
+    q = request.query_string.decode()
+    knapper = (
+        f"<form method='post' action='?{e(q)}' style='display:inline'>"
+        "<input type='hidden' name='handling' value='test'>"
+        "<button style='padding:6px 12px;margin-right:8px'>Send test-e-post</button></form>"
+        f"<form method='post' action='?{e(q)}' style='display:inline'>"
+        "<input type='hidden' name='handling' value='varsel'>"
+        "<button style='padding:6px 12px'>Send dette varselet nå</button></form>"
+    )
+    return (
+        "<div style='font-family:-apple-system,Segoe UI,Arial,sans-serif;max-width:720px;background:#f9fafb;"
+        "border:1px solid #e5e7eb;border-radius:10px;padding:14px 16px;margin-bottom:22px;font-size:14px'>"
+        f"{boks}<div style='font-weight:700;margin-bottom:6px'>E-postoppsett "
+        + ("<span style='color:#15803d'>OK</span>" if st["ok"] else "<span style='color:#b91c1c'>ufullstendig</span>")
+        + f"</div><table>{oppsett}</table>"
+        f"<div style='margin-top:10px'><span style='color:#6b7280'>Siste kjøring:</span> {siste_html}</div>"
+        "<div style='margin-top:6px;color:#6b7280;font-size:12px'>Automatisk e-post sendes etter opplasting av "
+        "nye data, bare når det er signaler. Denne siden sender ikke noe uten at du trykker en knapp.</div>"
+        f"<div style='margin-top:10px'>{knapper}</div></div>"
+    )
+
+
+@handler_bp.route("/varsel", methods=["GET", "POST"])
+def varsel_forhandsvisning():
+    """Forhåndsvis e-postvarselet for en periode, med oppsettstatus og knapper for å sende."""
+    err = _check_db()
+    if err:
+        return Response(f"<p>{err}</p>", mimetype="text/html", status=503)
+    conn = hd.db_connect()
+    date_from = date_to = None
+    melding, ok = None, None
+    try:
+        siste = _iso_date(hd.get_last_data_date(conn)) or dt.date.today()
+        date_to = _parse_date(request.args.get("date_to"), siste)
+        date_from = _parse_date(request.args.get("date_from"), date_to)
+        conn.close()
+        conn = None
+
+        if request.method == "POST":
+            handling = request.form.get("handling")
+            if handling == "test":
+                ok, melding = hv.send_test()
+                melding = ("Test-e-post: " + melding)
+            elif handling == "varsel":
+                res = hv.kjor(date_from, date_to, send=True, kilde="manuell", tving=True)
+                ok = bool(res.get("sendt"))
+                melding = ("Varsel sendt." if ok else
+                           "Ikke sendt: " + (res.get("feil") or res.get("grunn") or "ukjent årsak"))
+
+        conn = hd.db_connect()
+        sig = hv.finn_signaler(conn, date_from, date_to)
+        if not hv.antall_signaler(sig):
+            innhold = f"<p style='font-family:sans-serif'>Ingen signaler {date_from} til {date_to}.</p>"
+        else:
+            innhold = (f"<p style='font-family:sans-serif;color:#6b7280'>Emne: {hv.html.escape(hv.emne(sig))}</p>"
+                       + hv.bygg_html(sig))
+        filter_txt = hv.topp10_filter_tekst(sig)
+        if filter_txt:
+            innhold = (f"<p style='font-family:sans-serif;color:#6b7280;font-size:13px'>"
+                       f"{hv.html.escape(filter_txt)}</p>" + innhold)
+        body = _varsel_status_html(melding, ok) + innhold
+    except Exception as exc:
+        _LOG.exception("Feil i forhåndsvisning av handler-varsel %s til %s", date_from, date_to)
+        body = (
+            "<div style='font-family:sans-serif'><h3>Klarte ikke lage varselet</h3>"
+            f"<p>Periode: {date_from} til {date_to}</p>"
+            f"<pre style='white-space:pre-wrap;color:#b91c1c'>{hv.html.escape(type(exc).__name__ + ': ' + str(exc))}</pre>"
+            "<p>Fullstendig feil ligger i Render-loggen.</p></div>"
+        )
+        return Response(body, mimetype="text/html", status=500)
+    finally:
+        if conn is not None:
+            conn.close()
+    return Response(body, mimetype="text/html")
+
+
+_VARSEL_SIDE_CACHE: dict[tuple, dict] = {}
+
+
+def _db_mtime() -> float | None:
+    try:
+        return os.path.getmtime(hd.HANDLER_DB_PATH)
+    except OSError:
+        return None
+
+
+@handler_bp.route("/dagens-varsel")
+def dagens_varsel_page():
+    """Innholdet i e-postvarselet som egen side, så alle kan se hva som ble varslet.
+
+    Uten valgt periode vises perioden i siste kjøring når den gjelder siste dato i DB (samme som e-posten),
+    ellers siste dato.
+    """
+    err = _check_db()
+    if err:
+        return render_template("handler/dagens_varsel.html", feil=err, sig=None)
+    siste_kjoring = hv.siste_kjoring()
+    periode = hv.siste_periode()
+    conn = hd.db_connect()
+    try:
+        siste = _iso_date(hd.get_last_data_date(conn)) or dt.date.today()
+        if (not request.args.get("date_to") and not request.args.get("date_from")
+                and periode and periode.get("til") == siste.isoformat() and periode.get("fra")):
+            date_from, date_to = dt.date.fromisoformat(periode["fra"]), siste
+        else:
+            date_to = _parse_date(request.args.get("date_to"), siste)
+            date_from = _parse_date(request.args.get("date_from"), date_to)
+        if date_from > date_to:
+            date_from, date_to = date_to, date_from
+        nokkel = (date_from, date_to, _db_mtime())
+        sig = _VARSEL_SIDE_CACHE.get(nokkel)
+        if sig is None:
+            sig = hv.finn_signaler_lagret(conn, date_from, date_to)
+            if len(_VARSEL_SIDE_CACHE) > 20:
+                _VARSEL_SIDE_CACHE.clear()
+            _VARSEL_SIDE_CACHE[nokkel] = sig
+    except Exception as exc:
+        _LOG.exception("Feil i dagens varsel")
+        return render_template("handler/dagens_varsel.html", sig=None,
+                               feil=f"{type(exc).__name__}: {exc}"), 500
+    finally:
+        conn.close()
+
+    deler = [
+        {**d, "rader": [hv.vis_rad(r, d["ekstra"](r) if d["ekstra"] else "") for r in d["rader"]],
+         "grupper": hv.grupper(d["rader"], d["ekstra"])}   # samlet per investor, sortert etter beløp
+        for d in hv.seksjoner(sig)
+    ]
+    rader = [r for d in deler for r in d["rader"]]
+    oppsummering = {
+        "signaler": len(rader),
+        "kjop": sum(1 for r in rader if r["kjop"]),
+        "salg": sum(1 for r in rader if not r["kjop"]),
+        "kjop_mnok": sum(r["belop_mnok"] for r in rader if r["kjop"]),
+        "salg_mnok": sum(r["belop_mnok"] for r in rader if not r["kjop"]),
+    }
+    # Sendt-status bare når siste kjøring gjelder perioden som vises
+    kjoring = siste_kjoring if siste_kjoring and siste_kjoring.get("fra") == date_from.isoformat() \
+        and siste_kjoring.get("til") == date_to.isoformat() else None
+    return render_template(
+        "handler/dagens_varsel.html", sig=sig, deler=deler, feil=None, oppsummering=oppsummering,
+        kjoring=kjoring, emne=hv.emne(sig) if rader else None,
+        date_from=date_from.isoformat(), date_to=date_to.isoformat(),
+    )
+
+
+@handler_bp.route("/viktige-endringer", methods=["GET", "POST"])
+def viktige_endringer_page():
+    """«Viktige endringer siste døgn»: redaksjonell versjon av e-postvarselet.
+
+    Viser lagret oppsummering for perioden (laget i bakgrunnen etter opplasting). Finnes den ikke,
+    lages den nå. POST lager den på nytt.
+    """
+    err = _check_db()
+    if err:
+        return render_template("handler/viktige_endringer.html", feil=err, red=None)
+    conn = hd.db_connect()
+    try:
+        siste = _iso_date(hd.get_last_data_date(conn)) or dt.date.today()
+        if not request.args.get("date_to") and not request.args.get("date_from"):
+            # Uten valgt periode: siste oppsummering hvis den gjelder siste dato (kan dekke flere dager)
+            red = hr.siste()
+            if red and red.get("til") == siste.isoformat() and request.method == "GET":
+                return render_template("handler/viktige_endringer.html", red=red, feil=None,
+                                       date_from=red["fra"], date_to=red["til"])
+        date_to = _parse_date(request.args.get("date_to"), siste)
+        date_from = _parse_date(request.args.get("date_from"), date_to)
+        red = None if request.method == "POST" else hr.hent(date_from.isoformat(), date_to.isoformat())
+        if red is None:
+            red = hr.lag_og_lagre(hv.finn_signaler_lagret(conn, date_from, date_to,
+                                                          ny=request.method == "POST"))
+    except Exception as exc:
+        _LOG.exception("Feil i viktige endringer")
+        return render_template("handler/viktige_endringer.html", red=None,
+                               feil=f"{type(exc).__name__}: {exc}"), 500
+    finally:
+        conn.close()
+    return render_template("handler/viktige_endringer.html", red=red, feil=None,
+                           date_from=date_from.isoformat(), date_to=date_to.isoformat())
 
 
 # =========================================================
@@ -549,9 +867,17 @@ def per_eier_page():
     return render_template("handler/per_eier.html")
 
 
+def _parse_max_gap() -> int:
+    try:
+        return max(1, min(60, int(request.args.get("max_gap", 7))))
+    except (TypeError, ValueError):
+        return 7
+
+
 @handler_bp.route("/api/per-eier")
 def api_per_eier():
     investor_id = request.args.get("investor_id", "").strip()
+    max_gap = _parse_max_gap()
     date_from = _parse_date(request.args.get("date_from"), dt.date.today() - dt.timedelta(days=30))
     date_to = _parse_date(request.args.get("date_to"), dt.date.today())
 
@@ -566,6 +892,13 @@ def api_per_eier():
     try:
         conn = hd.db_connect()
         df = hd.fetch_handler_per_eier(conn, investor_id, date_from, date_to)
+        runs = pd.DataFrame()
+        if not df.empty:
+            try:
+                tx = hd.fetch_eier_transactions(conn, investor_id, None, date_from, date_to)
+                runs = hd.compute_trade_runs(tx, max_gap_days=max_gap, last_data_date=hd.get_last_data_date(conn))
+            except Exception:
+                _LOG.warning("Klarte ikke beregne handelsrekker investor_id=%s", investor_id, exc_info=True)
     except (sqlite3.DatabaseError, sqlite3.OperationalError) as exc:
         _LOG.exception("DB-feil i api_per_eier investor_id=%s", investor_id)
         return jsonify({"error": _db_runtime_error_message(exc)}), 503
@@ -576,10 +909,20 @@ def api_per_eier():
     if df.empty:
         return jsonify({"rows": [], "message": "Ingen handler i perioden"})
 
+    latest_runs = hd.summarize_latest_runs(runs)
+    df = df.merge(latest_runs, on="isin", how="left")
+    df["rekke_pagar"] = df["rekke_pagar"].fillna(False).astype(bool)
+    df["rekke_mnok"] = pd.to_numeric(df["rekke_mnok"], errors="coerce").round(2)
+    df["rekke_tekst"] = [
+        (f"{r} {int(n)} d" + (" ●" if p else "")) if isinstance(r, str) else ""
+        for r, n, p in zip(df["rekke_retning"], df["rekke_dager"].fillna(0), df["rekke_pagar"])
+    ]
+
     # Round for display
     display_cols = [
         "kjop_mnok", "salg_mnok", "netto_mnok", "brutto_mnok",
         "gevinst_mnok", "kjop_gevinst_mnok", "salg_gevinst_mnok",
+        "realisert_mnok", "urealisert_mnok", "gevinst_pct",
         "siste_kurs", "netto_snitt_kurs", "kjop_snitt_kurs", "salg_snitt_kurs",
     ]
     for c in display_cols:
@@ -593,7 +936,15 @@ def api_per_eier():
         "samlet_gevinst_mnok": _safe_summary_value(df["gevinst_mnok"].sum()),
         "kjop_gevinst_mnok": _safe_summary_value(df["kjop_gevinst_mnok"].sum()),
         "salg_gevinst_mnok": _safe_summary_value(df["salg_gevinst_mnok"].sum()),
+        "realisert_mnok": _safe_summary_value(df["realisert_mnok"].sum()),
+        "urealisert_mnok": _safe_summary_value(df["urealisert_mnok"].sum()),
+        "pagaende_salg": int(((df["rekke_retning"] == "Salg") & df["rekke_pagar"]).sum()),
+        "pagaende_kjop": int(((df["rekke_retning"] == "Kjøp") & df["rekke_pagar"]).sum()),
     }
+    brutto_sum = df["brutto_mnok"].sum()
+    summary["gevinst_pct"] = _safe_summary_value(
+        df["gevinst_mnok"].sum() / brutto_sum * 100 if brutto_sum else 0
+    )
 
     # Unngå NaN/Infinity i JSON-respons (kan gi parse-feil i browser og hengende spinner)
     df = _json_safe_df(df)
@@ -605,6 +956,8 @@ def api_per_eier():
             "netto_snitt_kurs","kjop_snitt_kurs","salg_snitt_kurs","siste_kurs",
             "kjop_mnok","salg_mnok","netto_mnok","brutto_mnok",
             "gevinst_mnok","kjop_gevinst_mnok","salg_gevinst_mnok",
+            "realisert_mnok","urealisert_mnok","gevinst_pct",
+            "rekke_retning","rekke_dager","rekke_start","rekke_mnok","rekke_pagar","rekke_tekst","antall_rekker",
         ]].to_dict("records"),
         "count": len(df),
         "summary": summary,
@@ -617,14 +970,20 @@ def api_per_eier_detaljer():
     isin = request.args.get("isin", "").strip()
     date_from = _parse_date(request.args.get("date_from"), dt.date.today() - dt.timedelta(days=30))
     date_to = _parse_date(request.args.get("date_to"), dt.date.today())
+    max_gap = _parse_max_gap()
 
     if not investor_id or not isin:
         return jsonify({"error": "Mangler investor_id eller isin"}), 400
+
+    err = _check_db()
+    if err:
+        return jsonify({"error": err}), 503
 
     conn = None
     try:
         conn = hd.db_connect()
         df = hd.fetch_eier_transactions(conn, investor_id, isin, date_from, date_to)
+        last_date = hd.get_last_data_date(conn)
     except (sqlite3.DatabaseError, sqlite3.OperationalError) as exc:
         _LOG.exception("DB-feil i api_per_eier_detaljer investor_id=%s isin=%s", investor_id, isin)
         return jsonify({"error": _db_runtime_error_message(exc)}), 503
@@ -633,13 +992,51 @@ def api_per_eier_detaljer():
             conn.close()
 
     if df.empty:
-        return jsonify({"rows": [], "sum_mnok": 0})
+        return jsonify({"rows": [], "runs": [], "sum_mnok": 0})
 
+    runs = hd.compute_trade_runs(df, max_gap_days=max_gap, last_data_date=last_date)
+    df["dato"] = df["dato"].astype(str).str[:10]
     df["belop_mnok"] = df["belop_mnok"].round(2)
+    df["kurs"] = df["kurs"].round(2)
+    runs = runs.sort_values("rekke_nr", ascending=False)
+    runs["belop_mnok"] = runs["belop_mnok"].round(2)
+    runs["snitt_kurs"] = runs["snitt_kurs"].round(2)
+    runs["pagar_tekst"] = runs["pagar"].map({True: "Pågår", False: ""})
     return jsonify({
-        "rows": df[["dato","antall","kurs","belop_mnok"]].to_dict("records"),
-        "sum_mnok": round(df["belop"].sum() / 1_000_000, 2),
+        "rows": _json_safe_df(df.sort_values("dato", ascending=False))[["dato","antall","kurs","belop_mnok","kum_antall"]].to_dict("records"),
+        "runs": _json_safe_df(runs)[["retning","start","slutt","handelsdager","kalenderdager","antall","belop_mnok","snitt_kurs","pagar_tekst"]].to_dict("records"),
+        "sum_mnok": round(float(df["belop"].sum()) / 1_000_000, 2),
     })
+
+
+@handler_bp.route("/api/kursgraf")
+def api_kursgraf():
+    """Kursserie + en investors kjøp/salg i én aksje, til kursgrafen (handler/_kursgraf.html)."""
+    investor_id = request.args.get("investor_id", "").strip()
+    isin = request.args.get("isin", "").strip()
+    date_from = _parse_date(request.args.get("date_from"), dt.date.today() - dt.timedelta(days=30))
+    date_to = _parse_date(request.args.get("date_to"), dt.date.today())
+
+    if not investor_id or not isin:
+        return jsonify({"error": "Mangler investor_id eller isin"}), 400
+    if date_from > date_to:
+        date_from, date_to = date_to, date_from
+
+    err = _check_db()
+    if err:
+        return jsonify({"error": err}), 503
+
+    conn = None
+    try:
+        conn = hd.db_connect()
+        data = hd.fetch_kursgraf(conn, investor_id, isin, date_from, date_to)
+    except (sqlite3.DatabaseError, sqlite3.OperationalError) as exc:
+        _LOG.exception("DB-feil i api_kursgraf investor_id=%s isin=%s", investor_id, isin)
+        return jsonify({"error": _db_runtime_error_message(exc)}), 503
+    finally:
+        if conn is not None:
+            conn.close()
+    return jsonify(data)
 
 
 @handler_bp.route("/api/per-eier/csv")
@@ -661,8 +1058,252 @@ def api_per_eier_csv():
 
 
 # =========================================================
+# 1b) Estimert portefølje
+# =========================================================
+def _parse_investor_ids_arg() -> list[str]:
+    raw = request.args.get("investor_ids") or request.args.get("investor_id") or ""
+    return [p.strip() for p in raw.split(",") if p.strip()]
+
+
+def _portfolio_position_rows(est) -> list[dict]:
+    rows = []
+    for p in est.positions:
+        stale = p.days_since is not None and p.days_since > est.stale_days
+        rows.append({
+            "ticker": p.ticker,
+            "isin": p.isin,
+            "navn": p.name,
+            "antall": p.shares,
+            "kurs": None if p.price is None else round(p.price, 4),
+            "kurs_kilde": p.price_source,
+            "verdi_mnok": None if p.value_mnok is None else round(p.value_mnok, 2),
+            "andel_pct": est.share_pct(p),
+            "nettokjop_antall": p.net_buy_shares,
+            "nettokjop_mnok": None if p.net_buy_mnok is None else round(p.net_buy_mnok, 2),
+            "antall_handler": p.n_trades,
+            "siste_handel": p.last_trade,
+            "sist_sett": p.last_seen,
+            "eldste_obs": p.oldest_seen,
+            "dager_siden": p.days_since,
+            "dager_siden_sett": ep._days_between(p.last_seen, est.reference_date),
+            "dager_siden_handel": ep._days_between(p.last_trade_any, est.reference_date),
+            "foreldet": bool(stale),
+            "antall_kontoer": len(p.accounts),
+        })
+    return rows
+
+
+def _portfolio_common_args():
+    """Felles parsing av valgfrie parametre for portefølje-endepunktene."""
+    as_of = (request.args.get("as_of") or "").strip() or None
+    trade_from = (request.args.get("trade_from") or "").strip() or None
+    trade_to = (request.args.get("trade_to") or "").strip() or None
+    for value in (as_of, trade_from, trade_to):
+        if value:
+            dt.date.fromisoformat(value)  # ValueError => 400 hos kaller
+    include_zero = request.args.get("include_zero", "").lower() in {"1", "true", "yes", "on"}
+    try:
+        stale_days = int(request.args.get("stale_days", 120))
+    except (TypeError, ValueError):
+        stale_days = 120
+    return as_of, trade_from, trade_to, include_zero, stale_days
+
+
+@handler_bp.route("/portefolje")
+def portefolje_page():
+    return render_template("handler/portefolje.html")
+
+
+@handler_bp.route("/api/portefolje")
+def api_portefolje():
+    investor_ids = _parse_investor_ids_arg()
+    if not investor_ids:
+        return jsonify({"error": "Velg minst én investor"}), 400
+
+    try:
+        as_of, trade_from, trade_to, include_zero, stale_days = _portfolio_common_args()
+    except ValueError:
+        return jsonify({"error": "Ugyldig dato (forventet YYYY-MM-DD)"}), 400
+
+    err = _check_db()
+    if err:
+        return jsonify({"error": err}), 503
+
+    conn = None
+    try:
+        conn = hd.db_connect()
+        investors = ep.resolve_investors(conn, investor_ids=investor_ids)
+        est = ep.estimate_portfolio(
+            conn, investors, as_of=as_of,
+            include_zero=include_zero, stale_days=stale_days,
+            trade_from=trade_from, trade_to=trade_to,
+        )
+    except (sqlite3.DatabaseError, sqlite3.OperationalError) as exc:
+        _LOG.exception("DB-feil i api_portefolje investor_ids=%s", investor_ids)
+        return jsonify({"error": _db_runtime_error_message(exc)}), 503
+    finally:
+        if conn is not None:
+            conn.close()
+
+    rows = _portfolio_position_rows(est)
+    n_priced = sum(1 for r in rows if r["verdi_mnok"] is not None)
+    n_stale = sum(1 for r in rows if r["foreldet"])
+    return jsonify({
+        "investors": [
+            {"investor_id": i.investor_id, "name": i.name, "investor_type": i.investor_type}
+            for i in investors
+        ],
+        "rows": rows,
+        "summary": {
+            "total_value_mnok": round(est.total_value_mnok, 2),
+            "n_positions": len(rows),
+            "n_priced": n_priced,
+            "n_unpriced": len(rows) - n_priced,
+            "n_stale": n_stale,
+            "reference_date": est.reference_date,
+            "db_max_date": est.db_max_date,
+            "as_of": est.as_of,
+            "stale_days": est.stale_days,
+            "trade_from": est.trade_from,
+            "trade_to": est.trade_to,
+        },
+    })
+
+
+@handler_bp.route("/api/portefolje/csv")
+def api_portefolje_csv():
+    investor_ids = _parse_investor_ids_arg()
+    if not investor_ids:
+        return jsonify({"error": "Velg minst én investor"}), 400
+    try:
+        as_of, trade_from, trade_to, include_zero, stale_days = _portfolio_common_args()
+    except ValueError:
+        return jsonify({"error": "Ugyldig dato (forventet YYYY-MM-DD)"}), 400
+
+    conn = None
+    try:
+        conn = hd.db_connect()
+        investors = ep.resolve_investors(conn, investor_ids=investor_ids)
+        est = ep.estimate_portfolio(
+            conn, investors, as_of=as_of,
+            include_zero=include_zero, stale_days=stale_days,
+            trade_from=trade_from, trade_to=trade_to,
+        )
+    except (sqlite3.DatabaseError, sqlite3.OperationalError) as exc:
+        _LOG.exception("DB-feil i api_portefolje_csv investor_ids=%s", investor_ids)
+        return jsonify({"error": _db_runtime_error_message(exc)}), 503
+    finally:
+        if conn is not None:
+            conn.close()
+
+    df = pd.DataFrame(_portfolio_position_rows(est))
+    return _csv_response(df, f"portefolje_{'_'.join(investor_ids)}.csv")
+
+
+# =========================================================
 # 2) Handler per aksje
 # =========================================================
+# =========================================================
+# 1c) Rekkeskanner: pågående kjøps- og salgsrekker blant store eiere
+# =========================================================
+@handler_bp.route("/rekker")
+def rekker_page():
+    return render_template("handler/rekker.html")
+
+
+def _rekker_filtered() -> tuple[pd.DataFrame | None, tuple | None]:
+    date_to = _parse_date(request.args.get("date_to"), dt.date.today())
+    date_from = _parse_date(request.args.get("date_from"), date_to - dt.timedelta(days=120))
+    max_gap = _parse_max_gap()
+    retning = (request.args.get("retning") or "salg").lower()
+    kun_pagar = request.args.get("kun_pagar", "1") != "0"
+    try:
+        min_dager = max(1, int(request.args.get("min_dager", 3)))
+    except ValueError:
+        min_dager = 3
+    try:
+        min_mnok = max(0.0, float(str(request.args.get("min_mnok", 10)).replace(",", ".")))
+    except ValueError:
+        min_mnok = 10.0
+    inv_type = (request.args.get("investor_type") or "").strip()
+
+    err = _check_db()
+    if err:
+        return None, (jsonify({"error": err}), 503)
+
+    conn = None
+    t0 = time.time()
+    try:
+        conn = hd.db_connect()
+        runs = hd.scan_trade_runs(conn, date_from, date_to, max_gap_days=max_gap)
+    except (sqlite3.DatabaseError, sqlite3.OperationalError) as exc:
+        _LOG.exception("DB-feil i rekkeskanner")
+        return None, (jsonify({"error": _db_runtime_error_message(exc)}), 503)
+    finally:
+        if conn is not None:
+            conn.close()
+    _emit_timing("rekker scan", seconds=round(time.time() - t0, 2), rows=len(runs))
+
+    if runs.empty:
+        return runs, None
+    m = (runs["handelsdager"] >= min_dager) & (runs["belop_mnok"].abs() >= min_mnok)
+    if kun_pagar:
+        m &= runs["pagar"]
+    if retning == "salg":
+        m &= runs["retning"] == "Salg"
+    elif retning == "kjop":
+        m &= runs["retning"] == "Kjøp"
+    if inv_type:
+        m &= runs["investor_type"].astype(str).str.upper() == inv_type.upper()
+    return runs[m].copy(), None
+
+
+_REKKE_COLS = [
+    "investor_id", "investor", "investor_type", "ticker", "navn", "isin", "retning",
+    "start", "slutt", "handelsdager", "kalenderdager", "antall", "belop_mnok",
+    "snitt_kurs", "siste_kurs", "kurs_endring_pct", "beholdning_start", "beholdning_na",
+    "andel_av_beholdning_pct", "ut_av_topp20", "pagar",
+]
+
+
+@handler_bp.route("/api/rekker")
+def api_rekker():
+    runs, err = _rekker_filtered()
+    if err:
+        return err
+    if runs is None or runs.empty:
+        return jsonify({"rows": [], "per_aksje": [], "count": 0, "message": "Ingen rekker med valgte filtre"})
+
+    runs = runs.sort_values("belop_mnok", key=lambda x: x.abs(), ascending=False)
+    per_aksje = hd.summarize_runs_per_security(runs)
+    for c in ("belop_mnok", "snitt_kurs", "siste_kurs", "kurs_endring_pct", "andel_av_beholdning_pct"):
+        if c in runs.columns:
+            runs[c] = pd.to_numeric(runs[c], errors="coerce").round(2)
+    for c in ("salg_mnok", "kjop_mnok", "netto_mnok", "siste_kurs"):
+        per_aksje[c] = per_aksje[c].round(2)
+    runs["status"] = [
+        ("Pågår" if p else "Avsluttet") + (" · ute av topp 20" if u else "")
+        for p, u in zip(runs["pagar"], runs["ut_av_topp20"])
+    ]
+    cols = [c for c in _REKKE_COLS if c in runs.columns] + ["status"]
+    return jsonify({
+        "rows": _json_safe_df(runs.head(1000))[cols].to_dict("records"),
+        "per_aksje": _json_safe_df(per_aksje).to_dict("records"),
+        "count": int(len(runs)),
+    })
+
+
+@handler_bp.route("/api/rekker/csv")
+def api_rekker_csv():
+    runs, err = _rekker_filtered()
+    if err:
+        return err
+    if runs is None or runs.empty:
+        runs = pd.DataFrame(columns=_REKKE_COLS)
+    cols = [c for c in _REKKE_COLS if c in runs.columns]
+    return _csv_response(runs[cols], "handelsrekker.csv")
+
+
 @handler_bp.route("/per-aksje")
 def per_aksje_page():
     return render_template("handler/per_aksje.html")
@@ -688,7 +1329,7 @@ def api_per_aksje():
     for c in ["kjop_mnok","salg_mnok","netto_mnok"]:
         df[c] = df[c].round(1)
 
-    cols = ["eier","investor_type","antall_obs","kjop_antall","kjop_mnok","salg_antall","salg_mnok","netto_mnok"]
+    cols = ["eier","investor_id","investor_type","antall_obs","kjop_antall","kjop_mnok","salg_antall","salg_mnok","netto_mnok"]
 
     buy = df[df["netto_mnok"] > 0].sort_values("netto_mnok", ascending=False).head(top_n)
     sell = df[df["netto_mnok"] < 0].sort_values("netto_mnok", ascending=True).head(top_n)
@@ -1156,6 +1797,13 @@ def api_beste_search_securities():
     return jsonify(results)
 
 
+def _int_arg(navn: str, default: int) -> int:
+    try:
+        return int(request.args.get(navn, default))
+    except (TypeError, ValueError):
+        return default
+
+
 @handler_bp.route("/api/beste-investorer/run")
 def api_beste_investorer_run():
     conn = None
@@ -1225,6 +1873,10 @@ def api_beste_investorer_run():
             country_codes=country_codes, isin_filter=isin_filter,
             min_trades=min_trades, min_brutto_mnok=min_brutto,
             last_price_map=last_map,
+            sort_by=request.args.get("sort_by", "gevinst_mnok"),
+            min_aksjer=_int_arg("min_aksjer", 1),
+            pct_metode="median" if request.args.get("pct_metode") == "median" else "samlet",
+            med_nominee=request.args.get("med_nominee") == "1",
         )
     except Exception as e:
         _LOG.exception("Feil i api_beste_investorer_run")
@@ -1236,15 +1888,46 @@ def api_beste_investorer_run():
     if res.empty:
         return jsonify({"rows": [], "price_source": source_txt, "message": "Ingen treff"})
 
-    for c in ["brutto_mnok", "gevinst_mnok", "gevinst_pct"]:
+    for c in ["brutto_mnok", "gevinst_mnok", "gevinst_pct", "samlet_pct", "median_pct", "treff_pct",
+              "kjop_mnok", "salg_mnok", "netto_mnok"]:
         if c in res.columns:
             res[c] = res[c].round(2)
 
     return jsonify({
-        "rows": res.to_dict("records"),
+        "rows": _json_safe_df(res).to_dict("records"),
         "price_source": source_txt,
         "count": len(res),
     })
+
+
+@handler_bp.route("/api/investor-info")
+def api_investor_info():
+    """Info om investoren: Brreg (enhet, roller, regnskap) og største eiere. Caches."""
+    import investor_info as ii
+
+    investor_id = request.args.get("investor_id", "").strip()
+    if not investor_id:
+        return jsonify({"error": "Mangler investor_id"}), 400
+    err = _check_db()
+    if err:
+        return jsonify({"error": err}), 503
+    conn = hd.db_connect()
+    try:
+        row = conn.execute(
+            "SELECT first_name, last_name, investor_type, country_code, raw_id FROM investor WHERE investor_id=?",
+            (investor_id,),
+        ).fetchone()
+    finally:
+        conn.close()
+    if not row:
+        return jsonify({"error": "Ukjent investor"}), 404
+    navn = hd.clean_name(row["first_name"] or "", row["last_name"] or "", investor_id)
+    try:
+        info = ii.investor_info(investor_id, navn, row["investor_type"], row["country_code"], row["raw_id"])
+    except Exception as exc:
+        _LOG.exception("Feil i investor-info for %s", investor_id)
+        return jsonify({"error": f"Klarte ikke hente info: {exc}"}), 500
+    return jsonify(info)
 
 
 @handler_bp.route("/api/beste-investorer/transactions")
@@ -1271,7 +1954,7 @@ def api_beste_transactions():
     conn.close()
 
     if tx.empty:
-        payload = {"rows": [], "totals": {}}
+        payload = {"rows": [], "per_aksje": [], "totals": {}}
         _set_cached_beste_transactions(cache_key, payload)
         return jsonify(payload)
 
@@ -1286,8 +1969,15 @@ def api_beste_transactions():
     profit_total = tx["profit_kr"].sum() / 1_000_000
     pct_total = (tx["profit_kr"].sum() / tx["gross_kr"].sum() * 100.0) if tx["gross_kr"].sum() else 0.0
 
+    per_aksje = hdb.summarize_transactions_per_isin(tx)
+    for c in ["kjop_mnok", "salg_mnok", "netto_mnok", "brutto_mnok", "gevinst_mnok"]:
+        per_aksje[c] = per_aksje[c].round(2)
+    for c in ["gevinst_pct", "snitt_kjop_kurs", "snitt_salg_kurs", "siste_kurs"]:
+        per_aksje[c] = per_aksje[c].round(2)
+
     payload = {
         "rows": tx[show].to_dict("records"),
+        "per_aksje": _json_safe_df(per_aksje).to_dict("records"),
         "totals": {
             "brutto_mnok": round(gross_total, 2),
             "gevinst_mnok": round(profit_total, 2),

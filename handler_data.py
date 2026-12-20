@@ -10,6 +10,7 @@ import sqlite3
 import datetime as dt
 import logging
 import re
+import time
 import io
 from pathlib import Path
 from typing import Optional, List, Dict, Tuple
@@ -219,6 +220,17 @@ def upload_db_bytes_to_s3(db_bytes: bytes, filename: str = "topchanges.db") -> s
     return s3_uri
 
 
+def upload_db_backup_to_s3(local_path: str, tag: str) -> str:
+    """Laster opp en kopi av DB-filen ved siden av hovedobjektet i S3 (…/topchanges.<tag>.db)."""
+    bucket, final_key, _ = build_db_s3_target(filename=Path(local_path).name or "topchanges.db")
+    stem, dot, ext = final_key.rpartition(".")
+    backup_key = f"{stem}.{tag}.{ext}" if dot and "/" not in ext else f"{final_key}.{tag}"
+    client_args = {"region_name": HANDLER_DB_S3_REGION} if HANDLER_DB_S3_REGION else {}
+    s3 = boto3.client("s3", **client_args)
+    s3.upload_file(local_path, bucket, backup_key)
+    return f"s3://{bucket}/{backup_key}"
+
+
 def get_db_s3_object_last_modified(filename: str = "topchanges.db") -> str | None:
     if not HANDLER_DB_S3_URI:
         return None
@@ -281,6 +293,79 @@ def _normalize_date(value):
         return d.date().isoformat()
     except Exception:
         return None
+
+
+# =========================================================
+# Handelsdato vs. oppgjørsdato
+# =========================================================
+# En TopChanges-fil merket D viser beholdning i VPS etter oppgjør D. Kurs idag er
+# sluttkurs D og Kurs igaar sluttkurs forrige handelsdag, men selve handelen ble
+# gjort OPPGJOR_HANDELSDAGER handelsdager før D (T+2). Ved innlesing lagres derfor
+# date_today som handelsdato og filens dato som settle_date. Kursene i raden
+# (price_today/price_yesterday) settes til sluttkurs på handelsdagen og dagen før,
+# hentet fra security_close, som samler alle sluttkursene filene inneholder.
+# NB: EU går over til T+1 11. oktober 2027; da må dette gjøres datoavhengig.
+OPPGJOR_HANDELSDAGER = 2
+
+
+def _paaskedag(year: int) -> dt.date:
+    """Første påskedag (gregoriansk, anonym algoritme)."""
+    a = year % 19
+    b, c = divmod(year, 100)
+    d, e = divmod(b, 4)
+    f = (b + 8) // 25
+    g = (b - f + 1) // 3
+    h = (19 * a + b - d - g + 15) % 30
+    i, k = divmod(c, 4)
+    l = (32 + 2 * e + 2 * i - h - k) % 7
+    m = (a + 11 * h + 22 * l) // 451
+    month, day = divmod(h + l - 7 * m + 114, 31)
+    return dt.date(year, month, day + 1)
+
+
+_BORS_HELLIGDAGER: dict[int, frozenset[dt.date]] = {}
+
+
+def oslo_bors_helligdager(year: int) -> frozenset[dt.date]:
+    """Hverdager Oslo Børs holder stengt."""
+    hit = _BORS_HELLIGDAGER.get(year)
+    if hit is None:
+        p = _paaskedag(year)
+        hit = frozenset({
+            dt.date(year, 1, 1),
+            p - dt.timedelta(days=3),   # skjærtorsdag
+            p - dt.timedelta(days=2),   # langfredag
+            p + dt.timedelta(days=1),   # 2. påskedag
+            dt.date(year, 5, 1),
+            dt.date(year, 5, 17),
+            p + dt.timedelta(days=39),  # Kristi himmelfartsdag
+            p + dt.timedelta(days=50),  # 2. pinsedag
+            dt.date(year, 12, 24),
+            dt.date(year, 12, 25),
+            dt.date(year, 12, 26),
+            dt.date(year, 12, 31),
+        })
+        _BORS_HELLIGDAGER[year] = hit
+    return hit
+
+
+def er_handelsdag(d: dt.date) -> bool:
+    return d.weekday() < 5 and d not in oslo_bors_helligdager(d.year)
+
+
+def flytt_handelsdager(d: dt.date, n: int) -> dt.date:
+    """Gå n handelsdager frem (n > 0) eller tilbake (n < 0) fra d."""
+    step = dt.timedelta(days=1 if n > 0 else -1)
+    left = abs(n)
+    while left:
+        d += step
+        if er_handelsdag(d):
+            left -= 1
+    return d
+
+
+def handelsdato_for_oppgjor(settle: dt.date) -> dt.date:
+    return flytt_handelsdager(settle, -OPPGJOR_HANDELSDAGER)
 
 
 def _resolve_file_date_today(date_values: pd.Series, filename: str) -> pd.Series:
@@ -357,6 +442,171 @@ def _ensure_upload_schema(conn: sqlite3.Connection) -> None:
     """
     )
     conn.commit()
+    _ensure_trade_date_schema(conn)
+    migrer_til_handelsdato(conn)
+
+
+def _ensure_trade_date_schema(conn: sqlite3.Connection) -> None:
+    pc_cols = [r[1] for r in conn.execute("PRAGMA table_info(position_change)").fetchall()]
+    if "settle_date" not in pc_cols:
+        conn.execute("ALTER TABLE position_change ADD COLUMN settle_date TEXT")
+    conn.executescript(
+        """
+    CREATE TABLE IF NOT EXISTS security_close (
+        isin TEXT NOT NULL,
+        date TEXT NOT NULL,
+        close REAL NOT NULL,
+        PRIMARY KEY (isin, date)
+    );
+    CREATE INDEX IF NOT EXISTS idx_pc_settle_date ON position_change(settle_date);
+    """
+    )
+    conn.commit()
+
+
+def _reprice_trade_rows(conn: sqlite3.Connection, date_from: str, date_to: str) -> None:
+    """Setter price_today/price_yesterday til sluttkurs på handelsdagen og dagen før.
+
+    Mangler sluttkursen for akkurat den dagen (aksjen var ikke med i filene), brukes
+    nærmeste kjente kurs før, ellers nærmeste etter.
+    """
+    conn.execute(
+        """
+    UPDATE position_change SET
+        price_today = COALESCE(
+            (SELECT c.close FROM security_close c
+              WHERE c.isin = position_change.isin AND c.date <= substr(position_change.date_today,1,10)
+              ORDER BY c.date DESC LIMIT 1),
+            (SELECT c.close FROM security_close c
+              WHERE c.isin = position_change.isin AND c.date > substr(position_change.date_today,1,10)
+              ORDER BY c.date ASC LIMIT 1),
+            price_today),
+        price_yesterday = COALESCE(
+            (SELECT c.close FROM security_close c
+              WHERE c.isin = position_change.isin AND c.date <= substr(position_change.date_yesterday,1,10)
+              ORDER BY c.date DESC LIMIT 1),
+            (SELECT c.close FROM security_close c
+              WHERE c.isin = position_change.isin AND c.date > substr(position_change.date_yesterday,1,10)
+              ORDER BY c.date ASC LIMIT 1),
+            price_yesterday)
+    WHERE settle_date IS NOT NULL AND date_today BETWEEN ? AND ?
+    """,
+        (date_from, date_to),
+    )
+
+
+def trenger_handelsdato_migrering(conn: sqlite3.Connection) -> bool:
+    pc_cols = [r[1] for r in conn.execute("PRAGMA table_info(position_change)").fetchall()]
+    if not pc_cols:
+        return False
+    if "settle_date" not in pc_cols:
+        return conn.execute("SELECT 1 FROM position_change LIMIT 1").fetchone() is not None
+    return conn.execute("SELECT 1 FROM position_change WHERE settle_date IS NULL LIMIT 1").fetchone() is not None
+
+
+def migrer_til_handelsdato(conn: sqlite3.Connection) -> int:
+    """Flytter rader lest inn før T+2-rettingen (settle_date IS NULL) til handelsdato.
+
+    Filens dato flyttes til settle_date, date_today/date_yesterday flyttes to/tre
+    handelsdager tilbake, og kursene settes til sluttkurs på de nye datoene. Kjøres i én
+    transaksjon og bare på rader som ikke er flyttet, så den kan trygt kjøres flere ganger.
+    Returnerer antall rader som ble flyttet.
+    """
+    _ensure_trade_date_schema(conn)
+    raw_dates = [r[0] for r in conn.execute(
+        "SELECT DISTINCT substr(date_today,1,10) FROM position_change WHERE settle_date IS NULL"
+    ).fetchall()]
+    dmap = []
+    for s in raw_dates:
+        try:
+            settle = dt.date.fromisoformat(str(s))
+        except (TypeError, ValueError):
+            continue
+        trade = handelsdato_for_oppgjor(settle)
+        dmap.append((s, trade.isoformat(), flytt_handelsdager(trade, -1).isoformat(),
+                     flytt_handelsdager(settle, -1).isoformat()))
+    if not dmap:
+        return 0
+
+    t0 = time.time()
+    # Sekundærindeksene bygges på nytt til slutt; å oppdatere dem rad for rad er mye tregere.
+    index_sql = [r[0] for r in conn.execute(
+        "SELECT sql FROM sqlite_master WHERE type='index' AND tbl_name='position_change' AND sql IS NOT NULL"
+    ).fetchall()]
+    index_names = [r[0] for r in conn.execute(
+        "SELECT name FROM sqlite_master WHERE type='index' AND tbl_name='position_change' AND sql IS NOT NULL"
+    ).fetchall()]
+    try:
+        for name in index_names:
+            conn.execute(f'DROP INDEX "{name}"')
+        conn.execute("CREATE TEMP TABLE IF NOT EXISTS _t2_map(d TEXT PRIMARY KEY, t TEXT, ty TEXT, dy TEXT)")
+        conn.execute("DELETE FROM _t2_map")
+        conn.executemany("INSERT INTO _t2_map VALUES (?, ?, ?, ?)", dmap)
+
+        # Sluttkursene i radene er riktige for filens datoer; ta vare på dem før de flyttes.
+        conn.execute(
+            """
+        INSERT OR REPLACE INTO security_close(isin, date, close)
+        SELECT isin, substr(date_today,1,10), MAX(price_today)
+        FROM position_change
+        WHERE settle_date IS NULL AND price_today > 0
+        GROUP BY isin, substr(date_today,1,10)
+        """
+        )
+        conn.execute(
+            """
+        INSERT OR IGNORE INTO security_close(isin, date, close)
+        SELECT pc.isin, COALESCE(substr(pc.date_yesterday,1,10), m.dy), MAX(pc.price_yesterday)
+        FROM position_change pc
+        JOIN _t2_map m ON m.d = substr(pc.date_today,1,10)
+        WHERE pc.settle_date IS NULL AND pc.price_yesterday > 0
+        GROUP BY pc.isin, COALESCE(substr(pc.date_yesterday,1,10), m.dy)
+        """
+        )
+
+        # Er samme fil allerede lest inn med ny logikk, beholdes den nye raden.
+        conn.execute(
+            """
+        DELETE FROM position_change
+        WHERE settle_date IS NULL
+          AND EXISTS (
+              SELECT 1 FROM _t2_map m
+              JOIN position_change n
+                ON n.isin = position_change.isin
+               AND n.investor_id = position_change.investor_id
+               AND n.date_today = m.t
+               AND n.settle_date IS NOT NULL
+              WHERE m.d = substr(position_change.date_today,1,10)
+          )
+        """
+        )
+        # To steg via et midlertidig prefiks, så en rad ikke kolliderer med primærnøkkelen
+        # til en rad som ennå ikke er flyttet.
+        cur = conn.execute(
+            """
+        UPDATE OR REPLACE position_change SET
+            settle_date = substr(date_today,1,10),
+            date_yesterday = (SELECT m.ty FROM _t2_map m WHERE m.d = substr(position_change.date_today,1,10)),
+            date_today = '~' || (SELECT m.t FROM _t2_map m WHERE m.d = substr(position_change.date_today,1,10))
+        WHERE settle_date IS NULL
+          AND substr(date_today,1,10) IN (SELECT d FROM _t2_map)
+        """
+        )
+        moved = cur.rowcount
+        conn.execute("UPDATE OR REPLACE position_change SET date_today = substr(date_today,2) WHERE date_today LIKE '~%'")
+
+        lo, hi = min(r[1] for r in dmap), max(r[1] for r in dmap)
+        _reprice_trade_rows(conn, lo, hi)
+        for sql in index_sql:
+            conn.execute(sql)
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    _refresh_security_last_price(conn)
+    _LOG.info("Flyttet %s rader fra oppgjørsdato til handelsdato (T-%s) på %.1fs",
+              moved, OPPGJOR_HANDELSDAGER, time.time() - t0)
+    return int(moved)
 
 
 def get_max_date_today(conn: sqlite3.Connection) -> dt.date | None:
@@ -370,6 +620,24 @@ def get_max_date_today(conn: sqlite3.Connection) -> dt.date | None:
 
 
 def _refresh_security_last_price(conn: sqlite3.Connection) -> None:
+    has_closes = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='security_close'"
+    ).fetchone()
+    if has_closes:
+        # Siste kjente sluttkurs, også når den er nyere enn siste handelsdato i position_change
+        conn.execute(
+            """
+        UPDATE security
+        SET last_price = (
+            SELECT c.close FROM security_close c
+            WHERE c.isin = security.isin
+            ORDER BY c.date DESC LIMIT 1
+        )
+        WHERE isin IN (SELECT isin FROM security_close)
+        """
+        )
+        conn.commit()
+        return
     conn.execute(
         """
     WITH candidates AS (
@@ -513,13 +781,22 @@ def _ingest_one_csv_bytes(conn: sqlite3.Connection, filename: str, content: byte
         sec[["isin", "ticker", "isin_name", "paper_group", "issuer_orgnr", "issuer_name", "registered_country", "market", "sector", "gics_sector", "ask_paper", "issued_shares"]].itertuples(index=False, name=None),
     )
 
-    date_today = _resolve_file_date_today(df[col_date_today], filename=filename)
+    # Filens DatoIdag er oppgjørsdato; handelen ble gjort OPPGJOR_HANDELSDAGER tidligere.
+    settle_date = _resolve_file_date_today(df[col_date_today], filename=filename)
+    trade_map: dict[str, tuple[str, str, str]] = {}
+    for s in settle_date.dropna().unique():
+        d = dt.date.fromisoformat(str(s))
+        t = handelsdato_for_oppgjor(d)
+        trade_map[s] = (t.isoformat(), flytt_handelsdager(t, -1).isoformat(), flytt_handelsdager(d, -1).isoformat())
+    settle_yest = df[col_date_yest].map(_normalize_date) if col_date_yest else pd.Series(None, index=df.index)
 
     facts = pd.DataFrame({
         "isin": df[col_isin].astype(str).str.strip(),
         "investor_id": df[col_investor_id].astype(str).str.strip(),
-        "date_today": date_today,
-        "date_yesterday": df[col_date_yest].map(_normalize_date) if col_date_yest else None,
+        "date_today": settle_date.map(lambda s: trade_map[s][0] if s in trade_map else None),
+        "date_yesterday": settle_date.map(lambda s: trade_map[s][1] if s in trade_map else None),
+        "settle_date": settle_date,
+        "close_yest_date": settle_yest.fillna(settle_date.map(lambda s: trade_map[s][2] if s in trade_map else None)),
         "holding_today": df[col_h_today].map(_clean_num) if col_h_today else None,
         "holding_yesterday": df[col_h_yest].map(_clean_num) if col_h_yest else None,
         "price_today": df[col_price_today].map(_clean_num) if col_price_today else None,
@@ -534,17 +811,35 @@ def _ingest_one_csv_bytes(conn: sqlite3.Connection, filename: str, content: byte
     }).dropna(subset=["isin", "investor_id", "date_today"])
     facts = facts.drop_duplicates(subset=["isin", "investor_id", "date_today"])
 
+    # Sluttkursene i filen gjelder filens datoer, ikke handelsdatoen
+    closes = facts[["isin", "settle_date", "price_today"]].dropna()
+    closes = closes[closes["price_today"] > 0].groupby(["isin", "settle_date"], as_index=False)["price_today"].max()
+    conn.executemany(
+        "INSERT OR REPLACE INTO security_close(isin, date, close) VALUES (?, ?, ?)",
+        closes.itertuples(index=False, name=None),
+    )
+    closes = facts[["isin", "close_yest_date", "price_yesterday"]].dropna()
+    closes = closes[closes["price_yesterday"] > 0].groupby(["isin", "close_yest_date"], as_index=False)["price_yesterday"].max()
+    conn.executemany(
+        "INSERT OR IGNORE INTO security_close(isin, date, close) VALUES (?, ?, ?)",
+        closes.itertuples(index=False, name=None),
+    )
+
     conn.executemany(
         """
         INSERT OR REPLACE INTO position_change(
-            isin, investor_id, date_today, date_yesterday,
+            isin, investor_id, date_today, date_yesterday, settle_date,
             holding_today, holding_yesterday, price_today, price_yesterday,
             change_qty, abs_change_qty, change_percent,
             flag_new_source, flag_exit_source, rank, source_file
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
-        facts[["isin", "investor_id", "date_today", "date_yesterday", "holding_today", "holding_yesterday", "price_today", "price_yesterday", "change_qty", "abs_change_qty", "change_percent", "flag_new_source", "flag_exit_source", "rank", "source_file"]].itertuples(index=False, name=None),
+        facts[["isin", "investor_id", "date_today", "date_yesterday", "settle_date", "holding_today", "holding_yesterday", "price_today", "price_yesterday", "change_qty", "abs_change_qty", "change_percent", "flag_new_source", "flag_exit_source", "rank", "source_file"]].itertuples(index=False, name=None),
     )
+    if not facts.empty:
+        # Nye sluttkurser kan også gi bedre kurs på handler fra dagene før
+        lo = (dt.date.fromisoformat(facts["date_today"].min()) - dt.timedelta(days=10)).isoformat()
+        _reprice_trade_rows(conn, lo, facts["date_today"].max())
 
     conn.execute(
         "INSERT OR REPLACE INTO ingested_files(filename, mtime, ingested_at) VALUES (?, ?, ?)",
@@ -810,6 +1105,11 @@ def apply_csv_updates_and_push_to_s3(files: list[tuple[str, bytes]]) -> dict:
     conn = sqlite3.connect(HANDLER_DB_PATH, timeout=60)
     try:
         conn.execute("PRAGMA busy_timeout=60000")
+        if trenger_handelsdato_migrering(conn):
+            # Første opplasting etter T+2-rettingen flytter alle eksisterende rader;
+            # ta vare på originalen i S3 før den overskrives.
+            backup = upload_db_backup_to_s3(HANDLER_DB_PATH, "for_handelsdato")
+            _LOG.info("Backup før flytting til handelsdato: %s", backup)
         _ensure_upload_schema(conn)
         before = get_max_date_today(conn)
         processed_rows = 0
@@ -1024,161 +1324,454 @@ def _postprocess_handler_per_eier_df(df: pd.DataFrame) -> pd.DataFrame:
     if df.empty:
         return df
 
-    df["kjop_snitt_kurs"] = pd.to_numeric(df.get("kjop_snitt_kurs"), errors="coerce")
-    df["salg_snitt_kurs"] = pd.to_numeric(df.get("salg_snitt_kurs"), errors="coerce")
-    df["siste_kurs"] = pd.to_numeric(df.get("siste_kurs"), errors="coerce").fillna(0)
+    for c in ("kjop_snitt_kurs", "salg_snitt_kurs", "siste_kurs"):
+        df[c] = pd.to_numeric(df.get(c), errors="coerce")
+    for c in ("kjop_antall", "salg_antall", "netto_antall", "kjop_belop", "salg_belop", "netto_belop", "brutto_belop"):
+        df[c] = pd.to_numeric(df.get(c), errors="coerce").fillna(0)
+
+    har_kurs = df["siste_kurs"].fillna(0) > 0
+    siste = df["siste_kurs"].fillna(0)
+    ks = df["kjop_snitt_kurs"].fillna(0)
+    ss = df["salg_snitt_kurs"].fillna(0)
 
     # Netto snittkurs vises ut fra nettoretning i perioden (kjøp ved netto > 0, salg ved netto < 0)
     df["netto_snitt_kurs"] = df["kjop_snitt_kurs"]
     df.loc[df["netto_antall"] < 0, "netto_snitt_kurs"] = df.loc[df["netto_antall"] < 0, "salg_snitt_kurs"]
 
-    # Gevinst/tap beregnes på netto antall i perioden mot netto snittkurs
-    df["u_realisert_belop"] = (df["netto_antall"] * (df["siste_kurs"] - df["netto_snitt_kurs"].fillna(0)))
+    # Gevinst/tap mot siste kurs, splittet på kjøp og salg:
+    #   kjøp: aksjene kjøpt i perioden verdsatt til siste kurs minus kostpris
+    #   salg: salgssum minus hva aksjene ville vært verdt i dag (tapt/unngått kursutvikling)
+    df["kjop_gevinst_belop"] = (df["kjop_antall"] * (siste - ks)).where(har_kurs, 0)
+    df["salg_gevinst_belop"] = (df["salg_antall"] * (ss - siste)).where(har_kurs, 0)
+    df["gevinst_belop"] = df["kjop_gevinst_belop"] + df["salg_gevinst_belop"]
 
-    # Delvis oppsplitting (for oppsummering)
-    df["kjop_gevinst_belop"] = df["kjop_antall"] * (df["siste_kurs"] - df["kjop_snitt_kurs"].fillna(0))
-    df["salg_gevinst_belop"] = df["salg_antall"] * (df["salg_snitt_kurs"].fillna(0) - df["siste_kurs"])
+    # Samme totalsum delt i realisert (matchet kjøp mot salg) og urealisert (netto posisjon)
+    matchet = df[["kjop_antall", "salg_antall"]].min(axis=1)
+    df["realisert_belop"] = matchet * (ss - ks)
+    df.loc[matchet <= 0, "realisert_belop"] = 0
+    df["urealisert_belop"] = (df["gevinst_belop"] - df["realisert_belop"]).where(har_kurs, 0)
+
+    # Avkastning i % av omsatt beløp (kjøp: siste/kjøpskurs - 1, salg: 1 - siste/salgskurs)
+    df["gevinst_pct"] = (df["gevinst_belop"] / df["brutto_belop"].where(df["brutto_belop"] > 0) * 100).where(har_kurs)
 
     df["kjop_mnok"] = df["kjop_belop"] / 1_000_000
     df["salg_mnok"] = df["salg_belop"] / 1_000_000
     df["netto_mnok"] = df["netto_belop"] / 1_000_000
     df["brutto_mnok"] = df["brutto_belop"] / 1_000_000
-    df["siste_kurs"] = df["siste_kurs"].round(4)
-    df["netto_snitt_kurs"] = df["netto_snitt_kurs"].round(4)
-    df["kjop_snitt_kurs"] = df["kjop_snitt_kurs"].round(4)
-    df["salg_snitt_kurs"] = df["salg_snitt_kurs"].round(4)
-    df["gevinst_mnok"] = df["u_realisert_belop"] / 1_000_000
+    df["gevinst_mnok"] = df["gevinst_belop"] / 1_000_000
     df["kjop_gevinst_mnok"] = df["kjop_gevinst_belop"] / 1_000_000
     df["salg_gevinst_mnok"] = df["salg_gevinst_belop"] / 1_000_000
+    df["realisert_mnok"] = df["realisert_belop"] / 1_000_000
+    df["urealisert_mnok"] = df["urealisert_belop"] / 1_000_000
+    for c in ("siste_kurs", "netto_snitt_kurs", "kjop_snitt_kurs", "salg_snitt_kurs"):
+        df[c] = df[c].round(4)
+    df["siste_kurs"] = df["siste_kurs"].fillna(0)
+    # Behold eksisterende kolonnenavn for bakoverkompatibilitet
+    df["u_realisert_belop"] = df["urealisert_belop"]
     return df
 
 
-def fetch_handler_per_eier(conn, investor_id: str, date_from: dt.date, date_to: dt.date) -> pd.DataFrame:
-    sql = """
-    WITH prices AS (
-        SELECT isin, date(date_today) AS d, MAX(price_yesterday) AS p
-        FROM position_change WHERE COALESCE(price_yesterday,0)>0
-        GROUP BY isin, date(date_today)
-    ),
-    latest_price AS (
-        SELECT p1.isin, MAX(p1.price_yesterday) AS latest_price
-        FROM position_change p1
-        JOIN (
-            SELECT isin, MAX(date_today) AS max_date
-            FROM position_change
-            WHERE COALESCE(price_yesterday,0)>0
-            GROUP BY isin
-        ) mx ON mx.isin=p1.isin AND mx.max_date=p1.date_today
-        WHERE COALESCE(p1.price_yesterday,0)>0
-        GROUP BY p1.isin
-    ),
-    trades AS (
-        SELECT pc.isin, pc.change_qty,
-               COALESCE(NULLIF(pc.price_yesterday,0), NULLIF(pc.price_today,0), p2.p) AS trade_price
-        FROM position_change pc
-        LEFT JOIN prices p2 ON p2.isin=pc.isin AND p2.d=date(pc.date_today,'+1 day')
-        WHERE pc.investor_id=? AND pc.date_today BETWEEN ? AND ?
-    )
-    SELECT s.ticker, t.isin, COALESCE(s.isin_name,'') AS navn,
+_PER_EIER_AGG = """
+    SELECT COALESCE(s.ticker,'') AS ticker, t.isin, COALESCE(s.isin_name,'') AS navn,
            COUNT(*) AS antall_obs,
-           SUM(COALESCE(t.change_qty,0)) AS netto_antall,
-           SUM(CASE WHEN COALESCE(t.change_qty,0)>0 THEN COALESCE(t.change_qty,0) ELSE 0 END) AS kjop_antall,
-           SUM(CASE WHEN COALESCE(t.change_qty,0)<0 THEN ABS(COALESCE(t.change_qty,0)) ELSE 0 END) AS salg_antall,
-           SUM(CASE WHEN COALESCE(t.change_qty,0)>0 THEN COALESCE(t.change_qty,0)*t.trade_price ELSE 0 END) AS kjop_belop,
-           SUM(CASE WHEN COALESCE(t.change_qty,0)<0 THEN ABS(COALESCE(t.change_qty,0)*t.trade_price) ELSE 0 END) AS salg_belop,
-           SUM(COALESCE(t.change_qty,0)*t.trade_price) AS netto_belop,
-           CASE
-             WHEN SUM(CASE WHEN COALESCE(t.change_qty,0)>0 THEN COALESCE(t.change_qty,0) ELSE 0 END) > 0
-             THEN SUM(CASE WHEN COALESCE(t.change_qty,0)>0 THEN COALESCE(t.change_qty,0)*t.trade_price ELSE 0 END)
-                  / SUM(CASE WHEN COALESCE(t.change_qty,0)>0 THEN COALESCE(t.change_qty,0) ELSE 0 END)
-             ELSE NULL
-           END AS kjop_snitt_kurs,
-           CASE
-             WHEN SUM(CASE WHEN COALESCE(t.change_qty,0)<0 THEN ABS(COALESCE(t.change_qty,0)) ELSE 0 END) > 0
-             THEN SUM(CASE WHEN COALESCE(t.change_qty,0)<0 THEN ABS(COALESCE(t.change_qty,0)*t.trade_price) ELSE 0 END)
-                  / SUM(CASE WHEN COALESCE(t.change_qty,0)<0 THEN ABS(COALESCE(t.change_qty,0)) ELSE 0 END)
-             ELSE NULL
-           END AS salg_snitt_kurs,
-           SUM(ABS(COALESCE(t.change_qty,0)*t.trade_price)) AS brutto_belop,
-           COALESCE(lp.latest_price,0) AS siste_kurs
+           SUM(t.q) AS netto_antall,
+           SUM(CASE WHEN t.q>0 THEN t.q ELSE 0 END) AS kjop_antall,
+           SUM(CASE WHEN t.q<0 THEN -t.q ELSE 0 END) AS salg_antall,
+           SUM(CASE WHEN t.q>0 THEN t.q*t.trade_price ELSE 0 END) AS kjop_belop,
+           SUM(CASE WHEN t.q<0 THEN -t.q*t.trade_price ELSE 0 END) AS salg_belop,
+           SUM(t.q*t.trade_price) AS netto_belop,
+           SUM(CASE WHEN t.q>0 THEN t.q*t.trade_price ELSE 0 END)
+             / NULLIF(SUM(CASE WHEN t.q>0 THEN t.q ELSE 0 END),0) AS kjop_snitt_kurs,
+           SUM(CASE WHEN t.q<0 THEN -t.q*t.trade_price ELSE 0 END)
+             / NULLIF(SUM(CASE WHEN t.q<0 THEN -t.q ELSE 0 END),0) AS salg_snitt_kurs,
+           SUM(ABS(t.q*t.trade_price)) AS brutto_belop,
+           COALESCE(NULLIF(s.last_price,0), (
+             SELECT lp.price_today
+             FROM position_change lp
+             WHERE lp.isin=t.isin AND lp.price_today>0
+             ORDER BY lp.date_today DESC, lp.price_today DESC
+             LIMIT 1
+           )) AS siste_kurs
     FROM trades t
     JOIN security s ON s.isin=t.isin
-    LEFT JOIN latest_price lp ON lp.isin=t.isin
-    WHERE COALESCE(t.trade_price,0)>0
-    GROUP BY s.ticker, t.isin, s.isin_name, lp.latest_price
+    WHERE COALESCE(t.trade_price,0)>0 AND t.q<>0
+    GROUP BY t.isin
     ORDER BY ABS(netto_belop) DESC
-    """
+"""
+
+
+def fetch_handler_per_eier(conn, investor_id: str, date_from: dt.date, date_to: dt.date) -> pd.DataFrame:
+    # Henter først investorens egne rader (indeks investor_id, date_today), og slår bare opp
+    # neste dags kurs for de radene som mangler kurs. Tidligere ble det bygget en pris-CTE
+    # over hele position_change for hvert kall.
+    sql = """
+    WITH trades AS (
+        SELECT pc.isin,
+               COALESCE(pc.change_qty,0) AS q,
+               COALESCE(
+                   NULLIF(pc.price_today,0),
+                   NULLIF(pc.price_yesterday,0),
+                   (
+                     SELECT MAX(p2.price_yesterday)
+                     FROM position_change p2
+                     WHERE p2.isin=pc.isin
+                       AND p2.date_today >= date(pc.date_today,'+1 day')
+                       AND p2.date_today <  date(pc.date_today,'+2 day')
+                       AND p2.price_yesterday>0
+                   )
+               ) AS trade_price
+        FROM position_change pc
+        WHERE pc.investor_id=? AND pc.date_today BETWEEN ? AND ?
+    )
+    """ + _PER_EIER_AGG
 
     fallback_sql = """
-    SELECT COALESCE(s.ticker,'') AS ticker,
-           pc.isin,
-           COALESCE(s.isin_name,'') AS navn,
-           COUNT(*) AS antall_obs,
-           SUM(COALESCE(pc.change_qty,0)) AS netto_antall,
-           SUM(CASE WHEN COALESCE(pc.change_qty,0)>0 THEN COALESCE(pc.change_qty,0) ELSE 0 END) AS kjop_antall,
-           SUM(CASE WHEN COALESCE(pc.change_qty,0)<0 THEN ABS(COALESCE(pc.change_qty,0)) ELSE 0 END) AS salg_antall,
-           SUM(CASE WHEN COALESCE(pc.change_qty,0)>0 THEN COALESCE(pc.change_qty,0)*pc.price_yesterday ELSE 0 END) AS kjop_belop,
-           SUM(CASE WHEN COALESCE(pc.change_qty,0)<0 THEN ABS(COALESCE(pc.change_qty,0)*pc.price_yesterday) ELSE 0 END) AS salg_belop,
-           SUM(COALESCE(pc.change_qty,0)*pc.price_yesterday) AS netto_belop,
-           CASE
-             WHEN SUM(CASE WHEN COALESCE(pc.change_qty,0)>0 THEN COALESCE(pc.change_qty,0) ELSE 0 END) > 0
-             THEN SUM(CASE WHEN COALESCE(pc.change_qty,0)>0 THEN COALESCE(pc.change_qty,0)*pc.price_yesterday ELSE 0 END)
-                  / SUM(CASE WHEN COALESCE(pc.change_qty,0)>0 THEN COALESCE(pc.change_qty,0) ELSE 0 END)
-             ELSE NULL
-           END AS kjop_snitt_kurs,
-           CASE
-             WHEN SUM(CASE WHEN COALESCE(pc.change_qty,0)<0 THEN ABS(COALESCE(pc.change_qty,0)) ELSE 0 END) > 0
-             THEN SUM(CASE WHEN COALESCE(pc.change_qty,0)<0 THEN ABS(COALESCE(pc.change_qty,0)*pc.price_yesterday) ELSE 0 END)
-                  / SUM(CASE WHEN COALESCE(pc.change_qty,0)<0 THEN ABS(COALESCE(pc.change_qty,0)) ELSE 0 END)
-             ELSE NULL
-           END AS salg_snitt_kurs,
-           SUM(ABS(COALESCE(pc.change_qty,0)*pc.price_yesterday)) AS brutto_belop,
-           (
-             SELECT MAX(p2.price_yesterday)
-             FROM position_change p2
-             WHERE p2.isin=pc.isin AND COALESCE(p2.price_yesterday,0)>0
-           ) AS siste_kurs
-    FROM position_change pc
-    JOIN security s ON s.isin=pc.isin
-    WHERE pc.investor_id=?
-      AND pc.date_today BETWEEN ? AND ?
-      AND COALESCE(pc.price_yesterday,0)>0
-    GROUP BY s.ticker, pc.isin, s.isin_name
-    ORDER BY ABS(netto_belop) DESC
-    """
+    WITH trades AS (
+        SELECT pc.isin, COALESCE(pc.change_qty,0) AS q,
+               COALESCE(NULLIF(pc.price_today,0), pc.price_yesterday) AS trade_price
+        FROM position_change pc
+        WHERE pc.investor_id=? AND pc.date_today BETWEEN ? AND ?
+    )
+    """ + _PER_EIER_AGG
 
     params = (investor_id, date_from.isoformat(), date_to.isoformat())
     try:
         rows = conn.execute(sql, params).fetchall()
     except sqlite3.DatabaseError:
-        _LOG.warning("Primær per-eier-query feilet, prøver fallback uten pris-CTE", exc_info=True)
+        _LOG.warning("Primær per-eier-query feilet, prøver fallback uten neste-dags-kurs", exc_info=True)
         rows = conn.execute(fallback_sql, params).fetchall()
 
     df = pd.DataFrame([dict(r) for r in rows]) if rows else pd.DataFrame()
     return _postprocess_handler_per_eier_df(df)
 
 
-def fetch_eier_transactions(conn, investor_id: str, isin: str, date_from: dt.date, date_to: dt.date) -> pd.DataFrame:
-    sql = """
-    WITH prices AS (
-        SELECT isin, date(date_today) AS d, MAX(price_yesterday) AS p
-        FROM position_change WHERE COALESCE(price_yesterday,0)>0
-        GROUP BY isin, date(date_today)
+def fetch_eier_transactions(conn, investor_id: str, isin: str | None, date_from: dt.date, date_to: dt.date) -> pd.DataFrame:
+    """Alle enkelthandler for en investor, for én aksje (isin) eller alle (isin=None)."""
+    isin_filter = "AND pc.isin=?" if isin else ""
+    sql = f"""
+    WITH tx AS (
+        SELECT pc.isin, pc.date_today AS dato, COALESCE(pc.change_qty,0) AS antall,
+               COALESCE(
+                   NULLIF(pc.price_today,0),
+                   NULLIF(pc.price_yesterday,0),
+                   (
+                     SELECT MAX(p2.price_yesterday)
+                     FROM position_change p2
+                     WHERE p2.isin=pc.isin
+                       AND p2.date_today >= date(pc.date_today,'+1 day')
+                       AND p2.date_today <  date(pc.date_today,'+2 day')
+                       AND p2.price_yesterday>0
+                   )
+               ) AS kurs
+        FROM position_change pc
+        WHERE pc.investor_id=? {isin_filter} AND pc.date_today BETWEEN ? AND ?
     )
-    SELECT pc.date_today AS dato, pc.change_qty AS antall,
-           COALESCE(NULLIF(pc.price_yesterday,0), NULLIF(pc.price_today,0), p2.p) AS kurs,
-           (COALESCE(pc.change_qty,0)*COALESCE(NULLIF(pc.price_yesterday,0), NULLIF(pc.price_today,0), p2.p)) AS belop
-    FROM position_change pc
-    LEFT JOIN prices p2 ON p2.isin=pc.isin AND p2.d=date(pc.date_today,'+1 day')
-    WHERE pc.investor_id=? AND pc.isin=? AND pc.date_today BETWEEN ? AND ?
-      AND COALESCE(NULLIF(pc.price_yesterday,0), NULLIF(pc.price_today,0), p2.p)>0
-    ORDER BY pc.date_today ASC
+    SELECT isin, dato, antall, kurs, antall*kurs AS belop
+    FROM tx
+    WHERE COALESCE(kurs,0)>0 AND antall<>0
+    ORDER BY isin, dato ASC
     """
-    rows = conn.execute(sql, (investor_id, isin, date_from.isoformat(), date_to.isoformat())).fetchall()
+    params = [investor_id]
+    if isin:
+        params.append(isin)
+    params += [date_from.isoformat(), date_to.isoformat()]
+    rows = conn.execute(sql, params).fetchall()
     df = pd.DataFrame([dict(r) for r in rows]) if rows else pd.DataFrame()
     if not df.empty:
         df["belop_mnok"] = df["belop"] / 1_000_000
+        df["kum_antall"] = df.groupby("isin")["antall"].cumsum()
     return df
+
+
+def kursgraf_pad_days(date_from: dt.date, date_to: dt.date) -> int:
+    """Hvor mange dager før periodestart kursgrafen skal vise, for kontekst."""
+    span = max(1, (date_to - date_from).days)
+    return int(max(14, min(90, round(span * 0.2))))
+
+
+def fetch_kursgraf(conn, investor_id: str, isin: str, date_from: dt.date, date_to: dt.date,
+                   pad_days: int | None = None) -> dict:
+    """Kursserie for en aksje og en investors handler i den, til kursgrafen.
+
+    Kursen er price_today (sluttkurs på handelsdagen) per date_today, samme kurs som
+    enkelthandlene prises med, slik at markørene havner på kurslinjen. Kursserien starter pad_days før date_from.
+    """
+    if pad_days is None:
+        pad_days = kursgraf_pad_days(date_from, date_to)
+    price_from = date_from - dt.timedelta(days=pad_days)
+
+    price_rows = conn.execute(
+        """
+        SELECT substr(date_today,1,10) AS d, MAX(price_today) AS p
+        FROM position_change
+        WHERE isin=? AND date_today BETWEEN ? AND ? AND price_today>0
+        GROUP BY substr(date_today,1,10)
+        ORDER BY d
+        """,
+        (isin, price_from.isoformat(), date_to.isoformat()),
+    ).fetchall()
+    prices = [{"d": r[0], "p": round(float(r[1]), 4)} for r in price_rows]
+
+    tx = fetch_eier_transactions(conn, investor_id, isin, date_from, date_to)
+    trades: list[dict] = []
+    if not tx.empty:
+        hold_rows = conn.execute(
+            """
+            SELECT substr(date_today,1,10) AS d,
+                   SUM(COALESCE(holding_yesterday,0)) AS hy,
+                   SUM(COALESCE(holding_today,0)) AS ht
+            FROM position_change
+            WHERE investor_id=? AND isin=? AND date_today BETWEEN ? AND ?
+            GROUP BY substr(date_today,1,10)
+            """,
+            (investor_id, isin, date_from.isoformat(), date_to.isoformat()),
+        ).fetchall()
+        hold = {r[0]: (r[1], r[2]) for r in hold_rows}
+
+        d = tx.copy()
+        d["dato"] = d["dato"].astype(str).str[:10]
+        g = d.groupby("dato", sort=True).agg(antall=("antall", "sum"), belop=("belop", "sum")).reset_index()
+        g = g[g["antall"] != 0]
+        for r in g.itertuples(index=False):
+            hy, ht = hold.get(r.dato, (None, None))
+            trades.append({
+                "dato": r.dato,
+                "antall": float(r.antall),
+                "kurs": round(float(r.belop / r.antall), 4),
+                "belop_mnok": round(float(r.belop) / 1_000_000, 3),
+                "beholdning_for": float(hy) if hy is not None else None,
+                "beholdning": float(ht) if ht is not None else None,
+            })
+
+    sec = conn.execute(
+        "SELECT COALESCE(ticker,'') AS ticker, COALESCE(isin_name,'') AS navn FROM security WHERE isin=?",
+        (isin,),
+    ).fetchone()
+    inv = conn.execute(
+        "SELECT COALESCE(first_name,'') AS f, COALESCE(last_name,'') AS l FROM investor WHERE investor_id=?",
+        (investor_id,),
+    ).fetchone()
+
+    return {
+        "isin": isin,
+        "ticker": sec[0] if sec else "",
+        "navn": sec[1] if sec else "",
+        "investor_id": investor_id,
+        "investor": clean_name(inv[0], inv[1], investor_id) if inv else investor_id,
+        "date_from": date_from.isoformat(),
+        "date_to": date_to.isoformat(),
+        "price_from": price_from.isoformat(),
+        "prices": prices,
+        "trades": trades,
+    }
+
+
+def compute_trade_runs(tx: pd.DataFrame, max_gap_days: int = 7, last_data_date: dt.date | None = None) -> pd.DataFrame:
+    """Grupperer enkelthandler i sammenhengende rekker med samme retning (kjøp/salg).
+
+    En rekke brytes når retningen snur eller det går mer enn max_gap_days kalenderdager
+    mellom to handler. Store investorer som begynner å selge gjør det gjerne over mange
+    dager/uker, og en rekke som fortsatt pågår er det mest interessante signalet.
+
+    Grupperer per isin, eller per (investor_id, isin) når tx har kolonnen investor_id.
+    Har tx holding_yesterday/holding_today/flag_exit_source, tas beholdning med.
+    """
+    keys = ["investor_id", "isin"] if (tx is not None and "investor_id" in tx.columns) else ["isin"]
+    cols = keys + ["rekke_nr", "retning", "start", "slutt", "handelsdager", "kalenderdager",
+                   "antall", "belop_mnok", "snitt_kurs", "forste_kurs", "pagar"]
+    if tx is None or tx.empty:
+        return pd.DataFrame(columns=cols)
+
+    extra = [c for c in ("holding_yesterday", "holding_today", "flag_exit_source") if c in tx.columns]
+    d = tx[keys + ["dato", "antall", "kurs", "belop"] + extra].copy()
+    d["dato"] = pd.to_datetime(d["dato"].astype(str).str[:10])
+    d = d.sort_values(keys + ["dato"]).reset_index(drop=True)
+    d["sign"] = (d["antall"] > 0).astype(int) * 2 - 1
+    grp = d.groupby(keys, sort=False)
+    prev_sign = grp["sign"].shift()
+    gap = grp["dato"].diff().dt.days
+    ny = prev_sign.isna() | (d["sign"] != prev_sign) | (gap > max_gap_days)
+    d["rekke_nr"] = ny.astype(int).groupby([d[k] for k in keys]).cumsum().astype(int)
+
+    aggs = dict(
+        sign=("sign", "first"),
+        start=("dato", "min"),
+        slutt=("dato", "max"),
+        handelsdager=("dato", "nunique"),
+        antall=("antall", "sum"),
+        belop=("belop", "sum"),
+        forste_kurs=("kurs", "first"),
+    )
+    if "holding_yesterday" in extra:
+        aggs["beholdning_start"] = ("holding_yesterday", "first")
+    if "holding_today" in extra:
+        aggs["beholdning_na"] = ("holding_today", "last")
+    if "flag_exit_source" in extra:
+        aggs["ut_av_topp20"] = ("flag_exit_source", "last")
+    runs = d.groupby(keys + ["rekke_nr"], sort=False).agg(**aggs).reset_index()
+    runs["retning"] = runs["sign"].map({1: "Kjøp", -1: "Salg"})
+    runs["kalenderdager"] = (runs["slutt"] - runs["start"]).dt.days + 1
+    runs["belop_mnok"] = runs["belop"] / 1_000_000
+    runs["snitt_kurs"] = (runs["belop"] / runs["antall"]).where(runs["antall"] != 0)
+    ref = pd.Timestamp(last_data_date) if last_data_date else d["dato"].max()
+    runs["pagar"] = (ref - runs["slutt"]).dt.days <= max_gap_days
+    runs["start"] = runs["start"].dt.date.astype(str)
+    runs["slutt"] = runs["slutt"].dt.date.astype(str)
+    out_cols = cols + [c for c in ("beholdning_start", "beholdning_na", "ut_av_topp20") if c in runs.columns]
+    return runs[out_cols]
+
+
+def summarize_latest_runs(runs: pd.DataFrame) -> pd.DataFrame:
+    """Siste rekke per aksje, til bruk som kolonner i hovedtabellen."""
+    if runs is None or runs.empty:
+        return pd.DataFrame(columns=["isin", "rekke_retning", "rekke_dager", "rekke_start",
+                                     "rekke_mnok", "rekke_pagar", "antall_rekker"])
+    last = runs.sort_values(["isin", "rekke_nr"]).groupby("isin").tail(1)
+    n = runs.groupby("isin").size().rename("antall_rekker")
+    out = last.rename(columns={
+        "retning": "rekke_retning", "handelsdager": "rekke_dager",
+        "start": "rekke_start", "belop_mnok": "rekke_mnok", "pagar": "rekke_pagar",
+    })[["isin", "rekke_retning", "rekke_dager", "rekke_start", "rekke_mnok", "rekke_pagar"]]
+    return out.merge(n, on="isin", how="left")
+
+
+def get_last_data_date(conn) -> dt.date | None:
+    try:
+        r = conn.execute("SELECT MAX(date_today) FROM position_change").fetchone()
+        return _normalize_date(r[0]) if r and r[0] else None
+    except sqlite3.DatabaseError:
+        return None
+
+
+_SCAN_CACHE: dict[tuple, tuple[float, pd.DataFrame]] = {}
+_SCAN_CACHE_TTL_SECONDS = 15 * 60
+
+
+def scan_trade_runs(conn, date_from: dt.date, date_to: dt.date, max_gap_days: int = 7) -> pd.DataFrame:
+    """Handelsrekker for alle investorer i topp-20-listene i perioden.
+
+    Én spørring over perioden, rekkene beregnes i pandas. Resultatet caches i 15 minutter
+    per (periode, opphold, databasefil-endringstid).
+    """
+    try:
+        db_mtime = os.path.getmtime(HANDLER_DB_PATH)
+    except OSError:
+        db_mtime = 0.0
+    key = (date_from.isoformat(), date_to.isoformat(), int(max_gap_days), db_mtime)
+    hit = _SCAN_CACHE.get(key)
+    if hit and (time.time() - hit[0]) < _SCAN_CACHE_TTL_SECONDS:
+        return hit[1].copy()
+
+    pc_cols = {r[1] for r in conn.execute("PRAGMA table_info(position_change)").fetchall()}
+    h_y = "pc.holding_yesterday" if "holding_yesterday" in pc_cols else "NULL"
+    h_t = "pc.holding_today" if "holding_today" in pc_cols else "NULL"
+    f_x = "pc.flag_exit_source" if "flag_exit_source" in pc_cols else "NULL"
+    sql = f"""
+    SELECT pc.investor_id, pc.isin, pc.date_today AS dato, pc.change_qty AS antall,
+           COALESCE(
+               NULLIF(pc.price_today,0),
+               NULLIF(pc.price_yesterday,0),
+               (
+                 SELECT MAX(p2.price_yesterday)
+                 FROM position_change p2
+                 WHERE p2.isin=pc.isin
+                   AND p2.date_today >= date(pc.date_today,'+1 day')
+                   AND p2.date_today <  date(pc.date_today,'+2 day')
+                   AND p2.price_yesterday>0
+               )
+           ) AS kurs,
+           {h_y} AS holding_yesterday, {h_t} AS holding_today, {f_x} AS flag_exit_source
+    FROM position_change pc
+    WHERE pc.date_today BETWEEN ? AND ?
+      AND COALESCE(pc.change_qty,0)<>0
+    """
+    tx = pd.read_sql_query(sql, conn, params=(date_from.isoformat(), date_to.isoformat()))
+    if tx.empty:
+        _SCAN_CACHE[key] = (time.time(), tx)
+        return tx
+    tx["kurs"] = pd.to_numeric(tx["kurs"], errors="coerce")
+    tx = tx[tx["kurs"] > 0].copy()
+    tx["antall"] = pd.to_numeric(tx["antall"], errors="coerce").fillna(0)
+    for c in ("holding_yesterday", "holding_today", "flag_exit_source"):
+        tx[c] = pd.to_numeric(tx[c], errors="coerce")
+    tx["belop"] = tx["antall"] * tx["kurs"]
+    tx["investor_id"] = tx["investor_id"].astype(str).str.strip()
+
+    runs = compute_trade_runs(tx, max_gap_days=max_gap_days, last_data_date=get_last_data_date(conn))
+    if runs.empty:
+        _SCAN_CACHE[key] = (time.time(), runs)
+        return runs
+
+    # Navn på aksje og investor, siste kurs per aksje
+    isins = runs["isin"].unique().tolist()
+    sec = pd.read_sql_query(
+        "SELECT isin, COALESCE(ticker,'') AS ticker, COALESCE(isin_name,'') AS navn FROM security", conn
+    )
+    runs = runs.merge(sec, on="isin", how="left")
+    inv_ids = runs["investor_id"].unique().tolist()
+    inv_rows = []
+    for i in range(0, len(inv_ids), 900):
+        chunk = inv_ids[i:i + 900]
+        ph = ",".join("?" * len(chunk))
+        inv_rows += conn.execute(
+            f"SELECT investor_id, investor_type, first_name, last_name FROM investor WHERE TRIM(investor_id) IN ({ph})",
+            chunk,
+        ).fetchall()
+    inv = pd.DataFrame(
+        [{
+            "investor_id": str(r["investor_id"]).strip(),
+            "investor": clean_name(r["first_name"] or "", r["last_name"] or "", str(r["investor_id"])),
+            "investor_type": r["investor_type"] or "",
+        } for r in inv_rows],
+        columns=["investor_id", "investor", "investor_type"],
+    ).drop_duplicates("investor_id")
+    runs = runs.merge(inv, on="investor_id", how="left")
+    runs["investor"] = runs["investor"].fillna(runs["investor_id"])
+
+    last_px = {}
+    for isin in isins:
+        r = conn.execute(
+            "SELECT last_price FROM security WHERE isin=? AND last_price>0", (isin,)
+        ).fetchone() or conn.execute(
+            "SELECT price_today FROM position_change WHERE isin=? AND price_today>0 "
+            "ORDER BY date_today DESC, price_today DESC LIMIT 1",
+            (isin,),
+        ).fetchone()
+        last_px[isin] = float(r[0]) if r else None
+    runs["siste_kurs"] = runs["isin"].map(last_px)
+
+    # Kursutvikling siden rekken startet og andel av beholdning som er omsatt i rekken
+    runs["kurs_endring_pct"] = (runs["siste_kurs"] / runs["forste_kurs"] - 1) * 100
+    if "beholdning_start" in runs.columns:
+        bs = runs["beholdning_start"].where(runs["beholdning_start"] > 0)
+        runs["andel_av_beholdning_pct"] = runs["antall"].abs() / bs * 100
+    runs["ut_av_topp20"] = runs.get("ut_av_topp20", pd.Series(0, index=runs.index)).fillna(0).astype(int) == 1
+
+    _SCAN_CACHE.clear()
+    _SCAN_CACHE[key] = (time.time(), runs)
+    return runs.copy()
+
+
+def summarize_runs_per_security(runs: pd.DataFrame) -> pd.DataFrame:
+    """Salgspress per aksje: pågående rekker fordelt på kjøp og salg."""
+    if runs is None or runs.empty:
+        return pd.DataFrame()
+    r = runs.copy()
+    r["salg"] = (r["retning"] == "Salg").astype(int)
+    r["kjop"] = (r["retning"] == "Kjøp").astype(int)
+    r["salg_mnok"] = r["belop_mnok"].where(r["retning"] == "Salg", 0)
+    r["kjop_mnok"] = r["belop_mnok"].where(r["retning"] == "Kjøp", 0)
+    g = r.groupby(["isin", "ticker", "navn"], dropna=False).agg(
+        eiere_salg=("salg", "sum"),
+        eiere_kjop=("kjop", "sum"),
+        salg_mnok=("salg_mnok", "sum"),
+        kjop_mnok=("kjop_mnok", "sum"),
+        netto_mnok=("belop_mnok", "sum"),
+        lengste_rekke=("handelsdager", "max"),
+        siste_kurs=("siste_kurs", "first"),
+    ).reset_index()
+    g["netto_eiere"] = g["eiere_kjop"] - g["eiere_salg"]
+    return g.sort_values("netto_mnok")
 
 
 # =========================================================
@@ -1218,7 +1811,7 @@ def fetch_handler_per_aksje(conn, isin: str, date_from: dt.date, date_to: dt.dat
     ),
     trades AS (
         SELECT pc.investor_id, pc.change_qty,
-               COALESCE(NULLIF(pc.price_yesterday,0), NULLIF(pc.price_today,0), p2.p) AS trade_price
+               COALESCE(NULLIF(pc.price_today,0), NULLIF(pc.price_yesterday,0), p2.p) AS trade_price
         FROM position_change pc
         LEFT JOIN prices p2 ON p2.isin=pc.isin AND p2.d=date(pc.date_today,'+1 day')
         WHERE pc.isin=? AND pc.date_today BETWEEN ? AND ?
@@ -1265,7 +1858,7 @@ def fetch_eier_oversikt_timeseries(conn, investor_id: str, date_from: dt.date, d
     ),
     trades AS (
         SELECT pc.date_today AS dato, pc.change_qty,
-               COALESCE(NULLIF(pc.price_yesterday,0), NULLIF(pc.price_today,0), p2.p) AS trade_price
+               COALESCE(NULLIF(pc.price_today,0), NULLIF(pc.price_yesterday,0), p2.p) AS trade_price
         FROM position_change pc
         LEFT JOIN prices p2 ON p2.isin=pc.isin AND p2.d=date(pc.date_today,'+1 day')
         WHERE pc.investor_id=? AND pc.date_today BETWEEN ? AND ?
@@ -1630,6 +2223,9 @@ def extract_owner_patterns(list_name: str, df: pd.DataFrame) -> list[str]:
         if eier_col is None:
             eier_col = df.columns[1] if df.shape[1] >= 2 else df.columns[0]
         patterns = df[eier_col].astype(str).str.strip().tolist()
+        if df.shape[1] == 1:
+            # Liste uten overskrift: første rad er lest som kolonnenavn
+            patterns.insert(0, str(eier_col))
 
     cleaned = []
     seen = set()
@@ -1731,6 +2327,7 @@ def fetch_best_viktige_summary(conn, investor_ids: list[str], date_from: dt.date
         SELECT pc.isin,
                pc.change_qty,
                pc.price_yesterday,
+               pc.price_today,
                date(pc.date_today,'+1 day') AS price_d
         FROM position_change pc
         JOIN temp_selected_investors t ON t.investor_id=pc.investor_id
@@ -1740,6 +2337,7 @@ def fetch_best_viktige_summary(conn, investor_ids: list[str], date_from: dt.date
         SELECT DISTINCT isin, price_d AS d
         FROM selected_trades
         WHERE COALESCE(price_yesterday,0) <= 0
+          AND COALESCE(price_today,0) <= 0
     ),
     prices AS (
         SELECT p.isin, date(p.date_today) AS d, MAX(p.price_yesterday) AS p
@@ -1751,7 +2349,7 @@ def fetch_best_viktige_summary(conn, investor_ids: list[str], date_from: dt.date
     trades AS (
         SELECT st.isin,
                st.change_qty,
-               COALESCE(NULLIF(st.price_yesterday,0), NULLIF(st.price_today,0), p2.p) AS trade_price
+               COALESCE(NULLIF(st.price_today,0), NULLIF(st.price_yesterday,0), p2.p) AS trade_price
         FROM selected_trades st
         LEFT JOIN prices p2 ON p2.isin=st.isin AND p2.d=st.price_d
     )
@@ -1805,7 +2403,7 @@ def fetch_best_viktige_trades(conn, investor_ids: list[str], date_from: dt.date,
                pc.isin,
                pc.investor_id,
                pc.change_qty,
-               COALESCE(NULLIF(pc.price_yesterday,0), NULLIF(pc.price_today,0), p2.p) AS trade_price
+               COALESCE(NULLIF(pc.price_today,0), NULLIF(pc.price_yesterday,0), p2.p) AS trade_price
         FROM position_change pc
         JOIN temp_selected_investors t ON t.investor_id=pc.investor_id
         LEFT JOIN prices p2 ON p2.isin=pc.isin AND p2.d=date(pc.date_today,'+1 day')
@@ -1861,6 +2459,7 @@ def fetch_best_viktige_trades_for_isin(
         SELECT pc.investor_id,
                pc.change_qty,
                pc.price_yesterday,
+               pc.price_today,
                date(pc.date_today,'+1 day') AS price_d
         FROM position_change pc
         JOIN temp_selected_investors t ON t.investor_id=pc.investor_id
@@ -1871,6 +2470,7 @@ def fetch_best_viktige_trades_for_isin(
         SELECT DISTINCT price_d AS d
         FROM selected_trades
         WHERE COALESCE(price_yesterday,0) <= 0
+          AND COALESCE(price_today,0) <= 0
     ),
     prices AS (
         SELECT date(p.date_today) AS d, MAX(p.price_yesterday) AS p
@@ -1883,7 +2483,7 @@ def fetch_best_viktige_trades_for_isin(
     trades AS (
         SELECT st.investor_id,
                st.change_qty,
-               COALESCE(NULLIF(st.price_yesterday,0), NULLIF(st.price_today,0), p2.p) AS trade_price
+               COALESCE(NULLIF(st.price_today,0), NULLIF(st.price_yesterday,0), p2.p) AS trade_price
         FROM selected_trades st
         LEFT JOIN prices p2 ON p2.d=st.price_d
     )

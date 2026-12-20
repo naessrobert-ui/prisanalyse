@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import math
+from functools import lru_cache
+from flask import current_app
 import os
 import json
 import time
@@ -15,7 +17,7 @@ from typing import Any, Dict, Optional, Tuple
 
 import pandas as pd
 import requests
-from flask import Blueprint, request, render_template, Response, jsonify, redirect
+from flask import Blueprint, request, render_template, Response, jsonify, redirect, url_for, send_from_directory
 from mapbox_vector_tile import decode as mvt_decode
 from metno_locationforecast import Place
 
@@ -49,7 +51,11 @@ from snow_increase import (
     hent_intervaller,
     hent_snødybde_frost,
     simuler_snøprognose,
+    snøandel,
+    snødybde_spenn,
 )
+from scripts import sno_hoyde
+from scripts import gull_kurser
 
 # Legg snow_increase.py i scripts/-mappen (eller samme mappe som ver_routes.py)
 
@@ -151,9 +157,36 @@ _STATS_CACHE: Dict[tuple, _CacheEntry] = {}
 
 
 # =========================
+# GULL – smeltekalkulator (blirdetfint.no/gull)
+# =========================
+# Midlertidig: én statisk side som henter gullpris og USD/NOK i nettleseren.
+# Den har noindex og havner derfor ikke i sitemap eller søk.
+_GULL_DIR = Path(__file__).resolve().parent.parent / "static" / "gull"
+
+
+@ver.get("/gull")
+def gull_smelteverdi():
+    resp = send_from_directory(_GULL_DIR, "index.html", max_age=300)
+    resp.headers["X-Robots-Tag"] = "noindex"
+    return resp
+
+
+@ver.get("/api/gull-kurser")
+def gull_kurser_api():
+    """Gullpris (USD/oz) og USD/NOK, hentet og mellomlagret på serveren."""
+    kurser = gull_kurser.hent_kurser()
+    status = 200 if (kurser["gull"] or kurser["valuta"]) else 503
+    resp = jsonify(kurser)
+    resp.status_code = status
+    resp.headers["Cache-Control"] = "public, max-age=60"
+    return resp
+
+
+# =========================
 # HUB / MENY
 # =========================
 @ver.route("/")
+@ver.route("/oversikt")
 def ver_hub() -> str:
     return """<!DOCTYPE html>
 <html lang="no">
@@ -374,13 +407,23 @@ body{background:#0a0f1e;color:#e2e8f0;font-family:system-ui,-apple-system,sans-s
         <div class="kort-lenke">Åpne</div>
       </a>
 
+      <a class="kort" href="/ver/normaler">
+        <div class="kort-topp">
+          <div class="kort-ikon">🗺️</div>
+          <span class="kort-badge b-lilla">Nytt</span>
+        </div>
+        <div class="kort-tittel">Værnormaler på kart</div>
+        <div class="kort-tekst">Årsnedbør, nedbørdager, vind og månedsnormaler for temperatur – rundt 900 stasjoner. Zoom inn for rangering, eller filtrer til kun byer.</div>
+        <div class="kort-lenke">Åpne</div>
+      </a>
+
       <a class="kort" href="/ver/min-temp">
         <div class="kort-topp">
           <div class="kort-ikon">🌡️</div>
           <span class="kort-badge b-rød">Temp</span>
         </div>
-        <div class="kort-tittel">Min temperatur siste døgn</div>
-        <div class="kort-tekst">Velg fylke og se nyeste døgn-minimum (P1D) per stasjon. Perfekt for å finne frostpunkter.</div>
+        <div class="kort-tittel">Temperatur i Norge</div>
+        <div class="kort-tekst">Sammenlign gjennomsnitt, minimum og maksimum for målinger og varsler.</div>
         <div class="kort-lenke">Åpne</div>
       </a>
 
@@ -412,6 +455,20 @@ body{background:#0a0f1e;color:#e2e8f0;font-family:system-ui,-apple-system,sans-s
         <div class="kort-tittel">Aktivitetsvarsel for alle steder</div>
         <div class="kort-tekst">Velg nærmeste punkt eller søk sted. Få detaljert 24t-varsel, kvalitetsvurdering og vinduer for fint vær de neste dagene.</div>
         <div class="kort-lenke">Åpne</div>
+      </a>
+
+      <a class="kort" href="/ver/varsel/bergen">
+        <div class="kort-topp"><div class="kort-ikon">☂️</div><span class="kort-badge b-blå">Ny</span></div>
+        <div class="kort-tittel">Været i Bergen</div>
+        <div class="kort-tekst">Regner det de neste to timene? Radar, resten av dagen, i natt og åtte dager fremover, med Yr og Google side om side.</div>
+        <div class="kort-lenke">Åpne værsiden</div>
+      </a>
+
+      <a class="kort" href="/ver/sammenlign">
+        <div class="kort-topp"><div class="kort-ikon">🌦️</div><span class="kort-badge b-blå">Nytt</span></div>
+        <div class="kort-tittel">Yr og Google – enige om været?</div>
+        <div class="kort-tekst">Sammenlign temperatur, nedbør, vind og vindkast time for time for Bergen og Kvamskogen.</div>
+        <div class="kort-lenke">Sammenlign varsler</div>
       </a>
 
     </div>
@@ -476,19 +533,19 @@ body{background:#0a0f1e;color:#e2e8f0;font-family:system-ui,-apple-system,sans-s
 # =========================
 
 def _vær_type(temp: float, nedbør: float) -> dict:
-    """Enkel klassifisering basert på temp og nedbør."""
+    """Klassifisering basert på temp og nedbør, samme snø/regn-grense som snømodellen."""
     if nedbør < 0.1:
         return {"icon": "☀️", "label": "Oppholdsvær"} if temp > 2 else {"icon": "❄️", "label": "Tørt og kaldt"}
-    if temp <= -1.0:
+    andel = snøandel(temp)
+    if andel >= 0.9:
         if nedbør >= 3.0:
             return {"icon": "🌨️", "label": "Kraftig snø"}
         return {"icon": "❄️", "label": "Snø"}
-    if temp <= 1.5:
-        return {"icon": "🌨️", "label": "Sludd/snø"}
+    if andel > 0:
+        return {"icon": "🌨️", "label": "Sludd"}
     if nedbør >= 5.0:
         return {"icon": "🌧️", "label": "Kraftig regn"}
     return {"icon": "🌧️", "label": "Regn"}
-
 
 
 def _is_missing_value(value: Any) -> bool:
@@ -600,8 +657,19 @@ def _hent_prognose_data(
     lon: Optional[float] = None,
     moh: Optional[float] = None,
     frost_id: Optional[str] = None,
+    hoyde: Optional[float] = None,
+    startdybde_cm: Optional[float] = None,
+    lang: bool = True,
 ) -> dict[str, Any]:
-    """Henter og beregner snøprognose. Returnerer dict klar for JSON."""
+    """Henter og beregner snøprognose. Returnerer dict klar for JSON.
+
+    hoyde: høyden prognosen skal gjelde for (f.eks. 800 for Såta). Temperaturen
+        fra Yr korrigeres av MET, WeatherNext kalibreres mot Yr, nedbøren skaleres
+        med `sno_hoyde.nedbør_faktor`, og startdybden hentes fra seNorge når
+        høyden avviker fra stasjonen.
+    startdybde_cm: overstyrer startdybden (f.eks. egen måling i løypa).
+    lang: forleng med WeatherNext (ca. 15 døgn) der det finnes.
+    """
     config = STASJONER.get(stasjon_navn)
     if not config:
         if lat is None or lon is None or not frost_id:
@@ -624,17 +692,69 @@ def _hent_prognose_data(
     auth = _env_auth()
     session = requests.Session()
 
-    # 1) Observert snødybde
-    snødybde_cm = hent_snødybde_frost(config["frost_id"], session=session, auth=auth)
-    if snødybde_cm is None:
-        snødybde_cm = 0.0
+    place = config["place"]
+    stasjon_moh = place.coordinates.get("altitude")
+    p_lat, p_lon = place.coordinates["latitude"], place.coordinates["longitude"]
+    if hoyde is not None and hoyde <= 0:
+        hoyde = None
+    mål_moh = hoyde if hoyde is not None else stasjon_moh
+    yr_place = Place(place.name, p_lat, p_lon, int(round(hoyde))) if hoyde is not None else place
 
-    # 2) YR-varsel
-    intervaller = hent_intervaller(config["place"])
+    # 1) Startdybde: egen verdi, seNorge i ønsket høyde, eller stasjonsmålingen
+    stasjon_cm = hent_snødybde_frost(config["frost_id"], session=session, auth=auth)
+    start_info: dict[str, Any] = {"stasjon_cm": stasjon_cm, "stasjon_moh": stasjon_moh}
+    snødybde_cm: Optional[float] = None
+    if startdybde_cm is not None and startdybde_cm >= 0:
+        snødybde_cm = float(startdybde_cm)
+        start_info.update(kilde="egen verdi", tekst=f"Egen startdybde {snødybde_cm:g} cm")
+    elif hoyde is not None and (stasjon_moh is None or abs(hoyde - stasjon_moh) > sno_hoyde.HØYDE_TOLERANSE_M):
+        sn = sno_hoyde.senorge_snødybde(p_lat, p_lon, hoyde)
+        if sn is not None:
+            snødybde_cm = float(sn["sd_cm"])
+            start_info.update(kilde="seNorge", senorge=sn,
+                              tekst=f"seNorge (NVE) i {round(hoyde)} moh: {snødybde_cm:g} cm")
+        else:
+            start_info["merknad"] = "seNorge svarte ikke, bruker stasjonsmålingen"
+    if snødybde_cm is None:
+        snødybde_cm = float(stasjon_cm) if stasjon_cm is not None else 0.0
+        hvor = f" ({round(stasjon_moh)} moh)" if stasjon_moh else ""
+        start_info.update(kilde="Frost", tekst=(
+            f"Målt på {config['frost_id']}{hvor}: {snødybde_cm:g} cm" if stasjon_cm is not None
+            else f"Ingen måling fra {config['frost_id']}, starter på 0 cm"))
+
+    # 2) YR-varsel i ønsket høyde (MET korrigerer temperaturen), nedbør skalert
+    faktor = sno_hoyde.nedbør_faktor(hoyde, stasjon_moh) if hoyde is not None else 1.0
+    intervaller = hent_intervaller(yr_place)
+    for iv in intervaller:
+        iv["start"], iv["slutt"] = sno_hoyde._utc(iv["start"]), sno_hoyde._utc(iv["slutt"])
+        iv["kilde"] = "yr"
+        for felt in ("nedbør_mm", "nedbør_min_mm", "nedbør_maks_mm"):
+            if iv.get(felt) is not None:
+                iv[felt] = iv[felt] * faktor
     raw_interval_lookup = _build_raw_interval_lookup(intervaller)
+
+    # 2b) Forleng med WeatherNext etter at Yr slutter
+    wn_info: dict[str, Any] = {"brukt": False}
+    if lang and intervaller:
+        wn = _weathernext_for(p_lat, p_lon)
+        if wn:
+            avvik = sno_hoyde.temperatur_avvik(intervaller, wn.get("timer") or [])
+            if avvik is None:
+                wn_info["merknad"] = "For få felles timer med Yr til å kalibrere WeatherNext"
+            else:
+                ekstra = sno_hoyde.weathernext_intervaller(
+                    wn.get("timer") or [], intervaller[-1]["slutt"],
+                    temp_avvik=avvik, nedbør_skala=faktor)
+                intervaller.extend(ekstra)
+                wn_info = {"brukt": bool(ekstra), "temp_avvik_c": round(avvik, 1),
+                           "init": wn.get("init_lang"), "intervaller": len(ekstra)}
 
     # 3) Simuler
     df = simuler_snøprognose(intervaller, snødybde_cm).copy()
+    lav, høy = snødybde_spenn(intervaller, snødybde_cm)
+    if len(lav) == len(df):
+        df["snødybde_lav_cm"] = [min(a, b) for a, b in zip(lav, høy)]
+        df["snødybde_høy_cm"] = [max(a, b) for a, b in zip(lav, høy)]
 
     # 3b) Berik dataframe med vindkast og vindretning fra rå YR-intervaller
     if "vind_kast_ms" not in df.columns:
@@ -696,6 +816,9 @@ def _hent_prognose_data(
             "wind_direction_deg", "wind_direction", "direction_deg",
         ))
         intervall_data.append({
+            "kilde":        rad.get("kilde", "yr"),
+            "snødybde_lav_cm": rad.get("snødybde_lav_cm"),
+            "snødybde_høy_cm": rad.get("snødybde_høy_cm"),
             "start":        rad["start"].isoformat() if hasattr(rad["start"], "isoformat") else str(rad["start"]),
             "slutt":        rad["slutt"].isoformat() if hasattr(rad["slutt"], "isoformat") else str(rad["slutt"]),
             "timer":        rad["timer"],
@@ -718,7 +841,7 @@ def _hent_prognose_data(
 
     # 5) Daglig sammendrag
     df2 = df.copy()
-    df2["dato"] = pd.to_datetime(df2["start"]).dt.date
+    df2["dato"] = pd.to_datetime(df2["start"], utc=True).dt.tz_convert("Europe/Oslo").dt.date
     daglig = (
         df2.groupby("dato")
         .agg(
@@ -738,17 +861,22 @@ def _hent_prognose_data(
     daglig_data = []
     for dato, rad in daglig.iterrows():
         dag_df = df2[df2["dato"] == dato]
-        snø_timer = ((dag_df["temperatur_c"] <= 1.5) & (dag_df["nedbør_mm"] > 0.1)).sum()
-        regn_timer = ((dag_df["temperatur_c"] > 1.5) & (dag_df["nedbør_mm"] > 0.1)).sum()
-        if snø_timer > regn_timer and snø_timer > 0:
+        # Nedbørsvektet: hvor mye av døgnets nedbør faller som snø vs regn
+        andel = dag_df["temperatur_c"].map(snøandel)
+        snø_nedbør = float((dag_df["nedbør_mm"] * andel).sum())
+        regn_nedbør = float((dag_df["nedbør_mm"] * (1 - andel)).sum())
+        if snø_nedbør + regn_nedbør >= 0.1 and snø_nedbør >= 2 * regn_nedbør:
             vær = {"icon": "❄️", "label": "Snø"}
-        elif regn_timer > 0:
+        elif snø_nedbør + regn_nedbør >= 0.1 and regn_nedbør >= 2 * snø_nedbør:
             vær = {"icon": "🌧️", "label": "Regn"}
+        elif snø_nedbør + regn_nedbør >= 0.1:
+            vær = {"icon": "🌨️", "label": "Sludd"}
         else:
             vær = {"icon": "☀️", "label": "Oppholdsvær"} if rad["maks_temp_c"] > 0 else {"icon": "❄️", "label": "Kaldt"}
 
         daglig_data.append({
             "dato":              str(dato),
+            "kilde":             "weathernext" if (dag_df["kilde"] == "weathernext").mean() > 0.5 else "yr",
             "min_temp_c":        rad["min_temp_c"],
             "maks_temp_c":       rad["maks_temp_c"],
             "total_nedbør_mm":   rad["total_nedbør_mm"],
@@ -798,18 +926,51 @@ def _hent_prognose_data(
         "maks_temp_c":       round(float(df_48["temperatur_c"].max()), 1),
     }
 
-    place = config["place"]
     return {
+        "modell": {
+            "høyde_moh":      round(mål_moh) if mål_moh is not None else None,
+            "stasjon_moh":    stasjon_moh,
+            "nedbør_faktor":  round(faktor, 2),
+            "startdybde":     start_info,
+            "weathernext":    wn_info,
+            "slutt":          df["slutt"].iloc[-1].isoformat() if not df.empty else None,
+        },
         "stasjon":     stasjon_navn,
         "lat":         place.coordinates["latitude"],
         "lon":         place.coordinates["longitude"],
-        "moh":         place.coordinates["altitude"],
+        "moh":         place.coordinates.get("altitude"),
         "frost_id":    config["frost_id"],
         "hentet":      datetime.now().isoformat(timespec="seconds"),
         "sammendrag":  sammendrag,
         "intervaller": intervall_data,
         "daglig":      daglig_data,
     }
+
+
+def _weathernext_for(lat: float, lon: float) -> Optional[dict[str, Any]]:
+    """Lagret WeatherNext-varsel for et fast sted innen 10 km, eller None."""
+    try:
+        from scripts import weathernext
+        from scripts.weather_comparison import PLACES as _WN_STEDER
+        from scripts.vaer_varsel import WEATHERNEXT_MAX_AGE, WEATHERNEXT_PLACES
+    except Exception:
+        return None
+    for sted in WEATHERNEXT_PLACES:
+        p = _WN_STEDER.get(sted)
+        if not p:
+            continue
+        km = math.hypot((p["lat"] - lat) * 111.2, (p["lon"] - lon) * 111.2 * math.cos(math.radians(lat)))
+        if km > 10:
+            continue
+        try:
+            varsel = weathernext.les_siste(sted)
+        except Exception:
+            return None
+        hentet = sno_hoyde._utc((varsel or {}).get("hentet"))
+        if not varsel or hentet is None or datetime.now(timezone.utc) - hentet > WEATHERNEXT_MAX_AGE:
+            return None
+        return varsel
+    return None
 
 
 def _finn_snøstasjoner(query: str = "", limit: int = 30) -> list[dict[str, Any]]:
@@ -872,6 +1033,24 @@ def api_snostasjoner():
     return jsonify({"items": _finn_snøstasjoner(query=q, limit=limit)})
 
 
+def _json_safe(obj: Any) -> Any:
+    """Gjør pandas/numpy-verdier JSON-gyldige: NaN/inf -> None, numpy -> Python."""
+    if isinstance(obj, dict):
+        return {k: _json_safe(v) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return [_json_safe(v) for v in obj]
+    if hasattr(obj, "item") and not isinstance(obj, (str, bytes)):
+        try:
+            obj = obj.item()  # numpy-skalar -> Python-skalar
+        except (ValueError, TypeError):
+            pass
+    if isinstance(obj, float) and not math.isfinite(obj):
+        return None
+    if obj is pd.NaT:
+        return None
+    return obj
+
+
 @ver.get("/api/snovarsel")
 def api_snovarsel():
     stasjon = request.args.get("stasjon", "Kvamskogen")
@@ -879,17 +1058,100 @@ def api_snovarsel():
     lon = request.args.get("lon", type=float)
     moh = request.args.get("moh", type=float)
     frost_id = request.args.get("frost_id")
+    hoyde = request.args.get("hoyde", type=float)
+    startdybde = request.args.get("startdybde", type=float)
+    lang = request.args.get("lang", "1") not in {"0", "false", "nei"}
     try:
-        data = _hent_prognose_data(stasjon, lat=lat, lon=lon, moh=moh, frost_id=frost_id)
-        return jsonify(data)
+        data = _hent_prognose_data(stasjon, lat=lat, lon=lon, moh=moh, frost_id=frost_id,
+                                   hoyde=hoyde, startdybde_cm=startdybde, lang=lang)
+        return jsonify(_json_safe(data))
     except Exception as e:
         traceback.print_exc()
         return jsonify({"error": str(e)}), 500
 
 
+_VISIT_KVAMSKOGEN_ORIGINER = {
+    "https://visitkvamskogen.no", "https://www.visitkvamskogen.no",
+    "https://visitkvamskogen.onrender.com", "http://localhost:5173",
+}
+_SNODYBDE_KVAM_TTL = 1800.0
+_snodybde_kvam_cache: dict[str, Any] = {}
+_snodybde_kvam_lock = threading.Lock()
+
+
+def _kort_snodybde_kvamskogen() -> dict[str, Any]:
+    data = _hent_prognose_data("Kvamskogen", lang=False)
+    if data.get("error"):
+        raise RuntimeError(data["error"])
+    modell = data.get("modell") or {}
+    start = modell.get("startdybde") or {}
+    sammendrag = data.get("sammendrag") or {}
+    saata = None
+    try:
+        sn = sno_hoyde.senorge_snødybde(data["lat"], data["lon"], 800)
+        if sn is not None:
+            saata = round(float(sn["sd_cm"]))
+    except Exception:
+        traceback.print_exc()
+    return {
+        "hentet": data.get("hentet"),
+        "moh": data.get("moh"),
+        "frost_id": data.get("frost_id"),
+        "malt_cm": start.get("stasjon_cm"),
+        "start_cm": sammendrag.get("start_snødybde_cm"),
+        "start_tekst": start.get("tekst"),
+        "neste_dogn_cm": sammendrag.get("snø_neste_døgn_cm"),
+        "saata_cm": saata,
+        "dager": [
+            {
+                "dato": d.get("dato"),
+                "snodybde_cm": d.get("snødybde_slutt_cm"),
+                "ny_sno_mm": d.get("total_ny_snø_mm"),
+                "smelting_mm": d.get("total_smelting_mm"),
+            }
+            for d in (data.get("daglig") or [])[:10]
+        ],
+    }
+
+
+@ver.get("/api/snodybde/kvamskogen")
+def api_snodybde_kvamskogen():
+    """Kort snødybde-oppsummering for snøkortet på visitkvamskogen.no/vaer.
+
+    Hele snøvarselet er tungt (Frost, Yr og simulering), så svaret caches en halvtime.
+    """
+    now_ts = time.time()
+    with _snodybde_kvam_lock:
+        treff = _snodybde_kvam_cache.get("svar")
+    if treff and now_ts < treff[0]:
+        response = jsonify(treff[1])
+    else:
+        try:
+            payload = _json_safe(_kort_snodybde_kvamskogen())
+            with _snodybde_kvam_lock:
+                _snodybde_kvam_cache["svar"] = (now_ts + _SNODYBDE_KVAM_TTL, payload)
+            response = jsonify(payload)
+        except Exception as e:
+            traceback.print_exc()
+            response = jsonify({"error": str(e)})
+            response.status_code = 502
+    origin = request.headers.get("Origin")
+    if origin in _VISIT_KVAMSKOGEN_ORIGINER:
+        response.headers["Access-Control-Allow-Origin"] = origin
+        response.headers.add("Vary", "Origin")
+    response.headers["Cache-Control"] = "public, max-age=600"
+    return response
+
+
 @ver.get("/varsel-kvamskogen")
 def varsel_kvamskogen():
-    return Response(_VARSEL_HTML, mimetype="text/html; charset=utf-8")
+    resp = Response(_VARSEL_HTML, mimetype="text/html; charset=utf-8")
+    # ?embed=1 vises i iframe på visitkvamskogen.no/snovarsel
+    resp.headers["Content-Security-Policy"] = (
+        "frame-ancestors 'self' https://visitkvamskogen.no https://www.visitkvamskogen.no "
+        "https://visitkvamskogen.onrender.com http://localhost:5173"
+    )
+    return resp
 
 
 # HTML for snøvarsel-siden (self-contained)
@@ -958,6 +1220,17 @@ body{background:var(--bg);color:var(--ink);font-family:var(--sans);line-height:1
 .dc .dd{font-size:11px;color:var(--muted);margin-top:4px}
 @keyframes spin{to{transform:rotate(360deg)}}
 .spinner{width:28px;height:28px;border:3px solid var(--border);border-top-color:var(--accent);border-radius:50%;animation:spin .7s linear infinite;margin:0 auto}
+.loc-bar input.kort{width:120px}
+.chips{display:flex;justify-content:center;gap:6px;flex-wrap:wrap;margin:2px 0 4px}
+.chip{background:var(--surface2);color:var(--muted);border:1px solid var(--border);border-radius:999px;padding:4px 11px;font-size:12px;cursor:pointer;font-family:var(--sans)}
+.chip.on{color:#0a0f1f;background:var(--accent);border-color:var(--accent);font-weight:700}
+.modell{font-size:12px;color:var(--muted);line-height:1.7}
+.modell b{color:var(--ink);font-weight:600}
+.src{display:inline-block;font-size:9px;font-weight:700;letter-spacing:.04em;color:var(--accent2);border:1px solid rgba(129,140,248,.4);border-radius:6px;padding:0 5px;margin-left:4px;vertical-align:middle}
+.dc.wn{opacity:.88;border:1px dashed rgba(129,140,248,.35)}
+body.embed .back{display:none}
+body.embed .page{padding-top:6px}
+body.embed .hero{padding-top:4px}
 @media(max-width:600px){.sg{grid-template-columns:repeat(2,1fr)}.dg{grid-template-columns:repeat(auto-fill,minmax(100px,1fr))}}
 </style>
 </head>
@@ -966,19 +1239,28 @@ body{background:var(--bg);color:var(--ink);font-family:var(--sans);line-height:1
   <a class="back" href="/ver/">← Tilbake</a>
   <div class="hero">
     <h1>❄️ Snøvarsel</h1>
-    <p class="sub">Prognose basert på YR-varsel + observert snødybde fra <a href="https://frost.met.no" target="_blank">Frost</a></p>
+    <p class="sub">Yr de første ca. 10 døgnene, deretter Google WeatherNext (ca. 15 døgn). Startdybde fra <a href="https://frost.met.no" target="_blank">Frost</a> eller <a href="https://www.senorge.no" target="_blank">seNorge</a> i valgt høyde.</p>
   </div>
   <div class="loc-bar">
     <input id="stasjon-query" placeholder="Søk sted / stasjonsnavn"/>
     <button onclick="loadStations()">Søk</button>
     <select id="stasjon-sel"></select>
+    <input id="hoyde" class="kort" type="number" min="0" max="2500" step="10" placeholder="Høyde (moh)"/>
+    <input id="startdybde" class="kort" type="number" min="0" max="1000" step="1" placeholder="Startdybde cm"/>
     <button onclick="load()">Hent prognose</button>
+  </div>
+  <div class="chips" id="chips">
+    <button class="chip" data-h="">Stasjonshøyde</button>
+    <button class="chip" data-h="700">700 moh</button>
+    <button class="chip" data-h="800">800 moh (Såta)</button>
+    <button class="chip" data-h="1000">1000 moh</button>
   </div>
   <div class="status" id="status"></div>
   <div id="cards" style="display:none">
     <div class="card" id="c-sum">
       <h2>📊 Sammendrag</h2>
       <div class="sg" id="sum-grid"></div>
+      <div class="modell" id="modell-info"></div>
     </div>
     <div class="card" id="c-snow">
       <h2>🏔 Snødybde-prognose</h2>
@@ -1036,11 +1318,18 @@ async function load(){
   const lat=opt.dataset.lat || '';
   const lon=opt.dataset.lon || '';
   const moh=opt.dataset.moh || '';
+  const hoyde=(document.getElementById('hoyde').value||'').trim();
+  const startdybde=(document.getElementById('startdybde').value||'').trim();
+  markChips();
+  try{const u=new URL(location.href);hoyde?u.searchParams.set('hoyde',hoyde):u.searchParams.delete('hoyde');history.replaceState(null,'',u);}catch(e){}
   statusEl.innerHTML='<div class="spinner"></div>';
   statusEl.className='status';
   cardsEl.style.display='none';
   try{
-    const qs=new URLSearchParams({stasjon:st,frost_id:frostId,lat,lon,moh}).toString();
+    const p={stasjon:st,frost_id:frostId,lat,lon,moh};
+    if(hoyde) p.hoyde=hoyde;
+    if(startdybde) p.startdybde=startdybde;
+    const qs=new URLSearchParams(p).toString();
     const r=await fetch('/ver/api/snovarsel?'+qs);
     const d=await r.json();
     if(d.error){throw new Error(d.error);}
@@ -1053,7 +1342,32 @@ async function load(){
   }
 }
 
-function render(d){renderSummary(d);renderSnowChart(d);renderTempChart(d);renderHourly(d);renderDaily(d);}
+const isWN=x=>x.kilde==='weathernext';
+function markChips(){
+  const h=(document.getElementById('hoyde').value||'').trim();
+  document.querySelectorAll('#chips .chip').forEach(c=>c.classList.toggle('on',c.dataset.h===h));
+}
+document.querySelectorAll('#chips .chip').forEach(c=>c.addEventListener('click',()=>{
+  document.getElementById('hoyde').value=c.dataset.h;load();
+}));
+function fmtDato(s){const d=new Date(s);return DAYS[d.getDay()]+' '+d.getDate()+'. '+MONTHS[d.getMonth()]}
+
+function renderModell(d){
+  const m=d.modell||{}; const st=m.startdybde||{}; const wn=m.weathernext||{};
+  const lines=[];
+  lines.push(`<b>Høyde:</b> ${m.høyde_moh!=null?m.høyde_moh+' moh':'stasjonens høyde'}`+
+    (m.stasjon_moh!=null && m.høyde_moh!==m.stasjon_moh?` (stasjonen står på ${Math.round(m.stasjon_moh)} moh)`:''));
+  lines.push(`<b>Startdybde:</b> ${st.tekst||'ukjent'}`+
+    (st.kilde!=='Frost' && st.stasjon_cm!=null?`. Stasjonen måler ${st.stasjon_cm} cm`:'')+
+    (st.senorge&&st.senorge.cm_pr_100m!=null?`. seNorge rundt punktet: ${st.senorge.cm_pr_100m>0?'+':''}${st.senorge.cm_pr_100m} cm per 100 m`:'')+
+    (st.merknad?`. ${st.merknad}`:''));
+  if(m.nedbør_faktor && m.nedbør_faktor!==1) lines.push(`<b>Nedbør:</b> skalert ×${m.nedbør_faktor} for høyden (tommelfingerregel 5 % per 100 m)`);
+  if(wn.brukt) lines.push(`<b>Etter Yr:</b> WeatherNext til ${fmtDato(m.slutt)}, temperatur justert ${wn.temp_avvik_c>0?'+':''}${wn.temp_avvik_c} °C mot Yr i samme høyde. Stiplet = WeatherNext, skyggelagt = spenn lite/mye nedbør.`);
+  else if(wn.merknad) lines.push(`<b>Etter Yr:</b> ${wn.merknad}`);
+  document.getElementById('modell-info').innerHTML=lines.join('<br>');
+}
+
+function render(d){renderSummary(d);renderModell(d);renderSnowChart(d);renderTempChart(d);renderHourly(d);renderDaily(d);}
 
 function renderSummary(d){
   const s=d.sammendrag;
@@ -1067,7 +1381,7 @@ function renderSummary(d){
     <div class="sb ${cls(s.endring_neste_døgn_cm)}"><div class="v">${fmtDelta(s.endring_neste_døgn_cm)} cm</div><div class="l">Endring neste døgn</div><div class="m">Snødybde: ${s.snø_neste_døgn_cm} cm</div></div>
     <div class="sb snow"><div class="v">${s.start_snødybde_cm}</div><div class="l">Snødybde nå (cm)</div></div>
     <div class="sb ${endring>=0?'pos':'neg'}"><div class="v">${endring>=0?'+':''}${endring}</div><div class="l">Endring (cm)</div></div>
-    <div class="sb snow"><div class="v">${s.slutt_snødybde_cm.toFixed(1)}</div><div class="l">Prognose slutt (cm)</div></div>
+    <div class="sb snow"><div class="v">${s.slutt_snødybde_cm.toFixed(1)}</div><div class="l">Prognose slutt (cm)</div><div class="m">${d.modell&&d.modell.slutt?fmtDato(d.modell.slutt):''}</div></div>
     <div class="sb rain"><div class="v">${s.total_nedbør_mm}</div><div class="l">Nedbør 48t (mm)</div></div>
     <div class="sb snow"><div class="v">${s.total_ny_snø_cm.toFixed(1)}</div><div class="l">Ny snø 48t (cm)</div></div>
     <div class="sb warm"><div class="v">${s.maks_temp_c}°</div><div class="l">Maks temp</div></div>
@@ -1080,14 +1394,26 @@ function renderSnowChart(d){
   const iv=d.intervaller;
   const ctx=document.getElementById('chart-snow').getContext('2d');
   if(snowChart) snowChart.destroy();
+  const dash={borderDash:(c)=>isWN(iv[c.p1DataIndex])?[6,4]:undefined};
+  // Venstre akse skaleres etter snødybden (ikke spennet), og nullpunktet
+  // legges i samme høyde på begge aksene.
+  const niceCeil=v=>{if(v<=0)return 1;const st=Math.pow(10,Math.floor(Math.log10(v)));return Math.ceil(v/st*2)/2*st;};
+  const sd=iv.map(x=>x.snødybde_cm||0), net=iv.map(x=>x.netto_mm||0);
+  const maxSd=Math.max(0,...sd);
+  const yTop=niceCeil(Math.max(maxSd*1.4,maxSd+5,5));
+  const nPos=Math.max(0,...net), nNeg=Math.max(0,...net.map(v=>-v));
+  const r=nPos>0?Math.min(nNeg/nPos,1):(nNeg>0?1:0);
+  const y1Top=niceCeil(Math.max(nPos,r>0?nNeg/r:0,1)*1.1);
   snowChart=new Chart(ctx,{type:'line',data:{labels:iv.map(x=>fmtDH(x.start)),datasets:[
-    {label:'Snødybde (cm)',data:iv.map(x=>x.snødybde_cm),borderColor:'#a5d8ff',backgroundColor:'rgba(165,216,255,.1)',fill:true,tension:.3,borderWidth:2.5,pointRadius:0,pointHoverRadius:4,yAxisID:'y'},
-    {label:'Netto snø/smelting (mm)',data:iv.map(x=>x.netto_mm),type:'bar',backgroundColor:iv.map(x=>x.netto_mm>=0?'rgba(116,192,252,.55)':'rgba(255,107,107,.45)'),borderRadius:2,yAxisID:'y1'}
+    {label:'Spenn høy',data:iv.map(x=>x.snødybde_høy_cm),borderColor:'transparent',backgroundColor:'rgba(165,216,255,.08)',fill:'+1',pointRadius:0,tension:.3,yAxisID:'y',order:2},
+    {label:'Spenn lav',data:iv.map(x=>x.snødybde_lav_cm),borderColor:'transparent',backgroundColor:'transparent',fill:false,pointRadius:0,tension:.3,yAxisID:'y',order:2},
+    {label:'Snødybde (cm)',data:sd,borderColor:'#e0f2ff',backgroundColor:'rgba(165,216,255,.18)',fill:{target:{value:0}},tension:.3,borderWidth:3,pointRadius:0,pointHoverRadius:5,yAxisID:'y',segment:dash,order:0},
+    {label:'Netto snø/smelting (mm)',data:net,type:'bar',backgroundColor:net.map(v=>v>=0?'rgba(116,192,252,.35)':'rgba(255,107,107,.4)'),borderRadius:2,yAxisID:'y1',order:3}
   ]},options:{responsive:true,maintainAspectRatio:false,interaction:{mode:'index',intersect:false},
-    plugins:{legend:{labels:{color:'#7b8db5',font:{family:'Outfit',size:11}}},tooltip:{backgroundColor:'rgba(15,23,48,.92)',titleFont:{family:'Outfit'},bodyFont:{family:'Outfit'}}},
+    plugins:{legend:{labels:{color:'#7b8db5',font:{family:'Outfit',size:11},filter:(it)=>!String(it.text).startsWith('Spenn')}},tooltip:{backgroundColor:'rgba(15,23,48,.92)',titleFont:{family:'Outfit'},bodyFont:{family:'Outfit'}}},
     scales:{x:{ticks:{color:'#7b8db5',font:{size:9,family:'Outfit'},maxRotation:45,autoSkip:true,maxTicksLimit:18},grid:{color:'rgba(100,130,200,.08)'}},
-      y:{position:'left',title:{display:true,text:'Snødybde (cm)',color:'#a5d8ff',font:{family:'Outfit',size:11}},ticks:{color:'#a5d8ff',font:{size:10,family:'Outfit'}},grid:{color:'rgba(100,130,200,.06)'}},
-      y1:{position:'right',title:{display:true,text:'Netto mm',color:'#7b8db5',font:{family:'Outfit',size:11}},ticks:{color:'#7b8db5',font:{size:10,family:'Outfit'}},grid:{drawOnChartArea:false}}}}});
+      y:{position:'left',min:-yTop*r,max:yTop,title:{display:true,text:'Snødybde (cm)',color:'#a5d8ff',font:{family:'Outfit',size:11}},ticks:{color:'#a5d8ff',font:{size:10,family:'Outfit'},callback:v=>v<0?'':v},grid:{color:(c)=>c.tick&&c.tick.value===0?'rgba(165,216,255,.25)':'rgba(100,130,200,.06)'}},
+      y1:{position:'right',min:-y1Top*r,max:y1Top,title:{display:true,text:'Netto mm',color:'#7b8db5',font:{family:'Outfit',size:11}},ticks:{color:'#7b8db5',font:{size:10,family:'Outfit'},callback:(v,i)=>(i===0&&r>0)?'':v},grid:{drawOnChartArea:false}}}}});
 }
 
 function renderTempChart(d){
@@ -1095,7 +1421,7 @@ function renderTempChart(d){
   const ctx=document.getElementById('chart-tw').getContext('2d');
   if(twChart) twChart.destroy();
   twChart=new Chart(ctx,{type:'line',data:{labels:iv.map(x=>fmtDH(x.start)),datasets:[
-    {label:'Temperatur (°C)',data:iv.map(x=>x.temperatur_c),borderColor:'#4dabf7',segment:{borderColor:(ctx)=>ctx.p0.parsed.y<=0&&ctx.p1.parsed.y<=0?'#4dabf7':'#ff6b6b'},backgroundColor:'transparent',tension:.3,borderWidth:2,pointRadius:0,pointHoverRadius:4,yAxisID:'y'},
+    {label:'Temperatur (°C)',data:iv.map(x=>x.temperatur_c),borderColor:'#4dabf7',segment:{borderColor:(ctx)=>ctx.p0.parsed.y<=0&&ctx.p1.parsed.y<=0?'#4dabf7':'#ff6b6b',borderDash:(ctx)=>isWN(iv[ctx.p1DataIndex])?[6,4]:undefined},backgroundColor:'transparent',tension:.3,borderWidth:2,pointRadius:0,pointHoverRadius:4,yAxisID:'y'},
     {label:'Nedbør (mm)',data:iv.map(x=>x.nedbør_mm),type:'bar',backgroundColor:iv.map(x=>x.temperatur_c<=0?'rgba(116,192,252,.55)':'rgba(255,107,107,.5)'),borderRadius:2,yAxisID:'y1'}
   ]},options:{responsive:true,maintainAspectRatio:false,interaction:{mode:'index',intersect:false},
     plugins:{legend:{labels:{color:'#7b8db5',font:{family:'Outfit',size:11}}},tooltip:{backgroundColor:'rgba(15,23,48,.92)',titleFont:{family:'Outfit'},bodyFont:{family:'Outfit'}}},
@@ -1134,8 +1460,8 @@ function renderDaily(d){
   for(const dag of d.daglig){
     const dt=new Date(dag.dato+'T12:00:00');
     const dayName=DAYS[dt.getDay()]+' '+dt.getDate()+'.'+MONTHS[dt.getMonth()];
-    html+=`<div class="dc">
-      <div class="dn">${dayName}</div>
+    html+=`<div class="dc${dag.kilde==='weathernext'?' wn':''}">
+      <div class="dn">${dayName}${dag.kilde==='weathernext'?'<span class="src" title="Google WeatherNext">WN</span>':''}</div>
       <div class="di">${dag.vær_ikon}</div>
       <div class="dt"><span class="hi">${dag.maks_temp_c>0?'+':''}${dag.maks_temp_c}°</span> / <span class="lo">${dag.min_temp_c}°</span></div>
       <div class="dp">${dag.total_nedbør_mm>0?'💧 '+dag.total_nedbør_mm+'mm':''}</div>
@@ -1146,7 +1472,20 @@ function renderDaily(d){
   document.getElementById('daily-grid').innerHTML=html;
 }
 
-// Last automatisk ved oppstart
+// Innebygd (iframe): skjul tilbake-lenken og meld høyden til foreldresiden
+(function(){
+  let embed=false;
+  try{embed=new URLSearchParams(location.search).get('embed')==='1' && window.parent!==window;}catch(e){}
+  if(!embed) return;
+  document.body.classList.add('embed');
+  document.querySelectorAll('a[href]').forEach(a=>{if(!a.target)a.target='_blank';});
+  const meld=()=>{try{window.parent.postMessage({type:'snovarsel-hoyde',h:document.documentElement.scrollHeight},'*');}catch(e){}};
+  try{new ResizeObserver(meld).observe(document.body);}catch(e){setInterval(meld,1000);}
+  window.addEventListener('load',meld);
+})();
+
+// Last automatisk ved oppstart (?hoyde=800 i adressen forhåndsvelger høyden)
+try{const h=new URLSearchParams(location.search).get('hoyde');if(h)document.getElementById('hoyde').value=h;}catch(e){}
 loadStations().then(()=>load());
 </script>
 </body>
@@ -1259,7 +1598,16 @@ def skiloyper_kvamskogen_stats():
     radius       = int(request.args.get("radius", 2))
     fresh_hours  = int(request.args.get("fresh_hours", 12))
     cache_seconds = int(request.args.get("cache_seconds", 60))
-    return jsonify(fetch_loyper_stats(z, radius, fresh_hours, cache_seconds))
+    response = jsonify(fetch_loyper_stats(z, radius, fresh_hours, cache_seconds))
+    # Visit Kvamskogen leser denne offentlige statistikken fra sitt eget domene.
+    origin = request.headers.get("Origin")
+    if origin in {
+        "https://visitkvamskogen.no", "https://www.visitkvamskogen.no",
+        "https://visitkvamskogen.onrender.com",
+    }:
+        response.headers["Access-Control-Allow-Origin"] = origin
+        response.headers.add("Vary", "Origin")
+    return response
 
 
 # =========================
@@ -1273,6 +1621,20 @@ def min_temp_index():
 @ver.get("/temp-sammenlign")
 def temp_sammenlign_index():
     return render_template("ver/temp_sammenlign_index.html")
+
+
+# =========================
+# KLIMANORMALER
+# =========================
+# Datafila er statisk og bygges av scripts/bygg_vaernormaler.py. Hele kartet
+# kjører i nettleseren på den ene JSON-en, så ruta gjør ingenting annet enn å
+# levere HTML-et.
+@ver.get("/normaler")
+def normaler_index():
+    return render_template(
+        "ver/normaler.html",
+        data_url=url_for("static", filename="data/vaernormaler.json"),
+    )
 
 
 @ver.get("/temp-sammenlign-kart")
@@ -1322,8 +1684,8 @@ def min_temp_map():
         top_n = 0
     html = build_min_temp_map_html(
         county=request.args.get("county") or "ALL",
-        temp=request.args.get("temp", "max"),
-        period=request.args.get("period", "next7d"),
+        temp=request.args.get("temp", "mean"),
+        period=request.args.get("period", "last"),
         date_str=request.args.get("date"),
         month_str=request.args.get("month"),
         year_str=request.args.get("year"),
@@ -1338,11 +1700,12 @@ def min_temp_map():
 # =========================
 @ver.route("/sno")
 def sno_index() -> str:
-    today_str = _date.today().isoformat()
+    today_str = datetime.now(OSLO).date().isoformat()
+    snow_tools = render_template("ver/sno_varsel.html", sites=_finn_snøstasjoner(limit=5000))
     default_bbox = "57.0,4.0,62.5,12.5"
     default_z = "5"; default_clat = "60.5"; default_clon = "8.5"
     return f"""<!doctype html>
-<html lang="no"><head><meta charset="utf-8"/><title>Snømengde i Norge</title>
+<html lang="no"><head><meta charset="utf-8"/><title>Snø i Norge</title>
 <meta name="viewport" content="width=device-width,initial-scale=1"/>
 <style>
 :root{{--bg:#f5f7fb;--card:#fff;--ink:#0f172a;--muted:#475569;--border:#e2e8f0;--shadow:0 18px 45px rgba(15,23,42,.10);--blue:#2563eb;--blue2:#1d4ed8;--pill:#eef2ff;}}
@@ -1372,12 +1735,13 @@ select,input[type="date"]{{padding:9px 10px;border-radius:12px;border:1px solid 
 #map-frame{{width:100%;height:80vh;border:none;border-radius:18px;background:#e5e7eb;box-shadow:var(--shadow);}}
 </style></head><body>
 <div class="page">
-  <div class="card">
+  {snow_tools}
+  <div class="card" id="measured" hidden>
     <div class="hdr">
-      <div><h1>Snømengde</h1><p class="sub">Standard er <b>siste oppdaterte snødybde</b>. Slå på <b>Endring</b> for "nå minus baseline".</p></div>
+      <div><p class="sub">Siste målte snødybde i cm. Velg en stasjon på kartet for å se snøvarslet der.</p></div>
       <div class="actions">
-        <div class="seg"><button type="button" id="tab-latest" class="active">Latest</button><button type="button" id="tab-day">Dato</button></div>
-        <button type="button" id="btn-reset" class="ghost">Reset utsnitt</button>
+        <div class="seg"><button type="button" id="tab-latest" class="active">Siste måling</button><button type="button" id="tab-day">Dato</button></div>
+        <button type="button" id="btn-reset" class="ghost">Vis hele regionen</button>
         <button type="button" id="btn-go" class="btn">Vis</button>
       </div>
     </div>
@@ -1385,14 +1749,14 @@ select,input[type="date"]{{padding:9px 10px;border-radius:12px;border:1px solid 
       <div class="field"><label>Region</label>
         <select id="region-select"><option value="south" selected>Sør</option><option value="mid">Midt</option><option value="north">Nord</option><option value="all">Hele landet</option></select>
       </div>
-      <div class="field"><label>Dato (kun Dato-modus)</label><input type="date" id="date-input" value="{today_str}" max="{today_str}"></div>
+      <div class="field"><label>Måledato</label><input type="date" id="date-input" value="{today_str}" max="{today_str}"></div>
       <div class="toggle"><div class="switch" id="change-switch" role="switch" aria-checked="false" tabindex="0"></div>
-        <div><div class="tlabel">Endring</div><div style="font-size:12px;color:var(--muted);font-weight:700;">Nå minus baseline</div></div>
+        <div><div class="tlabel">Endring</div><div style="font-size:12px;color:var(--muted);font-weight:700;">Forskjell fra tidligere måling</div></div>
       </div>
     </div>
     <div class="panel" id="change-panel">
       <div class="row">
-        <div class="field"><label>Baseline</label>
+        <div class="field"><label>Sammenlign med</label>
           <select id="since-select"><option value="døgn" selected>Siste døgn</option><option value="3døgn">Siste 3 døgn</option><option value="year">I år</option><option value="date">Valgt dato</option></select>
         </div>
         <div class="field" id="since-date-field" style="display:none;"><label>Siden dato</label><input type="date" id="since-date" value="{today_str}" max="{today_str}"></div>
@@ -1400,7 +1764,7 @@ select,input[type="date"]{{padding:9px 10px;border-radius:12px;border:1px solid 
       <p class="hint">Tips: Endring beregnes kun for stasjoner i nåværende utsnitt.</p>
     </div>
   </div>
-  <iframe id="map-frame" src="/ver/snomengde-kart?mode=latest&region=south&bbox={default_bbox}&z={default_z}&clat={default_clat}&clon={default_clon}" loading="lazy"></iframe>
+  <iframe title="Kart over målt snødybde" id="map-frame" hidden data-src="/ver/snomengde-kart?mode=latest&region=south&bbox={default_bbox}&z={default_z}&clat={default_clat}&clon={default_clon}" loading="lazy"></iframe>
 </div>
 <script>
 const STORE_KEY="snow_view_v2";
@@ -1460,7 +1824,89 @@ def snomengde_kart():
 # =========================
 @ver.route("/nedbor")
 def nedbor_index():
-    return Response(build_precip_county_map_html(county=None, mode="last24h", top_n=50, rank="max"), mimetype="text/html; charset=utf-8")
+    from precip_map import NORWAY_COUNTIES
+    return render_template("ver/nedbor.html", counties=NORWAY_COUNTIES,
+                           today=datetime.now(OSLO).date().isoformat())
+
+
+@ver.route("/nedbor-data")
+def nedbor_data():
+    from precip_map import NORWAY_COUNTIES
+    from scripts.precip_view import county_data
+    county = request.args.get("county")
+    mode = request.args.get("mode", "last24h")
+    if county not in NORWAY_COUNTIES or mode not in {"day","mtd","ytd","last24h","next24h","next48h","next7d"}:
+        return jsonify(error="Ugyldig valg"), 400
+    today = datetime.now(OSLO).date()
+    try:
+        day = _date.fromisoformat(request.args.get("date") or today.isoformat()) if mode in {"day","mtd","ytd"} else today
+        if day > today:
+            return jsonify(error="Velg en tidligere dato"), 400
+        return jsonify(county_data(county, mode, day, int(time.time() // 900)))
+    except ValueError:
+        return jsonify(error="Ugyldig dato eller måling"), 400
+    except (requests.RequestException, RuntimeError):
+        current_app.logger.exception("Nedbør for %s", county)
+        return jsonify(error="Kunne ikke hente nedbør"), 502
+
+
+@ver.route("/nedbor-kurve")
+def nedbor_kurve():
+    today = datetime.now(OSLO).date()
+    from precip_map import NORWAY_COUNTIES
+    st = load_station_db()
+    valid = st.county.str.casefold().isin([c.casefold() for c in NORWAY_COUNTIES])
+    requested = request.args.get("ids", "").split(",")[:6]
+    precip = st.has_precip.fillna(False)
+    if precip.any():
+        valid &= precip | st.baseId.isin(requested)
+    st = st.loc[valid].dropna(subset=["lat","lon","baseId","name"]).drop_duplicates("baseId")
+    catalog = [[str(s.baseId), str(s.name), str(s.county), float(s.lat), float(s.lon)]
+               for s in st.itertuples()]
+    return render_template("ver/solskinn_kurve.html", rain=True, catalog=catalog, today=today.isoformat(),
+                           start=today.replace(month=1, day=1).isoformat())
+
+
+@lru_cache(maxsize=64)
+def _rain_days(year, ids, slot):
+    from scripts.precip_view import observed
+    from precip_map import NORWAY_COUNTIES
+    st = load_station_db()
+    st = st[st.baseId.isin(ids) & st.county.str.casefold().isin([c.casefold() for c in NORWAY_COUNTIES])]
+    if st.empty:
+        return []
+    start, end = _date(year,1,1), _date(year+1,1,1)
+    obs = observed(st, start, end)
+    # Several road stations publish hourly totals only. Require 24 distinct
+    # hourly sums for each UTC day, with timestamps at the end of the hour.
+    missing = st if obs.empty else st[~st.baseId.isin(obs.baseId)]
+    if not missing.empty:
+        offset = pd.Timedelta(hours=1)
+        try:
+            hourly = observed(missing, pd.Timestamp(start, tz="UTC") + offset,
+                              pd.Timestamp(end, tz="UTC") + offset, hourly=True)
+        except (requests.RequestException, RuntimeError):
+            current_app.logger.exception("Mangler timesdata for nedbør")
+            hourly = pd.DataFrame()
+        if not hourly.empty:
+            hourly["period"] = (hourly.period - offset).dt.floor("D")
+            daily = hourly.groupby(["baseId", "period"]).value.agg(["sum", "size"]).reset_index()
+            daily = daily.loc[daily["size"] == 24].rename(columns={"sum": "value"})
+            obs = pd.concat([obs, daily[["baseId","period","value"]]], ignore_index=True)
+    if obs.empty:
+        return []
+    names = dict(zip(st.baseId, st.name))
+    return [{"id": sid, "name": str(names.get(sid, sid)),
+             "days": dict(zip(g.period.dt.strftime("%Y-%m-%d"), g.value.astype(float)))}
+            for sid, g in obs.groupby("baseId")]
+
+
+@ver.route("/nedbor-dogn/<int:year>")
+def nedbor_dogn(year):
+    ids = tuple(sorted(set(request.args.get("ids", "").split(","))))
+    if not 1 <= year <= datetime.now(OSLO).year or not 1 <= len(ids) <= 6:
+        return jsonify(error="Ugyldig periode eller utvalg"), 400
+    return jsonify(_rain_days(year, ids, int(time.time() // 1800)))
 
 
 @ver.route("/nedbor-kart")
@@ -1472,16 +1918,94 @@ def nedbor_kart() -> Response:
     return Response(build_precip_county_map_html(
         county=request.args.get("county") or None, mode=mode,
         date_str=request.args.get("date"), top_n=request.args.get("top", "50"), rank=rank,
-        timeout=20, batch_size=80, limit=1000, qualities="0,1,2,3,4", show_heatmap=True,
+        timeout=20, batch_size=80, limit=1000, qualities="0,1,2,3,4",
+        # Varmekartet viste tetthet av stasjoner, ikke nedbør. Kan slås på med ?heat=1.
+        show_heatmap=(request.args.get("heat", "") or "").strip().lower() in {"1", "true", "ja", "on"},
     ), mimetype="text/html; charset=utf-8")
 
 
 # =========================
 # SOLSKINN
 # =========================
+@lru_cache(maxsize=64)
+def _sun_reference(sid):
+    from sunshine_map import ELEMENT_SUN_DAILY, _env_auth, fetch_observations_interval
+
+    with requests.Session() as session:
+        df = fetch_observations_interval(
+            session, auth=_env_auth(), sources=[sid],
+            referencetime="1991-01-01/2021-01-01", elements=ELEMENT_SUN_DAILY,
+            timeout=20, batch_size=1, limit=10000,
+        )
+    if df.empty:
+        return {}
+    df = df.loc[df.value.between(0, 24) & df.referenceTime.dt.year.between(1991, 2020)].copy()
+    df["date"] = df.referenceTime.dt.strftime("%Y-%m-%d")
+    df = df.sort_values(["qualityCode", "sourceId"]).drop_duplicates("date")
+    summary = df.groupby(df.date.str[5:]).value.agg(["count", "mean"])
+    return {md: round(row["mean"], 5) for md, row in summary.iterrows() if row["count"] >= 20}
+
+
+@ver.route("/solskinn-normal/<sid>")
+def solskinn_normal(sid):
+    st = load_station_db()
+    if not ((st.baseId == sid) & (st.has_sun == True)).any():
+        return jsonify(error="Ukjent stasjon"), 404
+    try:
+        return jsonify(_sun_reference(sid))
+    except (requests.RequestException, RuntimeError):
+        current_app.logger.exception("Solhistorikk for %s", sid)
+        return jsonify(error="Kunne ikke hente historikk"), 502
+
+
+@ver.route("/solskinn-kurve")
+def solskinn_kurve():
+    today = datetime.now(OSLO).date()
+    return render_template("ver/solskinn_kurve.html", today=today.isoformat(),
+                           start=today.replace(month=1, day=1).isoformat())
+
+
+@lru_cache(maxsize=16)
+def _sun_daily(year, cache_slot):
+    from sunshine_map import ELEMENT_SUN_DAILY, _env_auth, fetch_observations_interval
+
+    stations = load_station_db()
+    stations = stations.loc[stations["has_sun"] == True].dropna(subset=["baseId"])
+    names = {str(row.baseId): str(row.name) if pd.notna(row.name) else str(row.baseId)
+             for row in stations.itertuples()}
+    with requests.Session() as session:
+        df = fetch_observations_interval(
+            session, auth=_env_auth(), sources=list(names),
+            referencetime=f"{year:04d}-01-01/{year + 1:04d}-01-01",
+            elements=ELEMENT_SUN_DAILY, timeout=15, batch_size=25, limit=10000,
+        )
+    if df.empty:
+        return []
+    df = df.loc[df["value"].between(0, 24) &
+                (df["referenceTime"].dt.year == year)].copy()
+    df["station"] = df["sourceId"].str.split(":").str[0]
+    df["date"] = df["referenceTime"].dt.strftime("%Y-%m-%d")
+    # One observation per site and day, even with parallel sensor series.
+    df = df.sort_values(["qualityCode", "sourceId"]).drop_duplicates(["station", "date"])
+    return [{"id": sid, "name": names.get(sid, sid),
+             "days": dict(zip(group["date"], group["value"].astype(float)))}
+            for sid, group in df.groupby("station")]
+
+
+@ver.route("/solskinn-dogn/<int:year>")
+def solskinn_dogn(year):
+    if not 1 <= year <= datetime.now(OSLO).year:
+        return jsonify(error="Ugyldig år"), 400
+    try:
+        return jsonify(_sun_daily(year, int(time.time() // 1800)))
+    except (requests.RequestException, RuntimeError):
+        current_app.logger.exception("Kunne ikke hente soltimer for %s", year)
+        return jsonify(error="Kunne ikke hente soltimer fra Frost."), 502
+
+
 @ver.route("/solskinn")
 def solskinn_index() -> str:
-    today_str = _date.today().isoformat()
+    today_str = datetime.now(OSLO).date().isoformat()
     return f"""<!doctype html>
 <html lang="no"><head><meta charset="utf-8"/><title>Solskinn i Norge</title>
 <meta name="viewport" content="width=device-width,initial-scale=1"/>
@@ -1493,33 +2017,40 @@ body{{margin:0;font-family:system-ui,sans-serif;background:#f5f7fb;}}
 .controls{{display:flex;flex-wrap:wrap;gap:10px;margin-top:10px;align-items:center;}}
 .controls input,.controls select{{padding:6px 10px;border-radius:10px;border:1px solid #d1d5db;}}
 .controls button{{padding:7px 14px;border-radius:999px;border:none;background:#2563eb;color:white;cursor:pointer;}}
-#map-frame{{width:100%;height:80vh;border:none;border-radius:16px;box-shadow:0 18px 45px rgba(15,23,42,.10);background:#e5e7eb;}}
+#map-frame{{width:100%;height:clamp(600px,76vh,880px);display:block;border:none;border-radius:16px;box-shadow:0 18px 45px rgba(15,23,42,.10);background:#e5e7eb;}}
+@media(max-width:800px){{.page{{margin:8px auto;padding:0 6px 12px}}.card{{padding:12px;margin-bottom:8px}}.card h1{{font-size:23px}}#map-frame{{height:clamp(730px,100svh,940px)}}}}
 </style></head><body>
 <div class="page">
   <div class="card">
-    <h1>Solskinn i Norge</h1>
-    <p style="margin:0;color:#475569;">Standard er rullerende siste 24 timer.</p>
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:10px">
+      <h1>Solskinn i Norge</h1>
+      <a href="solskinn-kurve" style="background:#fff1ca;color:#733e03;border-radius:12px;padding:10px 16px;text-decoration:none;font-weight:650">☀ Akkumulerte soltimer ↗</a>
+    </div>
+    <p style="margin:0;color:#475569;">Velg en stasjon i listen for å zoome inn på kartet.</p>
     <form id="controls-form" class="controls">
-      <label>Dato:</label><input type="date" id="date-input" value="{today_str}" max="{today_str}">
-      <label>Periode:</label>
-      <select id="mode-select"><option value="last24h" selected>Siste 24 timer</option><option value="day">Kalenderdøgn</option><option value="mtd">Hittil i måneden</option><option value="ytd">Hittil i året</option><option disabled>── Prognose (Yr) ──</option><option value="next24h">Neste 24 timer</option><option value="next48h">Neste 48 timer</option><option value="next7d">Neste 7 dager</option></select>
-      <button type="submit">Vis</button>
+      <label for="date-input">Dato:</label><input type="date" id="date-input" value="{today_str}" max="{today_str}">
+      <label for="mode-select">Periode:</label>
+      <select id="mode-select"><option value="last24h" selected>I går</option><option value="day">Kalenderdøgn</option><option value="mtd">Hittil i måneden</option><option value="ytd">Hittil i året</option><option disabled>── Prognose (Yr) ──</option><option value="next24h">Neste 24 timer</option><option value="next48h">Neste 48 timer</option><option value="next7d">Neste 7 dager</option></select>
+      <button type="submit">Oppdater</button><span role="status" id="status"></span>
     </form>
   </div>
-  <iframe id="map-frame" src="/ver/solskinn-kart?mode=last24h" loading="lazy"></iframe>
+  <iframe title="Solkart og rangering av stasjoner" id="map-frame" src="/ver/solskinn-kart?mode=last24h" loading="lazy"></iframe>
 </div>
 <script>
-const STORE_KEY="precip_view_v1";
+
 const frame=document.getElementById("map-frame");
 const dateInput=document.getElementById("date-input"),modeSelect=document.getElementById("mode-select");
-function readSaved(){{try{{const r=sessionStorage.getItem(STORE_KEY);return r?JSON.parse(r):null;}}catch(e){{return null;}}}}
-function buildUrl(){{const qs=new URLSearchParams();qs.set("mode",modeSelect.value||"last24h");qs.set("date",dateInput.value||"{today_str}");const s=readSaved();if(s){{if(s.bbox)qs.set("bbox",s.bbox);if(s.z)qs.set("z",s.z);if(s.clat)qs.set("clat",s.clat);if(s.clon)qs.set("clon",s.clon);}}return"/ver/solskinn-kart?"+qs.toString();}}
-function saveFU(){{try{{const u=new URL(frame.contentWindow.location.href);const b=u.searchParams.get("bbox");if(!b)return;sessionStorage.setItem(STORE_KEY,JSON.stringify({{bbox:b,z:u.searchParams.get("z")||"",clat:u.searchParams.get("clat")||"",clon:u.searchParams.get("clon")||""}}));}}catch(e){{}}}}
-frame.addEventListener("load",saveFU);
-document.getElementById("controls-form").addEventListener("submit",e=>{{e.preventDefault();showLoader();frame.src=buildUrl();}});
+function updateMap(){{
+  const qs=new URLSearchParams({{mode:modeSelect.value}});
+  if(!dateInput.hidden) qs.set("date",dateInput.value||"{today_str}");
+  document.getElementById("status").textContent="Henter soltimer …";
+  frame.src="/ver/solskinn-kart?"+qs.toString();
+}}
+frame.addEventListener("load",()=>{{document.getElementById("status").textContent="";}});
+document.getElementById("controls-form").addEventListener("submit",e=>{{e.preventDefault();updateMap();}});
 const FORECAST_MODES=new Set(["next24h","next48h","next7d"]);
-function toggleDateInput(){{const isFc=FORECAST_MODES.has(modeSelect.value);dateInput.style.display=isFc?"none":"";dateInput.previousElementSibling.style.display=isFc?"none":"";}}
-modeSelect.addEventListener("change",()=>{{toggleDateInput();frame.src=buildUrl();}});
+function toggleDateInput(){{const isFc=FORECAST_MODES.has(modeSelect.value)||modeSelect.value==="last24h";dateInput.hidden=isFc;dateInput.previousElementSibling.style.display=isFc?"none":"";}}
+modeSelect.addEventListener("change",()=>{{toggleDateInput();updateMap();}});
 toggleDateInput();
 </script></body></html>"""
 
@@ -1532,7 +2063,7 @@ def solskinn_kart() -> str:
         date_str=request.args.get("date"), mode=mode,
         bbox=request.args.get("bbox"),
         z=request.args.get("z"), clat=request.args.get("clat"), clon=request.args.get("clon"),
-        show_heatmap=True,
+        show_heatmap=False,
     )
 
 
@@ -1827,8 +2358,9 @@ def _vind_verdict(fc_rows: list, obs_rows: list) -> str:
 
 
 def _build_popup_html(name: str, station_id: str, obs_rows: list, fc_rows: list, hours: int) -> str:
-    max_vind_obs = max((r.get('vind') or 0) for r in obs_rows) or 1
-    max_vind_fc  = max((r.get('vind') or 0) for r in fc_rows) or 1
+    # default=0 slik at tomme lister ikke gir ValueError; `or 1` hindrer divisjon på 0
+    max_vind_obs = max(((r.get('vind') or 0) for r in obs_rows), default=0) or 1
+    max_vind_fc  = max(((r.get('vind') or 0) for r in fc_rows), default=0) or 1
 
     def _vc(v, mx):
         if v is None: return '#64748b'
@@ -1937,7 +2469,17 @@ def vind_popup():
     lon        = request.args.get('lon', type=float)
     name       = request.args.get('name', station_id)
     hours      = request.args.get('hours', 48, type=int)
-    cache_key  = (station_id, mode, hours)
+    # Endepunktet er offentlig, så kall uten brukbare parametere (crawlere o.l.)
+    # skal gi 400 med en forklaring – ikke en tom popup eller en 500.
+    if not station_id and (lat is None or lon is None):
+        from flask import Response as _Resp
+        return _Resp(
+            '<div style="padding:12px;font:12px/1.4 system-ui;color:#475569">'
+            'Mangler parametere: oppgi <code>id</code> (Frost-stasjon) '
+            'og/eller <code>lat</code> + <code>lon</code>.'
+            '</div>',
+            status=400, mimetype='text/html; charset=utf-8')
+    cache_key  = (station_id, mode, hours, lat, lon)
     cached     = _VIND_POPUP_CACHE.get(cache_key)
     if cached and cached[0] > _time.time():
         from flask import Response as _Resp
@@ -1951,7 +2493,10 @@ def vind_popup():
     # Filter obs to whole hours only
     obs_rows = [r for r in obs_rows if r.get('tid','').endswith(':00')]
     html = _build_popup_html(name, station_id, obs_rows, fc_rows, hours)
-    _VIND_POPUP_CACHE[cache_key] = (_time.time() + 1800, html)
+    # Ikke cache et tomt resultat i 30 min – det kan skyldes en forbigående
+    # feil hos Frost/YR, og da får neste kall en ny sjanse.
+    if obs_rows or fc_rows:
+        _VIND_POPUP_CACHE[cache_key] = (_time.time() + 1800, html)
     from flask import Response as _Resp
     return _Resp(html, mimetype='text/html; charset=utf-8')
 
@@ -2000,6 +2545,20 @@ def _hent_yr_komplett(lat: float, lon: float) -> list[dict[str, Any]]:
     return ((r.json() or {}).get("properties") or {}).get("timeseries") or []
 
 
+def _hent_prognose(lat: float, lon: float) -> tuple[list[dict[str, Any]], dict[str, str]]:
+    """Yr i Norge, Open-Meteo ellers. Faller tilbake på Yr hvis Open-Meteo feiler."""
+    from scripts import open_meteo_varsel as om
+
+    if not om.i_norge(lat, lon):
+        try:
+            ts = om.hent_timeserie(lat, lon)
+            if ts:
+                return ts, om.KILDE_OM
+        except Exception:
+            traceback.print_exc()
+    return _hent_yr_komplett(lat, lon), om.KILDE_YR
+
+
 def _til_aktivitetstype(temp: float, rain: float, wind: float, gust: float, hour_local: Optional[int] = None) -> str:
     if hour_local is not None and (hour_local >= 23 or hour_local <= 5):
         if rain > 2.0 or gust >= 15:
@@ -2026,6 +2585,12 @@ def _lag_kvalitetsvurdering(temp: float, rain: float, wind: float, gust: float) 
     if rain <= 3.0 and gust <= 22:
         return {"score": "2/5", "label": "Svakt", "reason": "Mye vind eller nedbør i perioder."}
     return {"score": "1/5", "label": "Dårlig", "reason": "Kraftig vind og/eller nedbør."}
+
+
+def _i_norge(lat: float, lon: float) -> bool:
+    from scripts.open_meteo_varsel import i_norge
+
+    return i_norge(lat, lon)
 
 
 @ver.get("/api/sted-sok")
@@ -2065,6 +2630,8 @@ def api_sted_sok():
                     "name": it.get("display_name"),
                     "lat": float(it.get("lat")),
                     "lon": float(it.get("lon")),
+                    "norge": (it.get("address") or {}).get("country_code") == "no"
+                    or _i_norge(float(it.get("lat")), float(it.get("lon"))),
                 }
             )
         except Exception:
@@ -2074,7 +2641,7 @@ def api_sted_sok():
         q_lower = q.lower()
         for key, (lat, lon, label) in by_fallback.items():
             if q_lower in key or key in q_lower:
-                items.append({"name": label, "lat": lat, "lon": lon})
+                items.append({"name": label, "lat": lat, "lon": lon, "norge": True})
 
     return jsonify({"items": items})
 
@@ -2139,6 +2706,9 @@ def _hent_open_meteo_dagshistorikk(lat: float, lon: float, day_start_local: pd.T
             "latitude": lat,
             "longitude": lon,
             "timezone": "Europe/Oslo",
+            # Open-Meteo svarer i km/t hvis vi ikke sier fra; YR gir m/s, og
+            # resten av siden regner i m/s.
+            "wind_speed_unit": "ms",
             "hourly": ",".join(
                 [
                     "temperature_2m",
@@ -2154,7 +2724,7 @@ def _hent_open_meteo_dagshistorikk(lat: float, lon: float, day_start_local: pd.T
             "start_date": day_start_local.date().isoformat(),
             "end_date": day_end_local.date().isoformat(),
         }
-        r = requests.get("https://api.open-meteo.com/v1/forecast", params=params, timeout=8)
+        r = requests.get("https://api.open-meteo.com/v1/forecast", params=params, timeout=6)
         r.raise_for_status()
         payload = r.json() or {}
         hourly = payload.get("hourly") or {}
@@ -2200,6 +2770,297 @@ def _hent_open_meteo_dagshistorikk(lat: float, lon: float, day_start_local: pd.T
         return {}
 
 
+# Gårsdagens varsel for dagens døgn (Open-Meteo "previous runs").
+# Brukes til å vise "varslet" ved siden av "faktisk" på de historiske timene,
+# slik at man ser om det har kommet mer eller mindre nedbør enn ventet.
+_FORRIGE_KJORING_CACHE: Dict[tuple, _CacheEntry] = {}
+_FORRIGE_KJORING_LOCK = threading.Lock()
+_FORRIGE_KJORING_TTL = 1800.0      # 30 min – tallene endrer seg kun ved ny modellkjøring
+_FORRIGE_KJORING_TTL_FEIL = 120.0  # kort TTL ved feil, så vi ikke hamrer på APIet
+
+
+def _hent_open_meteo_forrige_kjoring(
+    lat: float,
+    lon: float,
+    day_start_local: pd.Timestamp,
+    day_end_local: pd.Timestamp,
+) -> dict[pd.Timestamp, dict[str, Any]]:
+    """Hva varselet sa i går for hver time i dagens døgn.
+
+    Best effort med cache: returnerer {} hvis APIet er nede eller tregt, slik at
+    resten av siden er upåvirket.
+    """
+    cache_key = (round(lat, 2), round(lon, 2), day_start_local.date().isoformat())
+    now_ts = time.time()
+    with _FORRIGE_KJORING_LOCK:
+        entry = _FORRIGE_KJORING_CACHE.get(cache_key)
+        if entry is not None and entry.expires_at > now_ts:
+            return entry.payload
+
+    out: dict[pd.Timestamp, dict[str, Any]] = {}
+    try:
+        r = requests.get(
+            "https://previous-runs-api.open-meteo.com/v1/forecast",
+            params={
+                "latitude": lat,
+                "longitude": lon,
+                "timezone": "Europe/Oslo",
+                "hourly": "precipitation_previous_day1,temperature_2m_previous_day1",
+                "start_date": day_start_local.date().isoformat(),
+                "end_date": day_start_local.date().isoformat(),
+            },
+            timeout=6,
+        )
+        r.raise_for_status()
+        hourly = ((r.json() or {}).get("hourly") or {})
+        times = hourly.get("time") or []
+        rains = hourly.get("precipitation_previous_day1") or []
+        temps = hourly.get("temperature_2m_previous_day1") or []
+        for i, t_raw in enumerate(times):
+            t_local = pd.to_datetime(t_raw, errors="coerce")
+            if pd.isna(t_local):
+                continue
+            if t_local.tzinfo is None:
+                t_local = t_local.tz_localize(OSLO)
+            else:
+                t_local = t_local.tz_convert(OSLO)
+            t_local = t_local.floor("h")
+            if t_local < day_start_local or t_local >= day_end_local:
+                continue
+            rain_exp = _as_float(rains[i]) if i < len(rains) else None
+            temp_exp = _as_float(temps[i]) if i < len(temps) else None
+            if rain_exp is None and temp_exp is None:
+                continue
+            out[t_local] = {"rain_expected": rain_exp, "temp_expected": temp_exp}
+    except Exception:
+        out = {}
+
+    with _FORRIGE_KJORING_LOCK:
+        _FORRIGE_KJORING_CACHE[cache_key] = _CacheEntry(
+            expires_at=now_ts + (_FORRIGE_KJORING_TTL if out else _FORRIGE_KJORING_TTL_FEIL),
+            payload=out,
+        )
+        if len(_FORRIGE_KJORING_CACHE) > 200:
+            for stale in [k for k, v in _FORRIGE_KJORING_CACHE.items() if v.expires_at <= now_ts]:
+                _FORRIGE_KJORING_CACHE.pop(stale, None)
+    return out
+
+
+# Faktiske måledata fra nærmeste Frost-stasjon. Open-Meteo sine historiske timer
+# er modellanalyse, ikke målinger, og kan bomme grovt på nedbør – derfor henter vi
+# observasjonene når vi har dem, og faller tilbake på modellen ellers.
+_FROST_OBS_CACHE: Dict[tuple, _CacheEntry] = {}
+_FROST_OBS_LOCK = threading.Lock()
+_FROST_OBS_TTL = 600.0       # 10 min – observasjonene oppdateres én gang i timen
+_FROST_OBS_TTL_FEIL = 120.0
+_FROST_MAKS_KM = 25.0        # lenger unna enn dette sier lite om været der brukeren er
+_FROST_ANTALL_STASJONER = 4  # be om flere i samme kall, bruk den nærmeste med data
+
+
+def _avstand_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
+    r = 6371.0
+    f1, f2 = math.radians(lat1), math.radians(lat2)
+    df, dl = math.radians(lat2 - lat1), math.radians(lon2 - lon1)
+    a = math.sin(df / 2) ** 2 + math.cos(f1) * math.cos(f2) * math.sin(dl / 2) ** 2
+    return 2 * r * math.asin(math.sqrt(a))
+
+
+def _naermeste_nedborstasjoner(lat: float, lon: float) -> list[dict[str, Any]]:
+    """Nærmeste stasjoner med nedbør, fra den lokale stasjons-DB-en (ingen nettkall)."""
+    try:
+        df = load_station_db()
+        if df.empty or "has_precip" not in df.columns:
+            return []
+        kand = df[df["has_precip"] == True].dropna(subset=["lat", "lon"])  # noqa: E712
+        treff = []
+        for rad in kand.itertuples():
+            km = _avstand_km(lat, lon, float(rad.lat), float(rad.lon))
+            if km <= _FROST_MAKS_KM:
+                navn = str(rad.name)
+                if navn.isupper():
+                    # "SAMNANGER II" -> "Samnanger II", ikke "Samnanger Ii"
+                    navn = " ".join(
+                        ledd if all(c in "IVXL" for c in ledd) else ledd.title()
+                        for ledd in navn.split(" ")
+                    )
+                treff.append({"id": str(rad.baseId), "navn": navn, "km": round(km, 1)})
+        treff.sort(key=lambda s: s["km"])
+        return treff[:_FROST_ANTALL_STASJONER]
+    except Exception:
+        return []
+
+
+def _hent_frost_observasjoner(
+    lat: float,
+    lon: float,
+    day_start_local: pd.Timestamp,
+    day_end_local: pd.Timestamp,
+) -> dict[str, Any]:
+    """Målt nedbør og temperatur per time i dag fra nærmeste Frost-stasjon.
+
+    Best effort: uten FROST_CLIENT_ID, uten stasjon i nærheten eller ved feil
+    returneres {}, og kalleren beholder Open-Meteo-verdiene.
+    """
+    tomt: dict[str, Any] = {}
+    client_id = os.getenv("FROST_CLIENT_ID")
+    if not client_id:
+        return tomt
+
+    cache_key = (round(lat, 2), round(lon, 2), day_start_local.date().isoformat())
+    now_ts = time.time()
+    with _FROST_OBS_LOCK:
+        entry = _FROST_OBS_CACHE.get(cache_key)
+        if entry is not None and entry.expires_at > now_ts:
+            return entry.payload
+
+    resultat: dict[str, Any] = tomt
+    try:
+        stasjoner = _naermeste_nedborstasjoner(lat, lon)
+        if not stasjoner:
+            raise ValueError("ingen nedbørstasjon i nærheten")
+
+        start_utc = day_start_local.tz_convert("UTC")
+        slutt_utc = min(pd.Timestamp.now(tz="UTC"), day_end_local.tz_convert("UTC"))
+        referencetime = (
+            f"{start_utc.strftime('%Y-%m-%dT%H:%M:%SZ')}/"
+            f"{slutt_utc.strftime('%Y-%m-%dT%H:%M:%SZ')}"
+        )
+        r = requests.get(
+            "https://frost.met.no/observations/v0.jsonld",
+            params={
+                "sources": ",".join(s["id"] for s in stasjoner),
+                "referencetime": referencetime,
+                "elements": (
+                    "sum(precipitation_amount PT1H),air_temperature,"
+                    "wind_speed,max(wind_speed_of_gust PT1H)"
+                ),
+                "limit": 1000,
+            },
+            auth=(client_id, os.getenv("FROST_CLIENT_SECRET", "")),
+            headers={"Accept": "application/json"},
+            timeout=7,
+        )
+        r.raise_for_status()
+
+        # Per stasjon: time -> målinger. Frost merker hver time med sin egen
+        # referenceTime (UTC), på samme måte som Yr viser den i tabellen sin.
+        per_stasjon: dict[str, dict[pd.Timestamp, dict[str, Any]]] = {}
+        for item in (r.json() or {}).get("data") or []:
+            sid = str(item.get("sourceId") or "").split(":")[0]
+            if not sid:
+                continue
+            t = pd.to_datetime(item.get("referenceTime"), utc=True, errors="coerce")
+            if pd.isna(t):
+                continue
+            slot = t.tz_convert(OSLO).floor("h")
+            if slot < day_start_local or slot >= day_end_local:
+                continue
+            bøtte = per_stasjon.setdefault(sid, {}).setdefault(slot, {})
+            for obs in item.get("observations") or []:
+                verdi = _as_float(obs.get("value"))
+                if verdi is None:
+                    continue
+                eid = obs.get("elementId")
+                if eid == "sum(precipitation_amount PT1H)":
+                    bøtte["rain"] = verdi
+                elif eid == "max(wind_speed_of_gust PT1H)":
+                    bøtte["gust"] = verdi
+                elif t.minute == 0:
+                    # kun hele timer, så vi ikke blander inn 10-minutters-verdier
+                    if eid == "air_temperature":
+                        bøtte["temp"] = verdi
+                    elif eid == "wind_speed":
+                        bøtte["wind"] = verdi
+
+        # Bruk den nærmeste stasjonen som faktisk har nedbørstall i dag.
+        for stasjon in stasjoner:
+            timer = per_stasjon.get(stasjon["id"]) or {}
+            if not any("rain" in v for v in timer.values()):
+                continue
+            resultat = {
+                "stasjon": {"id": stasjon["id"], "navn": stasjon["navn"], "km": stasjon["km"]},
+                "timer": timer,
+            }
+            break
+    except Exception:
+        resultat = tomt
+
+    with _FROST_OBS_LOCK:
+        _FROST_OBS_CACHE[cache_key] = _CacheEntry(
+            expires_at=now_ts + (_FROST_OBS_TTL if resultat else _FROST_OBS_TTL_FEIL),
+            payload=resultat,
+        )
+        if len(_FROST_OBS_CACHE) > 200:
+            for stale in [k for k, v in _FROST_OBS_CACHE.items() if v.expires_at <= now_ts]:
+                _FROST_OBS_CACHE.pop(stale, None)
+    return resultat
+
+
+def _lag_nedbortrend(hourly: list[dict[str, Any]]) -> Optional[dict[str, Any]]:
+    """Sammenlign faktisk nedbør hittil i dag mot det gårsdagens varsel lovet."""
+    alle = [
+        (float(h.get("rain") or 0.0), float(h["rain_expected"]), h.get("rain_source"))
+        for h in hourly
+        if h.get("is_history") and h.get("rain_expected") is not None and h.get("rain") is not None
+    ]
+    # Har vi målinger, sammenligner vi kun timene som faktisk er målt. Å blande
+    # målte og modellerte timer i samme sum ville gjort avviket meningsløst.
+    malte = [p for p in alle if p[2] == "obs"]
+    par = malte if len(malte) >= 3 else alle
+    malt = bool(malte) and par is malte
+    if len(par) < 3:
+        return None
+
+    faktisk = round(sum(p[0] for p in par), 1)
+    varslet = round(sum(p[1] for p in par), 1)
+    diff = round(faktisk - varslet, 1)
+
+    # Terskel: både absolutt (mm) og relativ, så små tall ikke gir falske utslag.
+    grense = max(0.5, varslet * 0.25)
+    kilde = "Målt" if malt else "Beregnet"
+    if diff >= grense:
+        retning, label = "over", "Mer nedbør enn varslet"
+        tekst = f"{kilde} nedbør ligger over det varselet lovet – godt mulig resten av døgnet også blir våtere."
+    elif diff <= -grense:
+        retning, label = "under", "Mindre nedbør enn varslet"
+        tekst = f"{kilde} nedbør ligger under det varselet lovet – resten av døgnet kan bli tørrere enn grafen viser."
+    else:
+        retning, label = "treff", "Omtrent som varslet"
+        tekst = "Varselet har truffet bra hittil i dag."
+
+    return {
+        "hours": len(par),
+        "measured": malt,
+        "actual_mm": faktisk,
+        "expected_mm": varslet,
+        "diff_mm": diff,
+        "direction": retning,
+        "label": label,
+        "text": tekst,
+    }
+
+
+@ver.get("/api/weathernext")
+def api_weathernext():
+    """WeatherNext 3 for et punkt. Hentes separat av aktivt-varsel, slik at Yr
+    vises med én gang og WN3 fylles inn når Earth Engine har svart."""
+    from scripts import weathernext as wn
+
+    lat = request.args.get("lat", type=float)
+    lon = request.args.get("lon", type=float)
+    if lat is None or lon is None or not (-90 <= lat <= 90 and -180 <= lon <= 180):
+        return jsonify({"error": "lat/lon mangler"}), 400
+    try:
+        varsel = wn.for_punkt(lat, lon)
+    except wn.WeatherNextError as exc:
+        return jsonify({"error": str(exc), "aktiv": wn.konfigurert()}), 503
+    # Fra midnatt lokal tid, så dagens graf også får timene som har vært.
+    fra = pd.Timestamp.now(tz=OSLO).normalize().tz_convert("UTC").to_pydatetime()
+    svar = jsonify(wn.kompakt(varsel, fra=fra))
+    svar.headers["Cache-Control"] = "public, max-age=900"
+    return svar
+
+
 @ver.get("/api/aktivt-varsel")
 def api_aktivt_varsel():
     lat = request.args.get("lat", type=float)
@@ -2213,7 +3074,6 @@ def api_aktivt_varsel():
         if resolved_sted:
             sted = resolved_sted
 
-    ts = _hent_yr_komplett(lat, lon)
     now = datetime.now(timezone.utc)
     # `now` er allerede timezone-aware (UTC), så vi må ikke sende `tz=` på nytt.
     now_local = pd.Timestamp(now).tz_convert(OSLO)
@@ -2223,6 +3083,23 @@ def api_aktivt_varsel():
     day_end_utc = day_end_local.tz_convert("UTC").to_pydatetime()
     horizon_24 = now + pd.Timedelta(hours=24)
     horizon_7d = now + pd.Timedelta(days=7)
+
+    # Hent YR, Open-Meteo-historikk og gårsdagens varsel samtidig. Tre parallelle
+    # kall bruker omtrent like lang tid som det tregeste av dem, så det nye
+    # "varslet"-laget koster ingen ekstra ventetid (før var YR + historikk
+    # sekvensielle).
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        fut_yr = pool.submit(_hent_prognose, lat, lon)
+        fut_hist = pool.submit(_hent_open_meteo_dagshistorikk, lat, lon, day_start_local, day_end_local)
+        fut_forventet = pool.submit(_hent_open_meteo_forrige_kjoring, lat, lon, day_start_local, day_end_local)
+        fut_obs = pool.submit(_hent_frost_observasjoner, lat, lon, day_start_local, day_end_local)
+        ts, kilde = fut_yr.result()
+        open_meteo_day = fut_hist.result()
+        forventet_day = fut_forventet.result()
+        frost_obs = fut_obs.result()
+
+    obs_stasjon = frost_obs.get("stasjon") if frost_obs else None
+    obs_timer: dict[pd.Timestamp, dict[str, Any]] = (frost_obs.get("timer") or {}) if frost_obs else {}
 
     rows_24 = []   # brukes til KPI + forward-only beregninger (fremdeles neste 24t)
     rows_day = []  # dagens døgn (00:00-23:59 lokal tid), inkl historikk/prognose
@@ -2255,11 +3132,16 @@ def api_aktivt_varsel():
             "gust": float(inst.get("wind_speed_of_gust")) if inst.get("wind_speed_of_gust") is not None else 0.0,
             "wind_deg": float(inst.get("wind_from_direction")) if inst.get("wind_from_direction") is not None else None,
             "cloud": float(inst.get("cloud_area_fraction")) if inst.get("cloud_area_fraction") is not None else None,
+            # Bare Open-Meteo har dette (sekunder sol i timen); Yr gir None.
+            "sun_s": float(inst.get("sunshine_duration")) if inst.get("sunshine_duration") is not None else None,
             "rain": float(precip_details.get("precipitation_amount")) if precip_details.get("precipitation_amount") is not None else 0.0,
             "rain_min": float(precip_details.get("precipitation_amount_min")) if precip_details.get("precipitation_amount_min") is not None else None,
             "rain_max": float(precip_details.get("precipitation_amount_max")) if precip_details.get("precipitation_amount_max") is not None else None,
             "rain_prob": float(precip_details.get("probability_of_precipitation")) if precip_details.get("probability_of_precipitation") is not None else None,
             "symbol": symbol,
+            # Hvor mange timer symbol og nedbør gjelder: 1 de første ~2,5 døgnene,
+            # deretter 6 (eller 12). Trengs for å telle soltimer riktig.
+            "block_hours": 1 if data.get("next_1_hours") else 6 if data.get("next_6_hours") else 12 if data.get("next_12_hours") else 1,
         }
         rows_7d.append(rec)
         if day_start_utc <= t_py < day_end_utc:
@@ -2267,7 +3149,6 @@ def api_aktivt_varsel():
         if now <= t_py <= horizon_24:
             rows_24.append(rec)
 
-    open_meteo_day = _hent_open_meteo_dagshistorikk(lat, lon, day_start_local, day_end_local)
     rows_day_by_hour: dict[pd.Timestamp, dict[str, Any]] = {}
     for rec in rows_day:
         t_local = pd.to_datetime(rec["time"], utc=True).tz_convert(OSLO).floor("h")
@@ -2299,6 +3180,46 @@ def api_aktivt_varsel():
                 existing["rain_max"] = fallback.get("rain_max")
         if (existing.get("symbol") or "cloudy") == "cloudy" and fallback.get("symbol"):
             existing["symbol"] = fallback["symbol"]
+
+    # Målte verdier slår modellen på timene som har vært. Dette skjer før KPI,
+    # kvalitetsvurdering og graf, slik at hele siden viser samme tall.
+    for slot_local, malt in obs_timer.items():
+        if slot_local > history_limit:
+            continue
+        rec = rows_day_by_hour.get(slot_local)
+        if rec is None:
+            # Ingen modelldata for timen (f.eks. Open-Meteo nede). Målingene
+            # klarer seg fint alene – da er det de vi har.
+            rec = {
+                "time": slot_local.tz_convert("UTC").to_pydatetime().isoformat(),
+                "is_history": True,
+                "temp": None,
+                "wind": None,
+                "gust": None,
+                "wind_deg": None,
+                "cloud": None,
+                "rain": None,
+                "rain_min": None,
+                "rain_max": None,
+                "rain_prob": None,
+                "symbol": "cloudy",
+            }
+            rows_day_by_hour[slot_local] = rec
+        elif not rec.get("is_history"):
+            continue
+        if malt.get("rain") is not None:
+            rec["rain"] = malt["rain"]
+            # målt verdi har ingen usikkerhetsspenn
+            rec["rain_min"] = malt["rain"]
+            rec["rain_max"] = malt["rain"]
+            rec["rain_source"] = "obs"
+        if malt.get("temp") is not None:
+            rec["temp"] = malt["temp"]
+            rec["temp_source"] = "obs"
+        if malt.get("wind") is not None:
+            rec["wind"] = malt["wind"]
+        if malt.get("gust") is not None:
+            rec["gust"] = malt["gust"]
 
     rows_day = [rows_day_by_hour[t] for t in sorted(rows_day_by_hour.keys())]
 
@@ -2362,13 +3283,20 @@ def api_aktivt_varsel():
         rec = rows_day_by_hour.get(slot_local)
         is_history_slot = bool(slot_local.tz_convert("UTC").to_pydatetime() < now)
 
+        forventet = forventet_day.get(slot_local) if is_history_slot else None
+        rain_expected = forventet.get("rain_expected") if forventet else None
+        temp_expected = forventet.get("temp_expected") if forventet else None
+
         if rec is None:
             hourly.append(
                 {
                     "time": slot_local.isoformat(),
                     "is_history": is_history_slot,
                     "temp": None,
+                    "temp_expected": round(float(temp_expected), 1) if temp_expected is not None else None,
                     "rain": None,
+                    "rain_source": "model",
+                    "rain_expected": round(float(rain_expected), 1) if rain_expected is not None else None,
                     "rain_min": None,
                     "rain_max": None,
                     "rain_prob": None,
@@ -2388,7 +3316,10 @@ def api_aktivt_varsel():
                 "time": t_local.isoformat(),
                 "is_history": rec.get("is_history", False),
                 "temp": round(float(rec["temp"]), 1) if rec["temp"] is not None else None,
+                "temp_expected": round(float(temp_expected), 1) if temp_expected is not None else None,
+                "rain_source": rec.get("rain_source", "model"),
                 "rain": round(float(rec["rain"]), 1) if rec.get("rain") is not None else None,
+                "rain_expected": round(float(rain_expected), 1) if rain_expected is not None else None,
                 "rain_min": round(float(rec["rain_min"]), 1) if rec["rain_min"] is not None else None,
                 "rain_max": round(float(rec["rain_max"]), 1) if rec["rain_max"] is not None else None,
                 "rain_prob": int(round(rec["rain_prob"])) if rec["rain_prob"] is not None else None,
@@ -2488,22 +3419,36 @@ def api_aktivt_varsel():
     daily_out = []
     for d, vals in sorted(daily.items()):
         temps = [v["temp"] for v in vals if v["temp"] is not None]
-        rains = [v["rain"] for v in vals]
-        winds = [v["wind"] for v in vals]
-        gusts = [v["gust"] for v in vals]
+        rains = [v["rain"] for v in vals if v.get("rain") is not None]
+        winds = [v["wind"] for v in vals if v.get("wind") is not None]
+        gusts = [v["gust"] for v in vals if v.get("gust") is not None]
 
-        # Soltimer: tell timer i dagtid (06-22) som er "sun" eller "partly"
+        # Soltimer: tell timer i dagtid (06-22) som er "sun" eller "partly".
+        # Lenger frem gir Yr én rad per seks timer. Hver rad teller da for alle
+        # dagtimene den dekker, ellers ble det bare 0,5-1,5 soltimer per dag.
         sol_timer = 0
+        vate_timer = 0  # dagtimer med minst 0,2 mm, styrer om dagen får regnsymbol
         sky_kategorier = {"sun": 0, "partly": 0, "cloudy": 0, "rain": 0}
         for v in vals:
             t_local = pd.to_datetime(v["time"], utc=True).tz_convert(OSLO)
-            if 6 <= t_local.hour <= 21:
-                kat = _sol_kategori(v.get("symbol", ""), v.get("rain", 0.0))
-                sky_kategorier[kat] += 1
-                if kat == "sun":
-                    sol_timer += 1.0
-                elif kat == "partly":
-                    sol_timer += 0.5  # delvis skyet regnes som halv soltime
+            varighet = int(v.get("block_hours") or 1)
+            if (v.get("rain") or 0.0) / varighet >= 0.2:
+                vate_timer += sum(1 for k in range(varighet) if 6 <= (t_local.hour + k) % 24 <= 21)
+            if v.get("sun_s") is not None:
+                # Open-Meteo: faktisk beregnet solskinnstid, uavhengig av klokkeslett.
+                sol_timer += min(3600.0, max(0.0, v["sun_s"])) / 3600.0
+                if 6 <= t_local.hour <= 21:
+                    sky_kategorier[_sol_kategori(v.get("symbol", ""), v.get("rain") or 0.0)] += 1
+                continue
+            dagtimer = sum(1 for k in range(varighet) if 6 <= (t_local.hour + k) % 24 <= 21)
+            if not dagtimer:
+                continue
+            kat = _sol_kategori(v.get("symbol", ""), (v.get("rain") or 0.0) / varighet)
+            sky_kategorier[kat] += dagtimer
+            if kat == "sun":
+                sol_timer += 1.0 * dagtimer
+            elif kat == "partly":
+                sol_timer += 0.5 * dagtimer  # delvis skyet regnes som halv soltime
 
         # Bygg hourly-detaljer for denne dagen (brukes i expand-panel)
         day_hours = []
@@ -2512,10 +3457,10 @@ def api_aktivt_varsel():
             day_hours.append({
                 "time": t_local.isoformat(),
                 "temp": round(float(v["temp"]), 1) if v["temp"] is not None else None,
-                "rain": round(float(v["rain"]), 1),
+                "rain": round(float(v["rain"]), 1) if v.get("rain") is not None else None,
                 "rain_prob": int(round(v["rain_prob"])) if v["rain_prob"] is not None else None,
-                "wind": round(float(v["wind"]), 1),
-                "gust": round(float(v["gust"]), 1),
+                "wind": round(float(v["wind"]), 1) if v.get("wind") is not None else None,
+                "gust": round(float(v["gust"]), 1) if v.get("gust") is not None else None,
                 "wind_deg": float(v["wind_deg"]) if v.get("wind_deg") is not None else None,
                 "wind_dir": _vindretning_txt_general(v.get("wind_deg")),
                 "cloud": round(float(v["cloud"]), 0) if v.get("cloud") is not None else None,
@@ -2538,17 +3483,23 @@ def api_aktivt_varsel():
                 "wind_max": round(max(winds), 1) if winds else None,
                 "gust_max": round(max(gusts), 1) if gusts else None,
                 "sun_hours": round(sol_timer, 1),
+                "wet_hours": vate_timer,
                 "sky_mix": sky_kategorier,
                 "hours": day_hours,
                 "best_6h": _beste_6t_blokk(day_hours),
             }
         )
 
+    nedbor_trend = _lag_nedbortrend(hourly)
+
     return jsonify(
         {
             "sted": sted,
             "coords": {"lat": lat, "lon": lon},
+            "kilde": kilde,
             "quality": quality,
+            "precip_trend": nedbor_trend,
+            "obs_station": obs_stasjon,
             "summary": {
                 "temp_now": round(temp_now, 1),
                 "temp_min_24h": round(float(df_day["temp"].min()), 1),
@@ -2576,6 +3527,7 @@ _AKTIVT_VARSEL_HTML = r"""<!DOCTYPE html>
 <meta charset="utf-8"/>
 <meta name="viewport" content="width=device-width,initial-scale=1"/>
 <title>Værvarsel for aktiviteter – prisanalyse.no</title>
+<script src="/static/js/mine_steder.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
 <style>
 :root{
@@ -2600,12 +3552,21 @@ _AKTIVT_VARSEL_HTML = r"""<!DOCTYPE html>
   --temp:#ea580c;
   --rain:#2563eb;
   --rain-light:#93c5fd;
+  --rain-exp:#7c3aed;
+  --wn3:#0d9488;
+  --wn3-light:#99f6e4;
 }
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--text);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Inter,Roboto,sans-serif;line-height:1.5;font-size:14px}
 .wrap{max-width:1100px;margin:0 auto;padding:20px 16px 48px}
 
 /* ---------- SØKEKORT ---------- */
+.ai-box{background:#eef5fd;border:1px solid #cfe2f8;border-radius:12px;padding:14px 18px;margin-bottom:14px;color:var(--text)}
+.ai-box p{margin:0;font-size:16px;line-height:1.5}
+.ai-box p.ai-frem{margin-top:8px;font-size:15px}
+.ai-kilde{font-size:12px;color:#5f6f80;margin-top:8px}
+.ai-kilde a{color:inherit}
+@media (prefers-color-scheme: dark){.ai-box{background:#1b2c3e;border-color:#24415f}.ai-kilde{color:#9aa8b6}}
 .search-card{background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:16px 18px;margin-bottom:16px}
 .search-card h1{font-size:20px;font-weight:600;margin:0 0 4px;display:flex;align-items:center;gap:8px}
 .search-card .sub{color:var(--text-2);margin:0 0 14px;font-size:13px}
@@ -2642,6 +3603,10 @@ body{margin:0;background:var(--bg);color:var(--text);font-family:-apple-system,B
 /* Kvalitet-badge */
 .quality{font-size:12px;color:var(--text-2);margin-bottom:14px;display:flex;align-items:center;gap:8px}
 .quality-chip{background:#f3f4f6;color:var(--text);padding:3px 9px;border-radius:6px;font-weight:500;border:1px solid var(--border)}
+.trend-chip{padding:3px 9px;border-radius:6px;font-weight:500;border:1px solid var(--border);background:#f3f4f6;color:var(--text)}
+.trend-chip.trend-over{background:var(--warn-bg);border-color:#fde68a;color:#92400e}
+.trend-chip.trend-under{background:var(--good-bg);border-color:#bbf7d0;color:#166534}
+.chart-note{font-size:11px;color:var(--text-3);margin:6px 0 0}
 
 /* KPI-bånd */
 .kpi-band{background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:14px 18px;margin-bottom:14px;display:grid;grid-template-columns:repeat(5,1fr);gap:0}
@@ -2694,6 +3659,9 @@ body{margin:0;background:var(--bg);color:var(--text);font-family:-apple-system,B
 .daily-cell .d-icon{font-size:20px}
 .daily-cell .d-temp{font-size:18px;font-weight:600}
 .daily-cell .d-meta{font-size:11px;color:var(--text-2);line-height:1.45}
+.daily-cell.google-dag{background:#fff;border-style:dashed}
+.daily-cell.google-dag .d-temp{color:var(--wn3)}
+.daily-cell .d-kilde{font-size:10.5px;color:var(--text-3);margin-top:4px}
 .daily-cell .d-sun{font-size:11px;color:var(--warn);font-weight:500;margin-top:3px;display:flex;align-items:center;gap:3px}
 .daily-cell .d-arrow{position:absolute;top:10px;right:10px;font-size:10px;color:var(--text-3);transition:transform .2s}
 .daily-cell.active .d-arrow{transform:rotate(180deg);color:var(--accent)}
@@ -2725,6 +3693,36 @@ body{margin:0;background:var(--bg);color:var(--text);font-family:-apple-system,B
 .hourly-table tr.row-night td{background:rgba(203,213,225,.14)}
 .hourly-table .time-cell{white-space:nowrap;font-weight:500}
 .hourly-table .num{text-align:right;font-variant-numeric:tabular-nums}
+.hourly-table .wn3-cell{color:var(--wn3);white-space:nowrap}
+/* ---------- WEATHERNEXT ---------- */
+.wn3-toggle{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--text-2);cursor:pointer;user-select:none}
+.wn3-toggle input{accent-color:var(--wn3);margin:0}
+.wn3-meta{font-size:12px;color:var(--text-2);margin:4px 0 10px;display:flex;flex-wrap:wrap;gap:6px 14px}
+.wn3-meta b{color:var(--text);font-weight:600}
+.wn3-box{position:relative;width:100%;height:300px}
+.wn3-days{width:100%;border-collapse:collapse;font-size:12.5px;margin-top:14px}
+.wn3-days th{text-align:left;padding:6px 8px;color:var(--text-2);font-weight:500;text-transform:uppercase;font-size:10.5px;letter-spacing:.04em;border-bottom:1px solid var(--border)}
+.wn3-days td{padding:6px 8px;border-bottom:1px solid #f3f4f6;font-variant-numeric:tabular-nums;white-space:nowrap}
+.wn3-days td.num,.wn3-days th.num{text-align:right}
+.wn3-bar{display:inline-block;height:6px;border-radius:3px;background:var(--wn3-light);vertical-align:middle;margin-left:6px}
+.wn3-foot{font-size:11px;color:var(--text-3);margin:10px 0 0}
+/* ---------- YR + GOOGLE SAMMEN ---------- */
+.enighet{display:none;align-items:flex-start;gap:10px;padding:10px 14px;border-radius:10px;margin:0 0 14px;font-size:13px;border:1px solid var(--border);background:var(--surface)}
+.enighet.enig{border-color:#bbf7d0;background:var(--good-bg-light);color:#166534}
+.enighet.uenig{border-color:#fde68a;background:#fffbeb;color:#92400e}
+.enighet .ik{font-size:16px;line-height:1.2}
+.enighet ul{margin:4px 0 0;padding-left:18px}
+.enighet .kilde{font-size:11px;color:var(--text-3);margin-top:4px}
+.d-enig{font-size:11px;margin-top:4px;color:var(--good)}
+.d-enig.uenig{color:#b45309}
+.d-enig.google{color:#0d9488}
+.hourly-table .uenig-cell{color:#b45309;white-space:nowrap}
+.hourly-table .enig-cell{color:var(--good)}
+#wn3Card summary{cursor:pointer;list-style:none;display:flex;align-items:center;gap:8px}
+#wn3Card summary::-webkit-details-marker{display:none}
+#wn3Card summary h3{margin:0;font-size:15px;font-weight:600}
+#wn3Card summary .pil{color:var(--text-3);font-size:12px;transition:transform .15s}
+#wn3Card details[open] summary .pil{transform:rotate(90deg)}
 
 /* Kollapsbar oversikts-seksjon */
 .overview-card{background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:0;margin-bottom:14px;overflow:hidden}
@@ -2780,6 +3778,14 @@ body{margin:0;background:var(--bg);color:var(--text);font-family:-apple-system,B
   <!-- Resultater (skjult til data er lastet) -->
   <div id="results">
 
+    <!-- AI-oppsummering: kort sikt og fremover (Yr i Norge, Open-Meteo ellers) -->
+    <div class="ai-box" id="aiBox" hidden>
+      <p id="aiKort"></p>
+      <p class="ai-frem" id="aiFrem" hidden></p>
+      <p class="ai-frem" id="aiKlaer" hidden></p>
+      <div class="ai-kilde">Oppsummert av AI (Claude). <a id="fullLink" href="#">Se fullt varsel med dager fremover ›</a></div>
+    </div>
+
     <!-- Header med verdict -->
     <div class="result-header">
       <div>
@@ -2787,6 +3793,7 @@ body{margin:0;background:var(--bg);color:var(--text);font-family:-apple-system,B
         <div class="place-name" id="placeName">—</div>
         <div class="place-coords" id="placeCoords"></div>
         <div class="updated" id="updated"></div>
+        <div class="updated" id="kildeInfo"></div>
       </div>
       <div class="verdict-banner" id="verdictBanner">
         <div class="verdict-icon" id="verdictIcon">☀️</div>
@@ -2799,6 +3806,10 @@ body{margin:0;background:var(--bg);color:var(--text);font-family:-apple-system,B
 
     <div class="quality" id="quality"></div>
 
+    <div class="enighet" id="enighet"></div>
+
+    <p style="margin:12px 0 20px"><a href="/ver/sammenlign" style="color:inherit">🌦️ Sammenlign Yr og Google for Bergen og Kvamskogen →</a></p>
+
     <!-- Hovedgraf: 24 timer -->
     <div class="chart-card">
       <div class="chart-header">
@@ -2809,11 +3820,14 @@ body{margin:0;background:var(--bg);color:var(--text);font-family:-apple-system,B
           <span><span class="sw" style="background:#cbd5e1"></span>Overskyet</span>
           <span><span class="sw" style="background:#93c5fd"></span>Nedbør</span>
           <span><span class="sw" style="background:var(--temp)"></span>Temperatur</span>
-          <span><span class="sw" style="background:var(--rain)"></span>Nedbør (forventet)</span>
+          <span><span class="sw" style="background:var(--rain)"></span>Nedbør (mm)</span>
           <span><span class="sw" style="background:var(--rain-light)"></span>Usikkerhet (maks)</span>
+          <span><span class="sw" style="background:var(--rain-exp);border-radius:50%"></span>Varslet i går</span>
           <span><span class="sw" style="background:#e5e7eb;border:1px dashed #64748b"></span>Vind (stiplet linje)</span>
+          <span id="uenigLegend" style="display:none"><span class="sw" style="background:rgba(245,158,11,.35)"></span><span class="kilde-navn">Yr</span> og Google uenige</span>
         </div>
       </div>
+      <p class="chart-note" id="chartNote">Før NÅ-linjen viser søylene hva som faktisk kom; den lilla linjen viser hva varselet sa i går for de samme timene. Etter NÅ-linjen er søylene prognose.</p>
       <div class="verdict-strip" id="verdictStrip" title="Værtype per time"></div>
       <div class="chart-box">
         <canvas id="mainChart" role="img" aria-label="Kombinert graf over temperatur, nedbør og vind for dagens døgn."></canvas>
@@ -2839,11 +3853,55 @@ body{margin:0;background:var(--bg);color:var(--text);font-family:-apple-system,B
           <button class="day-detail-close" id="dayDetailClose">✕ Lukk</button>
         </div>
         <div class="best6-banner" id="best6Banner" style="display:none"></div>
+        <div class="enighet" id="dagEnighet"></div>
         <div class="day-stats" id="dayStats"></div>
+        <div class="chart-legend" id="dayLegend" style="display:none;margin:0 0 6px">
+          <span class="yr-leg"><span class="sw" style="background:#ea580c"></span><span class="kilde-navn">Yr</span> temp</span>
+          <span><span class="sw" style="background:#0d9488"></span>Google temp</span>
+          <span><span class="sw" style="background:rgba(13,148,136,.2)"></span>Google 80 % sikker</span>
+          <span class="yr-leg"><span class="sw" style="background:rgba(37,99,235,.75)"></span><span class="kilde-navn">Yr</span> regn</span>
+          <span><span class="sw" style="background:rgba(13,148,136,.7)"></span>Google regn</span>
+          <span class="yr-leg"><span class="sw" style="background:rgba(245,158,11,.85)"></span>Uenige</span>
+        </div>
         <div class="day-chart-box">
           <canvas id="dayChart" role="img" aria-label="Timesdetaljer for valgt dag"></canvas>
         </div>
       </div>
+    </div>
+
+    <!-- Google WeatherNext 3: 15 døgn med usikkerhet -->
+    <div class="chart-card" id="wn3Card" style="display:none">
+     <details id="wn3Details">
+      <summary><span class="pil">▶</span><h3>Google sitt varsel i detalj: 15 døgn med usikkerhet</h3></summary>
+      <div class="chart-header" style="margin-top:10px">
+        <div class="chart-legend">
+          <span><span class="sw" style="background:var(--wn3)"></span>Temperatur (snitt)</span>
+          <span><span class="sw" style="background:rgba(13,148,136,.35)"></span>50 % sikker (p25–p75)</span>
+          <span><span class="sw" style="background:rgba(13,148,136,.14)"></span>80 % sikker (p10–p90)</span>
+          <span><span class="sw" style="background:var(--rain)"></span>Nedbør (snitt)</span>
+          <span><span class="sw" style="background:var(--rain-light)"></span>Nedbør p90</span>
+          <span><span class="sw" style="background:#e5e7eb;border:1px dashed #64748b"></span>Vind</span>
+        </div>
+      </div>
+      <div class="wn3-meta" id="wn3Meta"></div>
+      <div class="wn3-box"><canvas id="wn3Chart" role="img" aria-label="WeatherNext 3: temperatur med usikkerhetsbånd, nedbør og vind for 15 døgn."></canvas></div>
+      <div style="overflow:auto">
+        <table class="wn3-days">
+          <thead><tr>
+            <th>Dag</th>
+            <th class="num">Temp min–maks</th>
+            <th class="num">Nedbør</th>
+            <th class="num">Høyt anslag</th>
+            <th class="num">Maks vind</th>
+            <th class="num">Skydekke dag</th>
+            <th class="num">Sol</th>
+            <th class="num">Trykk</th>
+          </tr></thead>
+          <tbody id="wn3DaysBody"></tbody>
+        </table>
+      </div>
+      <p class="wn3-foot" id="wn3Foot"></p>
+     </details>
     </div>
 
     <!-- Detaljert timesoversikt (beholdt som tabell, mer kompakt) -->
@@ -2853,11 +3911,12 @@ body{margin:0;background:var(--bg);color:var(--text);font-family:-apple-system,B
         <table class="hourly-table">
           <thead><tr>
             <th>Tid</th>
-            <th class="num">Temp</th>
-            <th class="num">Nedbør</th>
+            <th class="num"><span class="yr-lbl"><span class="kilde-navn">Yr</span> </span>Temp</th>
+            <th class="num"><span class="yr-lbl"><span class="kilde-navn">Yr</span> </span>Nedbør</th>
             <th class="num">Vind/kast</th>
             <th>Retning</th>
             <th>Vurdering</th>
+            <th class="wn3-col" style="display:none">Google</th>
           </tr></thead>
           <tbody id="hourlyBody"></tbody>
         </table>
@@ -2918,6 +3977,7 @@ function weatherEmoji(symbol){
   if(s.includes('thunder')) return '⛈️';
   if(s.includes('sleet')) return '🌨️';
   if(s.includes('snow')) return '❄️';
+  if(!isNight && (s.startsWith('lightrainshowers')||s.startsWith('rainshowers'))) return '🌦️';
   if(s.includes('rainshowers')||s.includes('heavyrain')||s.includes('rain')) return '🌧️';
   if(s.includes('fog')) return '🌫️';
   if(s.includes('partlycloudy')) return isNight ? '🌙☁️' : '⛅';
@@ -2925,6 +3985,21 @@ function weatherEmoji(symbol){
   if(s.includes('clearsky')||s.includes('fair')) return isNight ? '🌙' : '☀️';
   if(isNight) return '🌙';
   return '🌤️';
+}
+
+// Dagssymbol. Litt regn på en ellers solrik dag skal ikke se ut som en regnværsdag:
+// regnsymbol først når det regner mye eller lenge, ellers sol med byger.
+function dagIkon(x){
+  const sun=x.sun_hours ?? 0;
+  const regn=x.rain_total ?? 0;
+  const vate=x.wet_hours ?? 0;
+  if((x.gust_max??0)>=15) return '🌬️';
+  if(regn>=5 || vate>=5 || (regn>=1 && sun<3)) return '🌧️';
+  if(regn>=0.5) return sun>=3 ? '🌦️' : '🌧️';
+  if(sun>=7) return '☀️';
+  if(sun>=4) return '🌤️';
+  if(sun>=2) return '⛅';
+  return '☁️';
 }
 
 function windArrow(deg){
@@ -3009,6 +4084,7 @@ function riskTag(d){
 // Hovedrendering
 // ============================================================
 let mainChart=null;
+let KILDE='Yr';
 
 async function loadForecast(lat,lon,name){
   setStatus('Henter varsel …');
@@ -3016,19 +4092,30 @@ async function loadForecast(lat,lon,name){
     const r=await fetch(`/ver/api/aktivt-varsel?lat=${lat}&lon=${lon}&sted=${encodeURIComponent(name||'Valgt sted')}`);
     const d=await r.json();
     if(!r.ok){setStatus(d.error||'Feil');return;}
+    // Glem Google-varselet for forrige sted FØR nytt sted tegnes. Ellers ble
+    // WeatherNext for Bergen sammenlignet med Yr for f.eks. Alicante time for time.
+    wn3Req++; wn3=null; wn3ByHour=null;
     renderData(d);
     cachePlace(d.coords?.lat ?? lat, d.coords?.lon ?? lon, d.sted || name || 'Valgt sted');
+    loadAI(d.coords?.lat ?? lat, d.coords?.lon ?? lon, d.sted || name || 'Valgt sted');
     setStatus('');
+    loadWN3(d.coords?.lat ?? lat, d.coords?.lon ?? lon);
   }catch(e){
     setStatus('Kunne ikke hente varsel.');
   }
 }
 
 function renderData(d){
+  lastData=d;
+  yrDagAntall=null;
   document.getElementById('results').style.display='block';
 
   // Header
   document.getElementById('placeName').textContent=d.sted;
+  KILDE=(d.kilde&&d.kilde.navn)||'Yr';
+  document.querySelectorAll('.kilde-navn').forEach(e=>e.textContent=KILDE);
+  const kEl=document.getElementById('kildeInfo');
+  if(kEl) kEl.textContent=d.kilde?`Varsel: ${d.kilde.navn} (${d.kilde.modell})`:'';
   document.getElementById('placeCoords').textContent=`${d.coords.lat.toFixed(4)}° N, ${d.coords.lon.toFixed(4)}° Ø`;
   document.getElementById('updated').textContent=`Oppdatert ${new Date(d.hentet).toLocaleString('no-NO',{hour:'2-digit',minute:'2-digit',day:'2-digit',month:'2-digit'})}`;
 
@@ -3040,7 +4127,22 @@ function renderData(d){
   document.getElementById('verdictText').textContent=v.text;
 
   // Kvalitet
-  document.getElementById('quality').innerHTML=`<span class="quality-chip">Kvalitet ${d.quality.score}/5 · ${d.quality.label}</span><span>${d.quality.reason||''}</span>`;
+  const pt=d.precip_trend;
+  let trendChip='';
+  if(pt){
+    const cls=pt.direction==='over'?'trend-over':(pt.direction==='under'?'trend-under':'');
+    const pil=pt.direction==='over'?'▲':(pt.direction==='under'?'▼':'≈');
+    const fortegn=pt.diff_mm>0?'+':'';
+    trendChip=`<span class="trend-chip ${cls}" title="${pt.text}">${pil} ${pt.label}: ${pt.actual_mm} mm hittil i dag mot ${pt.expected_mm} mm varslet (${fortegn}${pt.diff_mm} mm)</span>`;
+  }
+  document.getElementById('quality').innerHTML=`<span class="quality-chip">Kvalitet ${d.quality.score}/5 · ${d.quality.label}</span>${trendChip}<span>${d.quality.reason||''}</span>`;
+
+  // Si tydelig hvor «faktisk»-tallene kommer fra: målestasjon eller modell.
+  const st=d.obs_station;
+  const kilde=st
+    ? `Før NÅ-linjen viser søylene <strong>målt</strong> nedbør fra ${st.navn} (${st.km} km unna). Den lilla linjen viser hva varselet sa i går for de samme timene. Etter NÅ-linjen er søylene prognose.`
+    : 'Før NÅ-linjen viser søylene beregnet nedbør (ingen målestasjon i nærheten). Den lilla linjen viser hva varselet sa i går for de samme timene. Etter NÅ-linjen er søylene prognose.';
+  document.getElementById('chartNote').innerHTML=kilde;
 
   // KPI-bånd
   const s=d.summary;
@@ -3062,6 +4164,7 @@ function renderData(d){
     return `<div class="seg ${b}" title="${label}"></div>`;
   }).join('');
 
+  lastHourly=hourly;
   drawMainChart(hourly);
 
   // Beste vinduer (rangert liste)
@@ -3095,13 +4198,8 @@ function renderData(d){
 
   document.getElementById('dailyGrid').innerHTML=daily.map((x,idx)=>{
     const day=new Date(x.date).toLocaleDateString('no-NO',{weekday:'short',day:'numeric',month:'short'});
-    let icon='☀️';
     const sun=x.sun_hours ?? 0;
-    if((x.gust_max??0)>=15) icon='🌬️';
-    else if((x.rain_total??0)>=1.5) icon='🌧️';
-    else if(sun<2) icon='☁️';
-    else if(sun<5) icon='⛅';
-    else icon='☀️';
+    const icon=dagIkon(x);
     const sunStr=sun>0?`☀️ ${sun} soltimer`:`☁️ ingen sol`;
     return `<div class="daily-cell" data-day-idx="${idx}">
       <span class="d-arrow">▼</span>
@@ -3111,6 +4209,9 @@ function renderData(d){
       <div class="d-sun">${sunStr}</div>
     </div>`;
   }).join('');
+
+  renderDagEnighet();
+  renderEnighet();
 
   // Klikk-handlere for daglig-celler
   document.querySelectorAll('.daily-cell').forEach(cell=>{
@@ -3141,14 +4242,19 @@ function renderData(d){
 }
 
 function renderHourlyTable(hours,titleLabel){
+  lastTable={hours,titleLabel};
   const futureHours=(hours||[]).filter(h=>!h.is_history);
+  const kunGoogle=futureHours.length>0 && futureHours.every(h=>h.kilde==='google');
+  const visWn3=!!wn3ByHour && !kunGoogle;
+  document.querySelectorAll('.wn3-col').forEach(el=>el.style.display=visWn3?'':'none');
+  document.querySelectorAll('.yr-lbl').forEach(el=>el.style.display=visWn3?'':'none');
   document.getElementById('hourlyTitle').textContent=`Detaljert timesoversikt – ${titleLabel}`;
   document.getElementById('hourlyBody').innerHTML=futureHours.map(h=>{
     const b=verdictBucket(h.activity,h.time);
     const rowClass=b==='good'?'row-good':(b==='night'?'row-night':'');
     const rainRange=(h.rain_min!=null&&h.rain_max!=null)?` <span class="muted">(${h.rain_min}–${h.rain_max})</span>`:'';
     const rainProb=(h.rain_prob!=null && h.rain_prob>0)?` <span class="muted">(${h.rain_prob}%)</span>`:'';
-    const windBadge=`${windStrengthIcon(h.wind)} ${h.wind} m/s <span class="muted">(kast ${h.gust})</span>`;
+    const windBadge=`${windStrengthIcon(h.wind)} ${h.wind} m/s`+(h.gust!=null?` <span class="muted">(kast ${h.gust})</span>`:'');
     return `<tr class="${rowClass}">
       <td class="time-cell">${weatherEmoji(h.symbol)} kl. ${fmtLocal(h.time,{hour:'2-digit',minute:'2-digit'})}</td>
       <td class="num">${h.temp??'–'}°</td>
@@ -3156,6 +4262,7 @@ function renderHourlyTable(hours,titleLabel){
       <td class="num">${windBadge}</td>
       <td>${windArrow(h.wind_deg)} ${h.wind_dir||'–'}</td>
       <td>${h.activity||''}</td>
+      ${visWn3?enighetCell(h):''}
     </tr>`;
   }).join('');
 }
@@ -3170,11 +4277,24 @@ function showDayDetail(day){
   const title=new Date(day.date).toLocaleDateString('no-NO',{weekday:'long',day:'numeric',month:'long'});
   document.getElementById('dayDetailTitle').textContent=title;
 
-  // Statistikk-kort
+  // Statistikk-kort. Med Google: samme snitt som grafen, med Yr og Google under.
+  let tempTxt=`${day.temp_min}° – ${day.temp_max}°`, regnTxt=`${day.rain_total}<small> mm</small>`, tempKilde='', regnKilde='';
+  const hs=(day.hours||[]);
+  const sm=hs.map(h=>({h,s:sammenlign(h)}));
+  if(sm.some(x=>x.s)){
+    const temps=sm.map(x=>x.s?x.s.komb.temp:x.h.temp).filter(v=>v!=null);
+    const regn=sm.reduce((a,x)=>a+(x.s?x.s.komb.regn:(x.h.rain??0)),0);
+    const yrR=sm.reduce((a,x)=>a+(x.s?x.s.yr.regn:0),0), gR=sm.reduce((a,x)=>a+(x.s?(x.s.g.regn??0):0),0);
+    const yrT=sm.filter(x=>x.s).map(x=>x.s.yr.temp), gT=sm.filter(x=>x.s).map(x=>x.s.g.temp);
+    tempTxt=`${f1(Math.min(...temps))}° – ${f1(Math.max(...temps))}°`;
+    regnTxt=`${f1(regn)}<small> mm</small>`;
+    tempKilde=`<div class="muted" style="font-size:11px">${KILDE} maks ${f1(Math.max(...yrT))}° · Google ${f1(Math.max(...gT))}°</div>`;
+    regnKilde=`<div class="muted" style="font-size:11px">${KILDE} ${f1(yrR)} · Google ${f1(gR)} mm</div>`;
+  }
   document.getElementById('dayStats').innerHTML=`
-    <div class="day-stat"><div class="ds-lbl">Temperatur</div><div class="ds-val">${day.temp_min}° – ${day.temp_max}°</div></div>
-    <div class="day-stat"><div class="ds-lbl">Nedbør totalt</div><div class="ds-val">${day.rain_total}<small> mm</small></div></div>
-    <div class="day-stat"><div class="ds-lbl">Soltimer</div><div class="ds-val">${day.sun_hours ?? 0}<small> t</small></div></div>
+    <div class="day-stat"><div class="ds-lbl">Temperatur</div><div class="ds-val">${tempTxt}</div>${tempKilde}</div>
+    <div class="day-stat"><div class="ds-lbl">Nedbør totalt</div><div class="ds-val">${regnTxt}</div>${regnKilde}</div>
+    <div class="day-stat"><div class="ds-lbl">Soltimer</div><div class="ds-val">${day.sun_hours ?? '–'}<small> t</small></div></div>
     <div class="day-stat"><div class="ds-lbl">Maks vind</div><div class="ds-val">${day.wind_max ?? '–'}<small> m/s</small></div></div>
     <div class="day-stat"><div class="ds-lbl">Maks kast</div><div class="ds-val">${day.gust_max ?? '–'}<small> m/s</small></div></div>
   `;
@@ -3192,6 +4312,8 @@ function showDayDetail(day){
   }
 
   // Timesgraf for dagen
+  lastDay=day;
+  renderDagDetaljEnighet();
   drawDayChart(day.hours||[], b6);
 
   panel.classList.add('show');
@@ -3200,9 +4322,21 @@ function showDayDetail(day){
 
 function drawDayChart(hours,b6){
   const labels=hours.map(h=>String(new Date(h.time).getHours()).padStart(2,'0'));
-  const temp=hours.map(h=>h.temp);
-  const rain=hours.map(h=>h.rain ?? 0);
+  // På en enkelt dag vises Yr og Google side om side time for time: avstanden
+  // mellom dem, og Googles eget usikkerhetsbånd, sier noe om hvor sikkert varselet er.
+  const samm=hours.map(h=>sammenlign(h));
+  const kunGoogle=hours.length>0 && hours.every(h=>h.kilde==='google');
+  const gw=hours.map(h=>{const t=new Date(h.time).getTime(); return t>=Date.now()-3600000?wn3At(h.time):null;});
+  const medGoogle=samm.some(Boolean) || kunGoogle;
+  const temp=hours.map(h=>kunGoogle?null:h.temp);
+  const rain=hours.map(h=>kunGoogle?null:(h.rain ?? 0));
   const wind=hours.map(h=>h.wind ?? 0);
+  const gTemp=gw.map(w=>w?.temp?.mean ?? null);
+  const gP10=gw.map(w=>w?.temp?.p10 ?? null);
+  const gP90=gw.map(w=>w?.temp?.p90 ?? null);
+  const gRain=gw.map(w=>w?.regn ? w.regn.mean : null);
+  document.getElementById('dayLegend').style.display=medGoogle?'flex':'none';
+  document.querySelectorAll('#dayLegend .yr-leg').forEach(el=>el.style.display=kunGoogle?'none':'');
 
   // Custom plugin: marker beste 6t-blokk med grønn bakgrunn
   let startIdx=-1;
@@ -3229,21 +4363,38 @@ function drawDayChart(hours,b6){
   const best6Plugin={
     id:'best6Box',
     beforeDatasetsDraw(chart){
-      if(startIdx<0) return;
       const xScale=chart.scales.x;
       const yArea=chart.chartArea;
-      const x1=xScale.getPixelForValue(startIdx)-((xScale.getPixelForValue(1)-xScale.getPixelForValue(0))/2);
-      const x2=xScale.getPixelForValue(startIdx+5)+((xScale.getPixelForValue(1)-xScale.getPixelForValue(0))/2);
+      const bredde=(xScale.getPixelForValue(1)-xScale.getPixelForValue(0));
       const ctx=chart.ctx;
       ctx.save();
-      ctx.fillStyle='rgba(134,239,172,0.25)';
-      ctx.fillRect(x1, yArea.top, x2-x1, yArea.bottom-yArea.top);
+      if(startIdx>=0){
+        const x1=xScale.getPixelForValue(startIdx)-bredde/2;
+        const x2=xScale.getPixelForValue(startIdx+5)+bredde/2;
+        ctx.fillStyle='rgba(134,239,172,0.25)';
+        ctx.fillRect(x1, yArea.top, x2-x1, yArea.bottom-yArea.top);
+      }
+      // Timer der Yr og Google er uenige: gul stripe nederst i grafen.
+      samm.forEach((sm,i)=>{
+        if(!sm||!sm.uenig) return;
+        ctx.fillStyle='rgba(245,158,11,0.85)';
+        ctx.fillRect(xScale.getPixelForValue(i)-bredde/2+1, yArea.bottom-4, bredde-2, 4);
+        ctx.fillStyle='rgba(245,158,11,0.10)';
+        ctx.fillRect(xScale.getPixelForValue(i)-bredde/2, yArea.top, bredde, yArea.bottom-yArea.top-4);
+      });
       ctx.restore();
     }
   };
 
   const ctx=document.getElementById('dayChart').getContext('2d');
   if(dayChart) dayChart.destroy();
+
+  const googleSett=medGoogle?[
+    {type:'line',label:'Google p10',data:gP10,borderWidth:0,pointRadius:0,pointHoverRadius:0,fill:false,tension:0.35,yAxisID:'yTemp',order:1,spanGaps:false},
+    {type:'line',label:'Google p90',data:gP90,borderWidth:0,pointRadius:0,pointHoverRadius:0,fill:'-1',backgroundColor:'rgba(13,148,136,0.13)',tension:0.35,yAxisID:'yTemp',order:1,spanGaps:false},
+    {type:'line',label:'Google temp',data:gTemp,borderColor:'rgba(13,148,136,1)',borderWidth:2,pointRadius:0,pointHoverRadius:3,fill:false,tension:0.35,yAxisID:'yTemp',order:1,spanGaps:false},
+    {type:'bar',label:'Google regn',data:gRain,backgroundColor:'rgba(13,148,136,0.7)',yAxisID:'yRain',order:2,barPercentage:0.9,categoryPercentage:0.8}
+  ]:[];
 
   dayChart=new Chart(ctx,{
     plugins:[best6Plugin,symbolPlugin],
@@ -3258,8 +4409,9 @@ function drawDayChart(hours,b6){
           yAxisID:'yRain',
           order:2,
           barPercentage:0.9,
-          categoryPercentage:0.9
+          categoryPercentage:medGoogle?0.8:0.9
         },
+        ...googleSett.filter(d=>d.type==='bar'),
         {
           type:'line',
           label:'Temperatur',
@@ -3268,7 +4420,7 @@ function drawDayChart(hours,b6){
           backgroundColor:'rgba(234,88,12,0.08)',
           borderWidth:2,
           tension:0.35,
-          fill:true,
+          fill:!medGoogle,
           pointRadius:0,
           pointHoverRadius:3,
           yAxisID:'yTemp',
@@ -3278,16 +4430,17 @@ function drawDayChart(hours,b6){
           type:'line',
           label:'Vind',
           data:wind,
-          borderColor:'rgba(2,132,199,0.9)',
-          backgroundColor:'rgba(2,132,199,0.05)',
-          borderWidth:1.8,
+          borderColor:'rgba(100,116,139,0.8)',
+          borderDash:[3,3],
+          borderWidth:1.5,
           tension:0.25,
           fill:false,
           pointRadius:0,
           pointHoverRadius:3,
           yAxisID:'yWind',
           order:0
-        }
+        },
+        ...googleSett.filter(d=>d.type==='line')
       ]
     },
     options:{
@@ -3298,12 +4451,24 @@ function drawDayChart(hours,b6){
       plugins:{
         legend:{display:false},
         tooltip:{
+          filter:(item)=>['Temperatur','Nedbør','Vind'].includes(item.dataset.label),
           callbacks:{
-            title:(items)=>`kl. ${items[0].label}:00`,
+            title:(items)=>{
+              const sm=samm[items[0].dataIndex];
+              return `kl. ${items[0].label}:00`+(sm&&sm.uenig?'  ⚠ uenige':'');
+            },
             label:(ctx)=>{
-              if(ctx.dataset.label==='Temperatur') return `Temp: ${ctx.parsed.y?.toFixed(1)}°`;
-              if(ctx.dataset.label==='Nedbør') return `Regn: ${ctx.parsed.y?.toFixed(1)} mm`;
-              if(ctx.dataset.label==='Vind') return `Vind: ${ctx.parsed.y?.toFixed(1)} m/s`;
+              const i=ctx.dataIndex, w=gw[i];
+              if(ctx.dataset.label==='Temperatur'){
+                const yr=temp[i]!=null?`${KILDE} ${temp[i].toFixed(1)}°`:`${KILDE} –`;
+                const g=w?.temp?`, Google ${w.temp.mean.toFixed(1)}° (80 %: ${w.temp.p10.toFixed(1)} til ${w.temp.p90.toFixed(1)})`:'';
+                return `Temp: ${yr}${g}`;
+              }
+              if(ctx.dataset.label==='Nedbør'){
+                const g=w?.regn?`, Google ${w.regn.mean.toFixed(1)} mm (opptil ${(w.regn.p90??w.regn.mean).toFixed(1)})`:'';
+                return `Regn: ${KILDE} ${(rain[i]??0).toFixed(1)} mm${g}`;
+              }
+              if(ctx.dataset.label==='Vind') return `Vind: ${ctx.parsed.y?.toFixed(1)} m/s`+(w?.vind?`, Google ${w.vind.mean.toFixed(1)}`:'');
               return '';
             }
           }
@@ -3325,6 +4490,495 @@ document.getElementById('dayDetailClose').addEventListener('click',()=>{
 });
 
 // ============================================================
+// Google WeatherNext 3
+// ============================================================
+let lastHourly=null, lastTable=null, lastData=null;
+let wn3=null, wn3ByHour=null, wn3Req=0, wn3Chart=null;
+
+function wn3At(iso){
+  if(!wn3ByHour || !iso) return null;
+  return wn3ByHour.get(new Date(iso).getTime()) || null;
+}
+function wn3Show(){ return !!wn3ByHour; }
+
+// ---------- Yr + Google til ett varsel ----------
+// Yr (MET Nordic, 1 km) er best de første døgnene i norsk terreng, så Yr veier
+// tyngst der. Lenger ut veier de likt. Vektene kan justeres når treffsikkerhets-
+// loggen har nok data til å si hvem som faktisk treffer best per ledetid.
+const GRENSE={temp:1.5, regn:1.0, vått:0.3, tørt:0.1};
+function yrVekt(iso){
+  const t=(new Date(iso).getTime()-Date.now())/3600000;
+  return t<48 ? 0.65 : 0.5;
+}
+function sammenlign(h){
+  if(!h || h.is_history || h.temp==null || h.kilde==='google') return null;
+  // Timer som har vært, viser målt vær, ikke varsel.
+  if(new Date(h.time).getTime() < Date.now()-3600000) return null;
+  const w=wn3At(h.time);
+  if(!w || !w.temp) return null;
+  const yr={temp:h.temp, regn:h.rain??0};
+  const g={temp:w.temp.mean, regn:w.regn?w.regn.mean:null};
+  const a=yrVekt(h.time);
+  const komb={
+    temp:a*yr.temp+(1-a)*g.temp,
+    regn:g.regn==null ? yr.regn : a*yr.regn+(1-a)*g.regn
+  };
+  const uenigTemp=Math.abs(yr.temp-g.temp)>GRENSE.temp;
+  const uenigRegn=g.regn!=null && (
+    Math.abs(yr.regn-g.regn)>GRENSE.regn ||
+    (yr.regn>=GRENSE.vått && g.regn<GRENSE.tørt) ||
+    (g.regn>=GRENSE.vått && yr.regn<GRENSE.tørt)
+  );
+  return {yr,g,komb,uenigTemp,uenigRegn,uenig:uenigTemp||uenigRegn};
+}
+const f1=v=>v.toFixed(1).replace('.',',');
+
+function enighetCell(h){
+  const s=sammenlign(h);
+  const w=s?wn3At(h.time):null;
+  if(!s||!w) return '<td class="muted">–</td>';
+  const band=(w.temp.p10!=null&&w.temp.p90!=null)?` <span class="muted">(${Math.round(w.temp.p10)}–${Math.round(w.temp.p90)})</span>`:'';
+  const regn=s.g.regn!=null?` · ${f1(s.g.regn)} mm`:'';
+  const tekst=`${f1(s.g.temp)}°${band}${regn}`;
+  if(!s.uenig) return `<td class="enig-cell">✔ ${tekst}</td>`;
+  return `<td class="uenig-cell" title="${KILDE} og Google er uenige denne timen">⚠ ${tekst}</td>`;
+}
+
+function fyllEnighet(el, hours, periodeTekst, visOppsummering, fotnote){
+  const timer=[];
+  const sett=new Set();
+  for(const h of hours){
+    const t=new Date(h.time).getTime();
+    if(sett.has(t)) continue;
+    sett.add(t);
+    const s=sammenlign(h);
+    if(s) timer.push({t,h,s});
+  }
+  timer.sort((a,b)=>a.t-b.t);
+  if(timer.length<4){ el.style.display='none'; return; }
+
+  // Slå sammen påfølgende uenige timer til perioder.
+  const perioder=[];
+  let cur=null;
+  for(const x of timer){
+    if(x.s.uenig){
+      if(cur && x.t-cur.slutt<=3600000){ cur.slutt=x.t; cur.timer.push(x); }
+      else { cur={start:x.t,slutt:x.t,timer:[x]}; perioder.push(cur); }
+    }else cur=null;
+  }
+  const kl=t=>new Date(t).toLocaleTimeString('no-NO',{hour:'2-digit',minute:'2-digit'});
+  const dag=t=>new Date(t).toLocaleDateString('no-NO',{weekday:'long'});
+  const iDag=new Date().toDateString();
+  const flereDager=new Set(timer.map(x=>new Date(x.t).toDateString())).size>1;
+  const når=p=>{
+    const d=(flereDager && new Date(p.start).toDateString()!==iDag)?`${dag(p.start)} `:'';
+    return `${d}kl. ${kl(p.start)}–${kl(p.slutt+3600000)}`;
+  };
+  const kombRegn=timer.reduce((s,x)=>s+x.s.komb.regn,0);
+  const tmin=Math.min(...timer.map(x=>x.s.komb.temp)), tmax=Math.max(...timer.map(x=>x.s.komb.temp));
+  const oppsummering=visOppsummering?` ${periodeTekst[0].toUpperCase()+periodeTekst.slice(1)}: ${f1(tmin)}° til ${f1(tmax)}°, ${kombRegn<0.2?'opphold':f1(kombRegn)+' mm nedbør'}.`:'';
+
+  // Bare perioder som betyr noe for folk: minst 2 timer, eller uenighet om regn.
+  const viktige=perioder
+    .filter(p=>p.timer.length>=2 || p.timer.some(x=>x.s.uenigRegn))
+    .map(p=>{
+      const yrR=p.timer.reduce((s,x)=>s+x.s.yr.regn,0);
+      const gR=p.timer.reduce((s,x)=>s+(x.s.g.regn??0),0);
+      const dT=p.timer.reduce((s,x)=>s+(x.s.g.temp-x.s.yr.temp),0)/p.timer.length;
+      const regnUenig=p.timer.some(x=>x.s.uenigRegn);
+      let tekst;
+      if(regnUenig){
+        const hvem=yrR>gR ? `${KILDE} venter ${f1(yrR)} mm, Google bare ${f1(gR)} mm` : `Google venter ${f1(gR)} mm, ${KILDE} bare ${f1(yrR)} mm`;
+        tekst=`${når(p)}: uenige om regn. ${hvem}.`;
+      }else{
+        tekst=`${når(p)}: Google er ${f1(Math.abs(dT))}° ${dT>0?'varmere':'kaldere'} enn ${KILDE}.`;
+      }
+      return {tekst,start:p.start,vekt:Math.abs(yrR-gR)+Math.abs(dT)};
+    })
+    .sort((a,b)=>b.vekt-a.vekt).slice(0,3)
+    .sort((a,b)=>a.start-b.start);
+
+  el.style.display='flex';
+  if(!viktige.length){
+    el.className='enighet enig';
+    el.innerHTML=`<span class="ik">✔</span><div><strong>${KILDE} og Google er enige ${periodeTekst}.</strong>${oppsummering}
+      <div class="kilde">${fotnote.enig}</div></div>`;
+  }else{
+    el.className='enighet uenig';
+    el.innerHTML=`<span class="ik">⚠</span><div><strong>${KILDE} og Google er uenige ${periodeTekst}.</strong>${oppsummering}
+      <ul>${viktige.map(v=>`<li>${v.tekst}</li>`).join('')}</ul>
+      <div class="kilde">${fotnote.uenig}</div></div>`;
+  }
+}
+
+function renderEnighet(){
+  const el=document.getElementById('enighet');
+  if(!wn3ByHour || !lastData){ el.style.display='none'; return; }
+  const nå=Date.now(), slutt=nå+24*3600000;
+  const hours=[];
+  for(const d of (lastData.daily||[])) for(const h of (d.hours||[])){
+    const t=new Date(h.time).getTime();
+    if(t>=nå-3600000 && t<slutt) hours.push(h);
+  }
+  fyllEnighet(el, hours, 'det neste døgnet', true, {
+    enig:'Tallene i grafen er et snitt av de to varslene.',
+    uenig:'Grafen viser snittet. Der de er uenige, er området mellom dem gult.'});
+}
+
+let lastDay=null;
+function renderDagDetaljEnighet(){
+  const el=document.getElementById('dagEnighet');
+  if(!wn3ByHour || !lastDay){ el.style.display='none'; return; }
+  const iDag=new Date(lastDay.date+'T12:00:00').toDateString()===new Date().toDateString();
+  fyllEnighet(el, lastDay.hours||[], iDag?'resten av dagen':'denne dagen', false, {
+    enig:`Grafen og tabellen under viser ${KILDE} og Google time for time.`,
+    uenig:`Grafen og tabellen under viser ${KILDE} og Google time for time. Uenige timer er merket gult.`});
+}
+
+// Dagene etter at Yr slutter: bare Google, tydelig merket som usikre.
+let yrDagAntall=null;
+function renderGoogleDager(){
+  if(!wn3 || !lastData) return;
+  const grid=document.getElementById('dailyGrid');
+  grid.querySelectorAll('.google-dag').forEach(el=>el.remove());
+  const daily=lastData.daily||[];
+  if(yrDagAntall==null || daily.length<yrDagAntall) yrDagAntall=daily.filter(d=>!d.kunGoogle).length;
+  daily.length=yrDagAntall;
+  const sisteYr=daily.length?daily[daily.length-1].date:'';
+
+  const dager=new Map();
+  for(const h of wn3.timer){
+    const key=new Date(h.t).toLocaleDateString('sv-SE',{timeZone:'Europe/Oslo'});
+    if(key<=sisteYr) continue;
+    if(!dager.has(key)) dager.set(key,[]);
+    dager.get(key).push(h);
+  }
+  const osloTime=iso=>Number(new Date(iso).toLocaleString('en-GB',{timeZone:'Europe/Oslo',hour:'2-digit',hour12:false}));
+  for(const [key,hrs] of dager){
+    if(hrs.length<12) continue;  // siste, halve døgn tas ikke med
+    const tm=hrs.map(h=>h.temp?.mean).filter(v=>v!=null);
+    const p10=hrs.map(h=>h.temp?.p10).filter(v=>v!=null);
+    const p90=hrs.map(h=>h.temp?.p90).filter(v=>v!=null);
+    const regn=hrs.reduce((a,h)=>a+(h.regn?.mean??0),0);
+    const dag=hrs.filter(h=>{const t=osloTime(h.t); return t>=8&&t<=20;});
+    const sky=dag.map(h=>h.sky?.mean).filter(v=>v!=null);
+    const skySnitt=sky.length?sky.reduce((a,b)=>a+b,0)/sky.length:70;
+    const vind=hrs.map(h=>h.vind?.mean).filter(v=>v!=null);
+    const timer=hrs.map(h=>({
+      time:h.t, kilde:'google',
+      temp:h.temp?Math.round(h.temp.mean*10)/10:null,
+      rain:h.regn?Math.round(h.regn.mean*10)/10:0,
+      wind:h.vind?Math.round(h.vind.mean*10)/10:null,
+      gust:null,
+      wind_deg:h.vindretning??null,
+      wind_dir:h.vindretning!=null?['N','NØ','Ø','SØ','S','SV','V','NV'][Math.round(h.vindretning/45)%8]:'',
+      cloud:h.sky?.mean??null,
+      activity:'',
+      symbol:(h.regn&&h.regn.mean>=0.3)?'rain':(h.sky&&h.sky.mean<40?'clearsky_day':(h.sky&&h.sky.mean<70?'partlycloudy_day':'cloudy'))
+    }));
+    daily.push({
+      date:key, kunGoogle:true,
+      temp_min:tm.length?Math.round(Math.min(...tm)*10)/10:null,
+      temp_max:tm.length?Math.round(Math.max(...tm)*10)/10:null,
+      rain_total:Math.round(regn*10)/10,
+      wind_max:vind.length?Math.round(Math.max(...vind)*10)/10:null,
+      gust_max:null, sun_hours:null, best_6h:null, hours:timer,
+      _spenn:[p10.length?Math.min(...p10):null, p90.length?Math.max(...p90):null],
+      _sky:skySnitt
+    });
+  }
+
+  daily.forEach((x,idx)=>{
+    if(!x.kunGoogle) return;
+    const dato=new Date(x.date+'T12:00:00').toLocaleDateString('no-NO',{weekday:'short',day:'numeric',month:'short'});
+    const icon=x.rain_total>=1.5?'🌧️':(x._sky<40?'☀️':(x._sky<70?'⛅':'☁️'));
+    const [lo,hi]=x._spenn;
+    const cell=document.createElement('div');
+    cell.className='daily-cell google-dag';
+    cell.dataset.dayIdx=idx;
+    cell.title=`${KILDE} varsler ikke så langt frem. Tallene er fra Google WeatherNext, og usikkerheten er stor så langt ut.`;
+    cell.innerHTML=`<span class="d-arrow">▼</span>
+      <div class="d-day">${dato}</div>
+      <div class="d-icon-temp"><span class="d-icon">${icon}</span><span class="d-temp">${Math.round(x.temp_max)}°</span></div>
+      <div class="d-meta">${Math.round(x.temp_min)}° · ${f1(x.rain_total)} mm</div>
+      ${lo!=null&&hi!=null?`<div class="d-meta">80 %: ${Math.round(lo)}–${Math.round(hi)}°</div>`:''}
+      <div class="d-kilde">Bare Google · usikkert</div>`;
+    cell.addEventListener('click',()=>{
+      const wasActive=cell.classList.contains('active');
+      document.querySelectorAll('.daily-cell.active').forEach(el=>el.classList.remove('active'));
+      if(wasActive){ document.getElementById('dayDetail').classList.remove('show'); return; }
+      cell.classList.add('active');
+      showDayDetail(x);
+      const dayLabel=new Date(x.date+'T12:00:00').toLocaleDateString('no-NO',{weekday:'long',day:'numeric',month:'short'});
+      renderHourlyTable(x.hours, dayLabel+' (bare Google)');
+    });
+    grid.appendChild(cell);
+  });
+}
+
+function renderDagEnighet(){
+  if(!wn3ByHour || !lastData) return;
+  const daily=lastData.daily||[];
+  document.querySelectorAll('.daily-cell').forEach(cell=>{
+    const d=daily[Number(cell.dataset.dayIdx)];
+    cell.querySelector('.d-enig')?.remove();
+    if(!d) return;
+    const sm=(d.hours||[]).map(h=>({h,s:sammenlign(h)}));
+    const med=sm.filter(x=>x.s);
+    if(med.length<4){
+      // Lenger frem enn Googles timesvarsel: vis Googles dagsvarsel hvis det finnes.
+      const gd=(wn3?.dager||[]).find(g=>g.date===String(d.date).slice(0,10));
+      if(!gd || gd.tmax==null) return;
+      const mm=(gd.day_rain??0)+(gd.night_rain??0);
+      const div=document.createElement('div');
+      div.className='d-enig google';
+      div.title=`Googles dagsvarsel: dag (07-19) ${f1(gd.day_rain??0)} mm, natt (19-07) ${f1(gd.night_rain??0)} mm${gd.day_text?'. '+gd.day_text:''}`;
+      div.textContent=`Google: ${Math.round(gd.tmax)}°/${Math.round(gd.tmin)}° · ${f1(mm)} mm`;
+      cell.appendChild(div);
+      return;
+    }
+    // Kortet viser samme snitt som grafen: Google der den finnes, ellers Yr.
+    const temps=sm.map(x=>x.s?x.s.komb.temp:x.h.temp).filter(v=>v!=null);
+    const regn=sm.reduce((a,x)=>a+(x.s?x.s.komb.regn:(x.h.rain??0)),0);
+    const tEl=cell.querySelector('.d-temp'), mEl=cell.querySelector('.d-meta');
+    if(tEl && temps.length) tEl.textContent=`${Math.round(Math.max(...temps))}°`;
+    if(mEl && temps.length) mEl.textContent=`${Math.round(Math.min(...temps))}° · ${f1(regn)} mm`;
+
+    const yrR=med.reduce((a,x)=>a+x.s.yr.regn,0), gR=med.reduce((a,x)=>a+(x.s.g.regn??0),0);
+    const yrT=Math.max(...med.map(x=>x.s.yr.temp)), gT=Math.max(...med.map(x=>x.s.g.temp));
+    const regnUenig=Math.abs(yrR-gR)>2 && Math.max(yrR,gR)>=1;
+    const tempUenig=Math.abs(yrT-gT)>2;
+    const div=document.createElement('div');
+    div.title=`${KILDE}: ${f1(yrR)} mm, maks ${f1(yrT)}°. Google: ${f1(gR)} mm, maks ${f1(gT)}°.`;
+    if(regnUenig||tempUenig){
+      div.className='d-enig uenig';
+      const deler=[];
+      if(regnUenig) deler.push(`${KILDE} ${f1(yrR)} / Google ${f1(gR)} mm`);
+      if(tempUenig) deler.push(`${KILDE} ${Math.round(yrT)}° / Google ${Math.round(gT)}°`);
+      div.innerHTML=`⚠ Uenige<br>${deler.join('<br>')}`;
+    }else{
+      div.className='d-enig';
+      div.textContent=`✔ ${KILDE} og Google enige`;
+    }
+    cell.appendChild(div);
+  });
+}
+function wn3Cell(iso){
+  const w=wn3At(iso);
+  if(!w || !w.temp) return '–';
+  const regn=w.regn?`${w.regn.mean.toFixed(1)} mm`:'– mm';
+  const vind=w.vind?`${w.vind.mean.toFixed(1)} m/s`:'';
+  return `${w.temp.mean.toFixed(1)}° · ${regn}${vind?' · '+vind:''}`;
+}
+
+async function loadWN3(lat,lon){
+  const req=++wn3Req;
+  wn3=null; wn3ByHour=null;
+  document.getElementById('wn3Card').style.display='none';
+  document.getElementById('uenigLegend').style.display='none';
+  document.getElementById('enighet').style.display='none';
+  try{
+    let r=await fetch(`/ver/api/weathernext?lat=${lat}&lon=${lon}`);
+    // WeatherNext finnes bare for de faste stedene. Ellers: Googles vær-API for
+    // akkurat dette stedet (48 timer, begrenset antall oppslag per døgn).
+    if(!r.ok) r=await fetch(`/ver/api/google-punkt?lat=${lat}&lon=${lon}`);
+    if(!r.ok) return;  // ikke tilgjengelig: siden viser bare Yr
+    const d=await r.json();
+    if(req!==wn3Req || !d.timer || !d.timer.length) return;
+    wn3=d;
+    wn3ByHour=new Map(d.timer.map(h=>[new Date(h.t).getTime(),h]));
+  }catch(e){ return; }
+  document.getElementById('uenigLegend').style.display='';
+  if(lastHourly) drawMainChart(lastHourly);
+  renderEnighet();
+  renderDagEnighet();
+  renderGoogleDager();
+  if(lastDay && document.getElementById('dayDetail').classList.contains('show')) showDayDetail(lastDay);
+  if(lastTable) renderHourlyTable(lastTable.hours,lastTable.titleLabel);
+  renderWN3Card();
+}
+
+document.getElementById('wn3Details').addEventListener('toggle',(e)=>{
+  if(e.target.open && wn3) drawWN3Chart(wn3.timer);
+});
+
+function wn3MainDatasets(hourly){
+  if(!wn3Show()) return [];
+  // Skravert område mellom Yr og Google der de er uenige om temperaturen.
+  const lav=[], hoy=[];
+  hourly.forEach((h,i)=>{
+    const s=sammenlign(h);
+    const nabo=[hourly[i-1],hourly[i+1]].map(sammenlign).some(x=>x&&x.uenigTemp);
+    if(s && (s.uenigTemp || (nabo && s))){ lav.push(Math.min(s.yr.temp,s.g.temp)); hoy.push(Math.max(s.yr.temp,s.g.temp)); }
+    else { lav.push(null); hoy.push(null); }
+  });
+  return [
+    {type:'line',label:'Uenig lav',data:lav,borderWidth:0,pointRadius:0,pointHoverRadius:0,fill:false,tension:0.35,yAxisID:'yTemp',order:0,spanGaps:false},
+    {type:'line',label:'Uenig høy',data:hoy,borderWidth:0,pointRadius:0,pointHoverRadius:0,fill:'-1',backgroundColor:'rgba(245,158,11,0.28)',tension:0.35,yAxisID:'yTemp',order:0,spanGaps:false}
+  ];
+}
+
+function fmtInit(iso){
+  if(!iso) return '–';
+  return new Date(iso).toLocaleString('no-NO',{weekday:'short',day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'});
+}
+
+function renderWN3Card(){
+  if(!wn3) return;
+  const card=document.getElementById('wn3Card');
+  if(wn3.kilde==='google-api'){ card.style.display='none'; return; }  // WeatherNext-detaljer gjelder ikke
+  card.style.display='block';
+  const nå=Date.now();
+  const timer=wn3.timer;
+  const siste=timer[timer.length-1];
+  const horisont=Math.round((new Date(siste.t).getTime()-nå)/86400000*10)/10;
+  const modus={fast:'lagret varsel, oppdateres hver time',cache:'hentet nylig',live:'hentet nå'}[wn3.modus]||'';
+  const alderT=wn3.init_lang?Math.round((nå-new Date(wn3.init_lang).getTime())/3600000):null;
+  document.getElementById('wn3Meta').innerHTML=[
+    `<span>Modellkjøring 15 døgn: <b>${fmtInit(wn3.init_lang)}</b>${alderT!=null?` (${alderT} t gammel)`:''}</span>`,
+    wn3.init_kort?`<span>Nyeste timeskjøring: <b>${fmtInit(wn3.init_kort)}</b></span>`:'',
+    `<span>Rutenett: <b>${wn3.celle.lat.toFixed(1)}° N, ${wn3.celle.lon.toFixed(1)}° Ø</b> (ca. 11 km)</span>`,
+    `<span>Rekker til: <b>${horisont} døgn</b> frem</span>`,
+    modus?`<span class="muted">${modus}</span>`:''
+  ].join('');
+  if(document.getElementById('wn3Details').open) drawWN3Chart(timer);
+  renderWN3Days(timer);
+  document.getElementById('wn3Foot').textContent=
+    `Kilde: ${wn3.kilde}. ${wn3.attribusjon} Tallene er snittet av 64 ensemble-medlemmer. ` +
+    `«Høyt anslag» er summen av timenes p90 og er et øvre anslag, ikke p90 for hele døgnet. ` +
+    `Timesummer (nedbør, sol) gjelder timen som starter på klokkeslettet.`;
+}
+
+function renderWN3Days(timer){
+  const dager=new Map();
+  for(const h of timer){
+    const d=new Date(h.t);
+    const key=d.toLocaleDateString('sv-SE',{timeZone:'Europe/Oslo'});
+    const hour=Number(d.toLocaleString('en-GB',{timeZone:'Europe/Oslo',hour:'2-digit',hour12:false}));
+    if(!dager.has(key)) dager.set(key,[]);
+    dager.get(key).push({...h,_hour:hour});
+  }
+  const rows=[];
+  let maksRegn=0;
+  for(const [key,hrs] of dager){
+    const tm=hrs.map(h=>h.temp?.mean).filter(v=>v!=null);
+    const regn=hrs.reduce((s,h)=>s+(h.regn?.mean??0),0);
+    const regnHoy=hrs.reduce((s,h)=>s+(h.regn?.p90??h.regn?.mean??0),0);
+    const vind=hrs.map(h=>h.vind?.mean).filter(v=>v!=null);
+    const dag=hrs.filter(h=>h._hour>=8&&h._hour<=20);
+    const sky=dag.map(h=>h.sky?.mean).filter(v=>v!=null);
+    const sol=hrs.reduce((s,h)=>s+(h.sol?.mean??0),0)/1000;
+    const trykk=hrs.map(h=>h.trykk?.mean).filter(v=>v!=null);
+    maksRegn=Math.max(maksRegn,regn);
+    rows.push({key,n:hrs.length,tmin:tm.length?Math.min(...tm):null,tmax:tm.length?Math.max(...tm):null,regn,regnHoy,
+      vind:vind.length?Math.max(...vind):null,sky:sky.length?sky.reduce((a,b)=>a+b,0)/sky.length:null,sol,
+      trykk:trykk.length?trykk.reduce((a,b)=>a+b,0)/trykk.length:null});
+  }
+  const f=(v,d=1)=>v==null?'–':v.toFixed(d);
+  document.getElementById('wn3DaysBody').innerHTML=rows.map(r=>{
+    const dato=new Date(r.key+'T12:00:00').toLocaleDateString('no-NO',{weekday:'short',day:'numeric',month:'short'});
+    const delvis=r.n<20?` <span class="muted">(${r.n} t)</span>`:'';
+    const bar=maksRegn>0?`<span class="wn3-bar" style="width:${Math.round(r.regn/maksRegn*40)}px"></span>`:'';
+    return `<tr>
+      <td>${dato}${delvis}</td>
+      <td class="num">${f(r.tmin)}° – ${f(r.tmax)}°</td>
+      <td class="num">${f(r.regn)} mm${bar}</td>
+      <td class="num muted">${f(r.regnHoy)} mm</td>
+      <td class="num">${f(r.vind)} m/s</td>
+      <td class="num">${f(r.sky,0)} %</td>
+      <td class="num">${f(r.sol,1)} kWh/m²</td>
+      <td class="num">${f(r.trykk,0)} hPa</td>
+    </tr>`;
+  }).join('');
+}
+
+function drawWN3Chart(timer){
+  const osloHour=(iso)=>Number(new Date(iso).toLocaleString('en-GB',{timeZone:'Europe/Oslo',hour:'2-digit',hour12:false}));
+  const labels=timer.map(h=>h.t);
+  const g=(f)=>timer.map(h=>{const v=f(h); return v==null?null:v;});
+  const regnMean=g(h=>h.regn?.mean ?? 0);
+  const regnTopp=timer.map(h=>Math.max(0,(h.regn?.p90??0)-(h.regn?.mean??0)));
+  const nå=Date.now();
+  let nowIdx=timer.findIndex(h=>new Date(h.t).getTime()>nå);
+  const nightPlugin={
+    id:'wn3Night',
+    beforeDatasetsDraw(chart){
+      const x=chart.scales.x, a=chart.chartArea, c=chart.ctx;
+      const w=(x.getPixelForValue(1)-x.getPixelForValue(0));
+      c.save(); c.fillStyle='rgba(100,116,139,0.06)';
+      timer.forEach((h,i)=>{const hr=osloHour(h.t); if(hr<6||hr>=22){c.fillRect(x.getPixelForValue(i)-w/2,a.top,w,a.bottom-a.top);}});
+      if(nowIdx>0){
+        const px=x.getPixelForValue(nowIdx)-w/2;
+        c.strokeStyle='rgba(220,38,38,0.65)'; c.lineWidth=1.5; c.setLineDash([4,3]);
+        c.beginPath(); c.moveTo(px,a.top); c.lineTo(px,a.bottom); c.stroke();
+        c.setLineDash([]); c.fillStyle='rgba(220,38,38,0.85)'; c.font='600 10px -apple-system, sans-serif'; c.textAlign='center';
+        c.fillText('NÅ',px,a.top+10);
+      }
+      c.restore();
+    }
+  };
+  const smal=window.innerWidth<600;
+  const ctx=document.getElementById('wn3Chart').getContext('2d');
+  if(wn3Chart) wn3Chart.destroy();
+  wn3Chart=new Chart(ctx,{
+    plugins:[nightPlugin],
+    data:{labels,datasets:[
+      {type:'line',label:'p10',data:g(h=>h.temp?.p10),borderWidth:0,pointRadius:0,fill:false,tension:0.3,yAxisID:'yTemp',order:1},
+      {type:'line',label:'p90',data:g(h=>h.temp?.p90),borderWidth:0,pointRadius:0,fill:'-1',backgroundColor:'rgba(13,148,136,0.14)',tension:0.3,yAxisID:'yTemp',order:1},
+      {type:'line',label:'p25',data:g(h=>h.temp?.p25),borderWidth:0,pointRadius:0,fill:false,tension:0.3,yAxisID:'yTemp',order:1},
+      {type:'line',label:'p75',data:g(h=>h.temp?.p75),borderWidth:0,pointRadius:0,fill:'-1',backgroundColor:'rgba(13,148,136,0.30)',tension:0.3,yAxisID:'yTemp',order:1},
+      {type:'line',label:'Temperatur',data:g(h=>h.temp?.mean),borderColor:'rgba(13,148,136,1)',borderWidth:2,pointRadius:0,pointHoverRadius:4,fill:false,tension:0.3,yAxisID:'yTemp',order:0},
+      {type:'line',label:'Vind',data:g(h=>h.vind?.mean),borderColor:'rgba(100,116,139,0.8)',borderDash:[3,3],borderWidth:1.3,pointRadius:0,pointHoverRadius:3,fill:false,tension:0.3,yAxisID:'yWind',order:0},
+      {type:'bar',label:'Nedbør',data:regnMean,backgroundColor:'rgba(37,99,235,0.85)',yAxisID:'yRain',stack:'r',order:2,barPercentage:1.0,categoryPercentage:1.0},
+      {type:'bar',label:'Nedbør p90',data:regnTopp,backgroundColor:'rgba(147,197,253,0.6)',yAxisID:'yRain',stack:'r',order:3,barPercentage:1.0,categoryPercentage:1.0}
+    ]},
+    options:{
+      responsive:true,maintainAspectRatio:false,animation:false,
+      interaction:{mode:'index',intersect:false},
+      plugins:{
+        legend:{display:false},
+        tooltip:{
+          filter:(item)=>['Temperatur','Vind','Nedbør'].includes(item.dataset.label),
+          callbacks:{
+            title:(items)=>new Date(items[0].label).toLocaleString('no-NO',{weekday:'short',day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}),
+            label:(ctx)=>{
+              const h=timer[ctx.dataIndex];
+              if(ctx.dataset.label==='Temperatur'&&h.temp) return `Temp: ${h.temp.mean.toFixed(1)}° (80 %: ${h.temp.p10?.toFixed(1)} til ${h.temp.p90?.toFixed(1)})`;
+              if(ctx.dataset.label==='Nedbør'&&h.regn) return `Nedbør: ${h.regn.mean.toFixed(1)} mm (p90 ${(h.regn.p90??0).toFixed(1)})`;
+              if(ctx.dataset.label==='Vind'&&h.vind) return `Vind: ${h.vind.mean.toFixed(1)} m/s${h.vindretning!=null?' fra '+Math.round(h.vindretning)+'°':''}${h.vind100?` (100 m: ${h.vind100.mean.toFixed(1)})`:''}`;
+              return null;
+            },
+            afterBody:(items)=>{
+              const h=timer[items[0].dataIndex];
+              const l=[];
+              if(h.sky) l.push(`Skydekke: ${Math.round(h.sky.mean)} %`+(h.sky_lav?` (lav ${Math.round(h.sky_lav.mean)}, mid ${Math.round(h.sky_mid?.mean??0)}, høy ${Math.round(h.sky_hoy?.mean??0)})`:''));
+              if(h.sol && h.sol.mean>1) l.push(`Sol: ${Math.round(h.sol.mean)} W/m²`);
+              if(h.trykk) l.push(`Trykk: ${Math.round(h.trykk.mean)} hPa`);
+              if(h.fukt!=null) l.push(`Fuktighet: ${h.fukt} %`);
+              l.push(`Kjøring: ${fmtInit(h.init)}, ledetid ${h.ledetid} t`);
+              return l;
+            }
+          }
+        }
+      },
+      scales:{
+        x:{grid:{display:false},ticks:{autoSkip:false,maxRotation:0,font:{size:10},
+          callback:function(v,i){
+            const iso=labels[i];
+            if(osloHour(iso)!==12) return null;
+            // Smal skjerm: bare hver tredje dag, ellers renner etikettene sammen.
+            if(smal && Math.round((new Date(iso).getTime()-new Date(labels[0]).getTime())/86400000)%3!==0) return null;
+            return new Date(iso).toLocaleDateString('no-NO',smal?{day:'numeric',month:'numeric'}:{weekday:'short',day:'numeric'});
+          }}},
+        yTemp:{position:'left',grid:{color:'rgba(0,0,0,0.06)'},ticks:{font:{size:11},callback:(v)=>v+'°'}},
+        yRain:{position:'right',grid:{display:false},min:0,suggestedMax:2,ticks:{font:{size:11},callback:(v)=>v+' mm'}},
+        yWind:{position:'right',offset:true,display:!smal,grid:{display:false},min:0,suggestedMax:12,ticks:{font:{size:11},callback:(v)=>v+' m/s'}}
+      }
+    }
+  });
+}
+
+// ============================================================
 // Hovedgraf (dagens døgn)
 // ============================================================
 function drawMainChart(hourly){
@@ -3341,23 +4995,31 @@ function drawMainChart(hourly){
 
   // Data-arrays: splitt temp i historikk vs prognose (to datasets for visuelt skille)
   const tempHist=hourly.map((h,i)=>h.is_history ? h.temp : null);
+  // Med Google tilgjengelig er prognosen et vektet snitt av Yr og Google.
+  const samm=hourly.map(h=>sammenlign(h));
   const tempFcst=hourly.map((h,i)=>{
     if(h.is_history) return null;
-    // Inkluder siste historiske punkt for å koble linjene
-    return h.temp;
+    return samm[i] ? samm[i].komb.temp : h.temp;
   });
   // Knytt linjene sammen: duplisér overgangs-punktet
   if(nowIdx>0 && nowIdx<hourly.length){
     tempHist[nowIdx]=hourly[nowIdx-1].temp;
   }
 
-  const rainExp=hourly.map(h=>h.rain ?? 0);
-  const rainUnc=hourly.map(h=>{
+  const rainExp=hourly.map((h,i)=>samm[i] ? samm[i].komb.regn : (h.rain ?? 0));
+  // Hva varselet sa i går for de timene som allerede har vært – null ellers,
+  // slik at linjen kun tegnes på den historiske delen av døgnet.
+  const rainForecastPrev=hourly.map(h=>(h.is_history && h.rain_expected!=null) ? h.rain_expected : null);
+  const hasForecastPrev=rainForecastPrev.some(v=>v!=null);
+  const rainUnc=hourly.map((h,i)=>{
+    const exp=rainExp[i];
+    // Uenige om regn: den lyse delen går opp til det høyeste av de to varslene.
+    if(samm[i] && samm[i].uenigRegn) return Math.max(0, Math.max(samm[i].yr.regn, samm[i].g.regn) - exp);
     const mx=h.rain_max ?? h.rain ?? 0;
-    const exp=h.rain ?? 0;
     return Math.max(0, mx - exp);
   });
-  const wind=hourly.map(h=>h.wind ?? 0);
+  // null (ikke 0) for ukjent vind – ellers tegner grafen en falsk 0 m/s
+  const wind=hourly.map(h=>h.wind ?? null);
 
   // Custom plugin: tegn vertikal "nå"-linje
   const nowLinePlugin={
@@ -3399,7 +5061,7 @@ function drawMainChart(hourly){
           type:'bar',
           label:'Usikkerhet (maks)',
           data:rainUnc,
-          backgroundColor:(ctx)=>ctx.dataIndex<nowIdx?'rgba(147,197,253,0.3)':'rgba(147,197,253,0.6)',
+          backgroundColor:(ctx)=>ctx.dataIndex<nowIdx?'rgba(147,197,253,0.3)':(samm[ctx.dataIndex]?.uenigRegn?'rgba(245,158,11,0.45)':'rgba(147,197,253,0.6)'),
           yAxisID:'yRain',
           stack:'precip',
           order:3,
@@ -3408,7 +5070,7 @@ function drawMainChart(hourly){
         },
         {
           type:'bar',
-          label:'Nedbør (forventet)',
+          label:'Nedbør',
           data:rainExp,
           backgroundColor:(ctx)=>ctx.dataIndex<nowIdx?'rgba(37,99,235,0.45)':'rgba(37,99,235,0.85)',
           yAxisID:'yRain',
@@ -3416,6 +5078,25 @@ function drawMainChart(hourly){
           order:2,
           barPercentage:1.0,
           categoryPercentage:0.85
+        },
+        {
+          type:'line',
+          label:'Varslet i går',
+          data:rainForecastPrev,
+          hidden:!hasForecastPrev,
+          borderColor:'rgba(124,58,237,0.9)',
+          borderWidth:1.8,
+          borderDash:[5,3],
+          stepped:'middle',
+          pointRadius:2.5,
+          pointHoverRadius:4,
+          pointBackgroundColor:'rgba(124,58,237,0.9)',
+          pointBorderWidth:0,
+          fill:false,
+          tension:0,
+          yAxisID:'yRain',
+          order:1,
+          spanGaps:false
         },
         {
           type:'line',
@@ -3462,7 +5143,8 @@ function drawMainChart(hourly){
           yAxisID:'yTemp',
           order:0,
           spanGaps:false
-        }
+        },
+        ...wn3MainDatasets(hourly)
       ]
     },
     options:{
@@ -3472,7 +5154,7 @@ function drawMainChart(hourly){
       plugins:{
         legend:{display:false},
         tooltip:{
-          filter:(item)=>item.dataset.label!=='Temperatur (historikk)' || item.raw!=null,
+          filter:(item)=>!(['Temperatur (historikk)','Varslet i går','Vind (m/s)'].includes(item.dataset.label) && item.raw==null) && !['Uenig lav','Uenig høy'].includes(item.dataset.label),
           callbacks:{
             title:(items)=>{
               const i=items[0].dataIndex;
@@ -3482,14 +5164,39 @@ function drawMainChart(hourly){
             label:(ctx)=>{
               if(ctx.dataset.label==='Temperatur'||ctx.dataset.label==='Temperatur (historikk)'){
                 if(ctx.parsed.y==null) return null;
-                return `Temp: ${ctx.parsed.y?.toFixed(1)}°`;
+                const tExp=hourly[ctx.dataIndex]?.temp_expected;
+                const varslet=(ctx.dataIndex<nowIdx && tExp!=null)?` (varslet i går: ${tExp.toFixed(1)}°)`:'';
+                const sm=samm[ctx.dataIndex];
+                const kilder=sm?` (${KILDE} ${sm.yr.temp.toFixed(1)}°, Google ${sm.g.temp.toFixed(1)}°${sm.uenigTemp?', uenige':''})`:'';
+                return `Temp: ${ctx.parsed.y?.toFixed(1)}°${varslet}${kilder}`;
               }
-              if(ctx.dataset.label==='Nedbør (forventet)') return `Regn: ${ctx.parsed.y?.toFixed(1)} mm`;
+              if(ctx.dataset.label==='Nedbør'){
+                const h=hourly[ctx.dataIndex];
+                if(ctx.dataIndex>=nowIdx){
+                  const sm=samm[ctx.dataIndex];
+                  const kilder=(sm&&sm.g.regn!=null)?` (${KILDE} ${sm.yr.regn.toFixed(1)}, Google ${sm.g.regn.toFixed(1)}${sm.uenigRegn?', uenige':''})`:'';
+                  return `Varslet regn: ${ctx.parsed.y?.toFixed(1)} mm${kilder}`;
+                }
+                const merke=(h?.rain_source==='obs')?'Målt regn':'Beregnet regn';
+                return `${merke}: ${ctx.parsed.y?.toFixed(1)} mm`;
+              }
+              if(ctx.dataset.label==='Varslet i går'){
+                if(ctx.parsed.y==null) return null;
+                const faktisk=hourly[ctx.dataIndex]?.rain;
+                const diff=(faktisk!=null)?(faktisk-ctx.parsed.y):null;
+                const merket=(hourly[ctx.dataIndex]?.rain_source==='obs')?'målt':'beregnet';
+                const avvik=(diff==null)?'':` (${diff>=0?'+':''}${diff.toFixed(1)} mm mot ${merket})`;
+                return `Varslet i går: ${ctx.parsed.y.toFixed(1)} mm${avvik}`;
+              }
               if(ctx.dataset.label==='Usikkerhet (maks)'){
-                const tot=ctx.parsed.y+(ctx.chart.data.datasets[1].data[ctx.dataIndex]||0);
-                return `Maks regn: ${tot.toFixed(1)} mm`;
+                if(!ctx.parsed.y) return null;
+                const tot=ctx.parsed.y+(ctx.chart.data.datasets.find(ds=>ds.label==='Nedbør')?.data[ctx.dataIndex]||0);
+                return samm[ctx.dataIndex]?.uenigRegn ? `Høyeste varsel: ${tot.toFixed(1)} mm` : `Maks regn: ${tot.toFixed(1)} mm`;
               }
-              if(ctx.dataset.label==='Vind (m/s)') return `Vind: ${ctx.parsed.y?.toFixed(1)} m/s`;
+              if(ctx.dataset.label==='Vind (m/s)'){
+                if(ctx.parsed.y==null) return null;
+                return `Vind: ${ctx.parsed.y.toFixed(1)} m/s`;
+              }
               return null;
             }
           }
@@ -3572,10 +5279,34 @@ async function loadOverview(){
 const PLACE_CACHE_KEY='aktivt_varsel_last_place_v1';
 const BERGEN_DEFAULT={name:'Bergen, Norge',lat:60.39299,lon:5.32415};
 
+let aiReq=0;
+async function loadAI(lat,lon,name){
+  const box=document.getElementById('aiBox'), req=++aiReq;
+  box.hidden=true;
+  const id=`p${Number(lat).toFixed(3)}_${Number(lon).toFixed(3)}`, q='?navn='+encodeURIComponent(name);
+  document.getElementById('fullLink').href=`/ver/varsel/${id}${q}`;
+  try{
+    const r=await fetch(`/ver/api/ai-varsel/${id}${q}`);
+    const d=await r.json();
+    if(req!==aiReq || !d.available) return;
+    document.getElementById('aiKort').textContent=d.kort||'';
+    const f=document.getElementById('aiFrem');
+    f.textContent='';
+    if(d.overblikk){const b=document.createElement('b');b.textContent='Fremover: ';f.append(b,d.overblikk);f.hidden=false}else{f.hidden=true}
+    const k=document.getElementById('aiKlaer');
+    k.textContent='';
+    [['Gåtur: ',d.gaa],['Løpetur: ',d.lop]].forEach(([l,v])=>{if(v){const b=document.createElement('b');b.textContent=l;k.append(b,v,document.createElement('br'))}});
+    k.hidden=!d.gaa&&!d.lop;
+    box.hidden=!d.kort && !d.overblikk;
+  }catch(_){}
+}
+
 function cachePlace(lat,lon,name){
   try{
     localStorage.setItem(PLACE_CACHE_KEY,JSON.stringify({lat:Number(lat),lon:Number(lon),name:String(name||'Valgt sted')}));
   }catch(_){}
+  // Samme sted havner også i "Mine steder" på forsiden.
+  try{ window.MineSteder && MineSteder.add({name:name,lat:lat,lon:lon}); }catch(_){}
 }
 
 function loadCachedPlace(){
@@ -4031,12 +5762,14 @@ def byvarsel_data():
     except (KeyError, ValueError, TypeError):
         return jsonify({"ok": False, "feil": "Mangler eller ugyldig lat/lon"}), 400
 
-    ts = _bv_yr_fetch(lat, lon)
-    if ts is None:
-        return jsonify({"ok": False, "feil": "Kunne ikke hente prognose fra Yr"}), 503
+    try:
+        ts, kilde = _hent_prognose(lat, lon)
+    except Exception:
+        ts, kilde = _bv_yr_fetch(lat, lon), {"id": "yr", "navn": "Yr"}
+    if not ts:
+        return jsonify({"ok": False, "feil": "Kunne ikke hente prognose"}), 503
 
     prognose = _bv_aggreger(ts)
     historikk = _bv_openmeteo_historikk(lat, lon)
 
-    return jsonify({"ok": True, "prognose": prognose, "historikk": historikk})
-
+    return jsonify({"ok": True, "prognose": prognose, "historikk": historikk, "kilde": kilde})

@@ -110,6 +110,13 @@
   #map {
     flex: 1;
     z-index: 1;
+    background: #0f1117;
+  }
+
+  /* Gjør de nøkkelfrie OSM-flisene mørke slik at de matcher temaet.
+     Filteret treffer bare flis-panelet, ikke markører/sirkler (egne paneler). */
+  .leaflet-tile-pane {
+    filter: invert(1) hue-rotate(180deg) brightness(0.85) contrast(0.9) saturate(0.7);
   }
 
   /* ── Popup ── */
@@ -329,7 +336,7 @@
 
   <button id="btn-sok" onclick="sokSelskaper()">Søk i kartet</button>
 
-  <span id="status">Zoom inn og trykk søk</span>
+  <span id="status">Panorer eller trykk søk</span>
   <span id="status-filtre" style="font-size:12px;color:#7a8096;"></span>
 </div>
 
@@ -350,9 +357,10 @@
 // ── Kart-initialisering ──
 const map = L.map('map', { zoomControl: true });
 
-L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
-  attribution: '© OpenStreetMap © CARTO',
-  subdomains: 'abcd',
+// OpenStreetMap-fliser (nøkkelfrie) gjort mørke via CSS-filter på flis-panelet.
+// Tidligere brukte vi CARTO dark_all, men de krever nå API-nøkkel.
+L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+  attribution: '© OpenStreetMap',
   maxZoom: 19
 }).addTo(map);
 
@@ -374,22 +382,20 @@ const FARGER = {
   gray:   '#7a8096'
 };
 
-function lagDot(farge, size = 9) {
+// Prikkene tegnes på canvas (ikke ett DOM-element per selskap), slik at kartet
+// takler ubegrenset antall selskaper uten at nettleseren henger.
+const punktRenderer = L.canvas({ padding: 0.3 });
+
+function dotStil(farge, size = 9) {
   const dotSize = Math.max(6, Math.min(Number(size) || 9, 22));
-  const border = Math.max(1, dotSize * 0.16);
-  return L.divIcon({
-    className: '',
-    html: `<div style="
-      width:${dotSize}px;height:${dotSize}px;
-      border-radius:50%;
-      background:${FARGER[farge] || FARGER.gray};
-      border:${border}px solid rgba(255,255,255,0.25);
-      box-shadow:0 0 4px ${FARGER[farge]}88;
-    "></div>`,
-    iconSize: [dotSize, dotSize],
-    iconAnchor: [dotSize / 2, dotSize / 2],
-    popupAnchor: [0, -6]
-  });
+  return {
+    renderer: punktRenderer,
+    radius: dotSize / 2,
+    fillColor: FARGER[farge] || FARGER.gray,
+    fillOpacity: 1,
+    color: 'rgba(255,255,255,0.25)',
+    weight: Math.max(1, dotSize * 0.16),
+  };
 }
 
 // ── Formatering ──
@@ -551,6 +557,11 @@ function updateLegend() {
 let layer = L.layerGroup().addTo(map);
 let sistHentedeFeatures = [];
 let sistServerCount = 0;
+// Serveren sender klynger i stedet for enkeltselskaper når utsnittet har for
+// mange treff å tegne. Da er hvert selskap fortsatt med i tallene, men
+// aggregert per rutenettcelle.
+let sistModus = 'punkter';
+let sistTotal = 0;
 const forwardedQuery = new URLSearchParams(window.location.search);
 const FORWARDED_FILTER_KEYS = [
   'q', 'adresse', 'kommune', 'naeringskode', 'orgform', 'has_regnskap',
@@ -571,6 +582,14 @@ function prefillFromQuery() {
   if (mn) document.getElementById('f-min-omsetning').value = mn;
   if (mx) document.getElementById('f-max-omsetning').value = mx;
 
+  // Videresendte ansatte-/margingrenser fra regnskapstabellen forfylles i de
+  // lokale feltene. Backend for kartet støtter ikke disse, så uten dette ble
+  // filteret stille borte når man åpnet kartet fra et filtrert treffsett.
+  const minA = forwardedQuery.get('min_ansatte');
+  const maxA = forwardedQuery.get('max_ansatte');
+  if (minA) document.getElementById('f-local-min-ansatte').value = minA;
+  if (maxA) document.getElementById('f-local-max-ansatte').value = maxA;
+
   const summary = [];
   if (forwardedQuery.get('q')) summary.push(`Søk: ${forwardedQuery.get('q')}`);
   if (forwardedQuery.get('kommune')) summary.push(`Kommune: ${forwardedQuery.get('kommune')}`);
@@ -584,8 +603,13 @@ prefillFromQuery();
 
 function parseOptionalNumber(id) {
   const raw = document.getElementById(id)?.value ?? '';
-  if (raw === null || raw === undefined || String(raw).trim() === '') return null;
-  const val = Number(raw);
+  const s = String(raw).trim();
+  if (s === '') return null;
+  // Godta norsk tallformat: mellomrom/NBSP som tusenskille og komma som
+  // desimaltegn. Tidligere ga f.eks. «1 000» eller «5,0» NaN, og filteret ble
+  // stille ignorert – det så ut som om filteret ikke virket.
+  const normalized = s.replace(/[\s ]/g, '').replace(',', '.');
+  const val = Number(normalized);
   return Number.isFinite(val) ? val : null;
 }
 
@@ -620,28 +644,17 @@ function filterFeaturesLocally(features) {
   });
 }
 
-function renderFeatures(rawFeatures, totalFromServer = null) {
-  const localFilteredFeatures = filterFeaturesLocally(rawFeatures);
-  layer.clearLayers();
-  const colorContext = buildColorContext(localFilteredFeatures);
+// Popup-innholdet bygges først når prikken klikkes. Med ubegrenset antall
+// selskaper i utvalget ville én ferdig HTML-streng per selskap vært dyrt.
+function popupHtml(p) {
+  const detailOrgnr = String(p.parent_orgnr || p.orgnr || '').trim();
+  const isSubunit = Boolean(p.parent_orgnr && p.parent_orgnr !== p.orgnr);
+  const detailHref = detailOrgnr ? `/regnskap/selskap/${encodeURIComponent(detailOrgnr)}` : '#';
+  const resKl = resultatKlasse(p.aarsresultat);
+  const driftsmargin = calcPct(p.driftsresultat, p.driftsinntekter);
+  const nettomargin = calcPct(p.aarsresultat, p.driftsinntekter);
 
-  localFilteredFeatures.forEach(f => {
-    const p   = f.properties;
-    const detailOrgnr = String(p.parent_orgnr || p.orgnr || '').trim();
-    const isSubunit = Boolean(p.parent_orgnr && p.parent_orgnr !== p.orgnr);
-    const detailHref = detailOrgnr ? `/regnskap/selskap/${encodeURIComponent(detailOrgnr)}` : '#';
-    const dotColor = colorForCompany(p, colorContext);
-    const dotSize = sizeForCompany(p);
-    const dot = L.marker(
-      [f.geometry.coordinates[1], f.geometry.coordinates[0]],
-      { icon: lagDot(dotColor, dotSize) }
-    );
-
-    const resKl = resultatKlasse(p.aarsresultat);
-    const driftsmargin = calcPct(p.driftsresultat, p.driftsinntekter);
-    const nettomargin = calcPct(p.aarsresultat, p.driftsinntekter);
-
-    dot.bindPopup(`
+  return `
       <div class="popup-header">${p.navn}</div>
       <div class="popup-orgnr">
         Orgnr: ${p.orgnr} · ${p.orgform}
@@ -689,10 +702,128 @@ function renderFeatures(rawFeatures, totalFromServer = null) {
       <a class="popup-link" href="${detailHref}" target="_blank">
         Åpne selskapsside →
       </a>
-    `, { maxWidth: 280 });
+  `;
+}
 
-    layer.addLayer(dot);
+function fmtAntall(v) {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return '–';
+  if (n >= 1e6) return (n / 1e6).toFixed(1).replace('.', ',') + ' mill';
+  if (n >= 1e4) return Math.round(n / 1e3) + 'k';
+  return n.toLocaleString('nb-NO');
+}
+
+function klyngeIkon(farge, antall) {
+  const n = Math.max(1, Number(antall) || 1);
+  const size = Math.max(30, Math.min(64, 26 + Math.log10(n) * 13));
+  const bg = FARGER[farge] || FARGER.gray;
+  return L.divIcon({
+    className: '',
+    html: `<div style="
+      width:${size}px;height:${size}px;
+      border-radius:50%;
+      background:${bg}d9;
+      border:2px solid rgba(255,255,255,0.55);
+      box-shadow:0 0 10px ${bg}88;
+      display:flex;align-items:center;justify-content:center;
+      color:#0f1117;font-weight:700;
+      font-size:${Math.max(10, Math.min(15, size * 0.28))}px;
+      white-space:nowrap;
+    ">${fmtAntall(n)}</div>`,
+    iconSize: [size, size],
+    iconAnchor: [size / 2, size / 2],
+    popupAnchor: [0, -size / 2],
   });
+}
+
+function klyngePopupHtml(p) {
+  const driftsmargin = calcPct(p.driftsresultat, p.driftsinntekter);
+  const nettomargin = calcPct(p.aarsresultat, p.driftsinntekter);
+  return `
+      <div class="popup-header">${fmtAntall(p.antall)} selskaper i dette området</div>
+      <div class="popup-orgnr">${fmtAntall(p.antall_med_regnskap)} med regnskap</div>
+      <div class="popup-grid">
+        <div class="popup-kv"><label>Sum omsetning</label><span>${fmtKr(p.driftsinntekter)}</span></div>
+        <div class="popup-kv"><label>Sum årsresultat</label><span class="${resultatKlasse(p.aarsresultat)}">${fmtKr(p.aarsresultat)}</span></div>
+        <div class="popup-kv"><label>Sum driftsresultat</label><span>${fmtKr(p.driftsresultat)}</span></div>
+        <div class="popup-kv"><label>Driftsmargin</label><span>${driftsmargin == null ? '–' : driftsmargin.toFixed(1).replace('.', ',') + ' %'}</span></div>
+        <div class="popup-kv"><label>Nettomargin</label><span>${nettomargin == null ? '–' : nettomargin.toFixed(1).replace('.', ',') + ' %'}</span></div>
+        <div class="popup-kv"><label>Ansatte</label><span>${p.ansatte == null ? '–' : fmtAntall(p.ansatte)}</span></div>
+      </div>
+      <div style="font-size:11px;color:#7a8096">Klikk klyngen for å zoome inn. Enkeltselskapene vises når utsnittet har få nok treff.</div>
+  `;
+}
+
+function renderKlynger(rawFeatures, totalFromServer) {
+  // Klyngene er summer, så de lokale filtrene (ansatte/margin per selskap) kan
+  // ikke brukes på dem – de gjelder først når enkeltselskapene vises.
+  const features = (rawFeatures || []).filter((f) => f?.geometry?.coordinates);
+  const colorContext = buildColorContext(features);
+
+  const markers = features.map((f) => {
+    const p = f.properties || {};
+    const lat = Number(f.geometry.coordinates[1]);
+    const lon = Number(f.geometry.coordinates[0]);
+    const marker = L.marker([lat, lon], {
+      icon: klyngeIkon(colorForCompany(p, colorContext), p.antall),
+    });
+    marker.bindPopup(() => klyngePopupHtml(p), { maxWidth: 280 });
+    marker.on('click', () => {
+      const harUtstrekning = [p.lat_min, p.lat_max, p.lon_min, p.lon_max]
+        .every((v) => Number.isFinite(Number(v)));
+      const kanZoomeTilUtstrekning = harUtstrekning
+        && (Number(p.lat_max) > Number(p.lat_min) || Number(p.lon_max) > Number(p.lon_min));
+      if (kanZoomeTilUtstrekning) {
+        map.fitBounds(
+          L.latLngBounds([Number(p.lat_min), Number(p.lon_min)], [Number(p.lat_max), Number(p.lon_max)]),
+          { padding: [40, 40] }
+        );
+      } else {
+        map.setView([lat, lon], Math.min(map.getZoom() + 3, 16));
+      }
+    });
+    return marker;
+  });
+
+  map.removeLayer(layer);
+  layer = L.layerGroup(markers).addTo(map);
+
+  const total = Number.isFinite(totalFromServer) ? totalFromServer : null;
+  const cfg = getLocalFilterConfig();
+  const harLokaleFiltre = Object.values(cfg).some((v) => v != null);
+  const totalTekst = total == null ? '' : ` · ${fmtAntall(total)} selskaper`;
+  const filterTekst = harLokaleFiltre ? ' · lokale filtre gjelder bare enkeltselskaper' : '';
+  document.getElementById('status').textContent = markers.length
+    ? `${fmtAntall(markers.length)} klynger${totalTekst} · zoom inn for enkeltselskaper${filterTekst}`
+    : 'Ingen selskaper funnet';
+}
+
+function renderFeatures(rawFeatures, totalFromServer = null, modus = 'punkter') {
+  if (modus === 'klynger') {
+    renderKlynger(rawFeatures, totalFromServer);
+    return;
+  }
+
+  const localFilteredFeatures = filterFeaturesLocally(rawFeatures);
+  const colorContext = buildColorContext(localFilteredFeatures);
+
+  const prikker = [];
+  localFilteredFeatures.forEach((f) => {
+    const koord = f?.geometry?.coordinates;
+    if (!Number.isFinite(Number(koord?.[0])) || !Number.isFinite(Number(koord?.[1]))) return;
+    const p = f.properties || {};
+    const dot = L.circleMarker(
+      [Number(koord[1]), Number(koord[0])],
+      dotStil(colorForCompany(p, colorContext), sizeForCompany(p))
+    );
+    dot.bindPopup(() => popupHtml(p), { maxWidth: 280 });
+    prikker.push(dot);
+  });
+
+  // Hele laget byttes i én operasjon. Å legge til prikk for prikk i et lag som
+  // allerede ligger på kartet koster en tegnerunde per prikk.
+  map.removeLayer(layer);
+  layer = L.layerGroup(prikker).addTo(map);
 
   const n = localFilteredFeatures.length;
   const serverCount = Number.isFinite(totalFromServer) ? totalFromServer : (Number.isFinite(sistServerCount) ? sistServerCount : (rawFeatures || []).length);
@@ -703,17 +834,17 @@ function renderFeatures(rawFeatures, totalFromServer = null) {
       : 'Ingen selskaper funnet';
     return;
   }
-  if (serverCount >= 2000) {
-    document.getElementById('status').textContent = `${n} vist av ${serverCount}+ (zoom inn for mer presist utvalg)`;
-    return;
-  }
   document.getElementById('status').textContent = localFilteredOut > 0
     ? `${n} vist av ${serverCount} (${localFilteredOut} filtrert lokalt)`
     : `${n} selskaper`;
 }
 
 function applyLocalFiltersOnly() {
-  renderFeatures(sistHentedeFeatures, sistServerCount);
+  renderFeatures(
+    sistHentedeFeatures,
+    sistModus === 'klynger' ? sistTotal : sistServerCount,
+    sistModus,
+  );
 }
 updateLegend();
 document.getElementById('f-color-mode')?.addEventListener('change', () => {
@@ -741,33 +872,73 @@ document.querySelectorAll('.js-local-filter').forEach((el) => {
   });
 });
 
+// Server-filtrene (næringskode, orgform, min/maks omsetning) krever et nytt
+// databaseoppslag. De virket tidligere bare når man trykket «Søk i kartet», så
+// de opplevdes som «døde». Nå utløser Enter i tekst-/tallfeltene og endring av
+// orgform et søk automatisk.
+['f-naeringskode', 'f-min-omsetning', 'f-max-omsetning'].forEach((id) => {
+  document.getElementById(id)?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); sokSelskaper(); }
+  });
+});
+document.getElementById('f-orgform')?.addEventListener('change', () => sokSelskaper());
+
 // ── Søkefunksjon ──
 let sisteSok = 0;
+let nasjonaltAlleredeSokt = false;
+
+// Med et aktivt tekstsøk (q) eller næringskode-filter søker vi i hele landet,
+// ikke bare i kartutsnittet. Da vises alle treff, uansett zoom-nivå.
+function harNasjonaltFilter() {
+  const nk = (document.getElementById('f-naeringskode')?.value || '').trim();
+  const qForwarded = (forwardedQuery.get('q') || '').trim();
+  return Boolean(qForwarded || nk);
+}
+
+// Zoom kartet slik at alle treff-punktene vises.
+function fitTilFeatures(features) {
+  const punkter = (features || [])
+    .filter((f) => f?.geometry?.coordinates)
+    .map((f) => [f.geometry.coordinates[1], f.geometry.coordinates[0]]);
+  if (!punkter.length) return;
+  map.fitBounds(L.latLngBounds(punkter), { padding: [40, 40], maxZoom: 13 });
+}
+
+// Panorering utløser nye søk, og uten grense på antall selskaper er hvert søk
+// tungt for serveren. Forrige søk avbrytes derfor når et nytt starter, slik at
+// bare utsnittet brukeren faktisk ser holder en spørring i gang.
+let aktivtSok = null;
 
 async function sokSelskaper() {
-  const bounds = map.getBounds();
-  const zoom   = map.getZoom();
+  const zoom = map.getZoom();
+  const nasjonalt = harNasjonaltFilter();
+  // Nasjonalt søk ser bort fra utsnittet. Men måtte serveren klynge forrige
+  // treffsett, blir utsnittet relevant igjen: ellers kunne man aldri zoome seg
+  // ned til enkeltselskapene i et stort nasjonalt treff.
+  const heleLandet = nasjonalt && sistModus !== 'klynger';
 
-  if (zoom < 11) {
-    document.getElementById('status').textContent = 'Zoom inn mer (zoom ≥ 11)';
-    return;
-  }
-
+  // Ingen zoom-sperre: alle selskaper i utsnittet hentes uansett zoom-nivå.
   const now = Date.now();
   if (now - sisteSok < 500) return;
   sisteSok = now;
+
+  if (aktivtSok) aktivtSok.abort();
+  const sok = new AbortController();
+  aktivtSok = sok;
 
   const btn = document.getElementById('btn-sok');
   btn.disabled = true;
   document.getElementById('loading').style.display = 'block';
   document.getElementById('status').textContent = 'Søker…';
 
-  const params = new URLSearchParams({
-    north: bounds.getNorth().toFixed(6),
-    south: bounds.getSouth().toFixed(6),
-    east:  bounds.getEast().toFixed(6),
-    west:  bounds.getWest().toFixed(6),
-  });
+  const params = new URLSearchParams();
+  if (!heleLandet) {
+    const bounds = map.getBounds();
+    params.set('north', bounds.getNorth().toFixed(6));
+    params.set('south', bounds.getSouth().toFixed(6));
+    params.set('east',  bounds.getEast().toFixed(6));
+    params.set('west',  bounds.getWest().toFixed(6));
+  }
 
   const nk = document.getElementById('f-naeringskode').value.trim();
   const of = document.getElementById('f-orgform').value;
@@ -783,30 +954,67 @@ async function sokSelskaper() {
     const val = forwardedQuery.get(key);
     if (val !== null && String(val).trim() !== '') params.set(key, val);
   });
-  // Kartvisningen skal ikke arve lav side-limit (f.eks. 100) fra regnskapstabellen.
-  // Vi bruker alltid høy kart-limit, men lar direkte kart-lenke med høyere verdi (opp til 2000) få gjelde.
-  const forwardedLimit = Number(forwardedQuery.get('limit'));
-  const effectiveLimit = Number.isFinite(forwardedLimit)
-    ? Math.min(2000, Math.max(200, Math.round(forwardedLimit)))
-    : 2000;
-  params.set('limit', String(effectiveLimit));
+  // Kartet har ingen øvre grense for antall selskaper: vi sender ingen limit,
+  // og arver heller ikke side-limit (f.eks. 100) fra regnskapstabellen.
+  // Backend tolker manglende limit som «hent alt som treffer filtrene».
+  params.delete('limit');
+  // Zoom-nivået styrer bare hvor store klyngene blir når treffsettet er for
+  // stort å tegne selskap for selskap. Det begrenser ikke hva som er med.
+  params.set('zoom', String(zoom));
 
   try {
-    const resp = await fetch(`/kart/api/selskaper?${params}`);
+    const resp = await fetch(`/kart/api/selskaper?${params}`, {
+      headers: { Accept: 'application/json' },
+      cache: 'no-store',
+      signal: sok.signal,
+    });
+    if (resp.redirected && new URL(resp.url).pathname === '/login') {
+      throw new Error('Innloggingen er utløpt. Last siden på nytt og logg inn.');
+    }
+    if (!(resp.headers.get('content-type') || '').includes('application/json')) {
+      throw new Error(`Serveren returnerte en feilside (HTTP ${resp.status}). Prøv igjen.`);
+    }
     const data = await resp.json();
+    if (!resp.ok) {
+      const code = data.error_code ? ` – ${data.error_code}` : '';
+      const ref = data.reference ? ` (ref. ${data.reference})` : '';
+      throw new Error(`Kartdata kunne ikke hentes (HTTP ${resp.status})${code}${ref}`);
+    }
+    if (data.type !== 'FeatureCollection' || !Array.isArray(data.features)) {
+      throw new Error('Serveren returnerte et ugyldig kartdatasvar.');
+    }
     sistHentedeFeatures = Array.isArray(data.features) ? data.features : [];
     sistServerCount = Number(data.count);
     if (!Number.isFinite(sistServerCount)) {
       sistServerCount = sistHentedeFeatures.length;
     }
-    renderFeatures(sistHentedeFeatures, sistServerCount);
+    sistModus = data.mode === 'klynger' ? 'klynger' : 'punkter';
+    sistTotal = Number.isFinite(Number(data.total)) ? Number(data.total) : sistServerCount;
+    renderFeatures(
+      sistHentedeFeatures,
+      sistModus === 'klynger' ? sistTotal : sistServerCount,
+      sistModus,
+    );
+
+    if (heleLandet) {
+      nasjonaltAlleredeSokt = true;
+      fitTilFeatures(
+        sistModus === 'klynger' ? sistHentedeFeatures : filterFeaturesLocally(sistHentedeFeatures)
+      );
+    }
 
   } catch(e) {
-    document.getElementById('status').textContent = 'Feil ved henting';
+    // Et avbrutt søk er erstattet av et nyere – da skal status og knapp stå
+    // som det nye søket satte dem, ikke overskrives med en feilmelding.
+    if (e.name === 'AbortError') return;
+    document.getElementById('status').textContent = e.message || 'Feil ved henting';
     console.error(e);
   } finally {
-    btn.disabled = false;
-    document.getElementById('loading').style.display = 'none';
+    if (aktivtSok === sok) {
+      aktivtSok = null;
+      btn.disabled = false;
+      document.getElementById('loading').style.display = 'none';
+    }
   }
 }
 
@@ -815,7 +1023,12 @@ let debounceTimer;
 map.on('moveend zoomend', () => {
   clearTimeout(debounceTimer);
   debounceTimer = setTimeout(() => {
-    if (map.getZoom() >= 11) sokSelskaper();
+    // Nasjonale treff er uavhengige av utsnittet – hent bare første gang, slik
+    // at panorering/zoom ikke laster på nytt eller rykker kartet. Vises treffet
+    // som klynger, må vi likevel hente på nytt, ellers kommer man aldri ned til
+    // enkeltselskapene.
+    if (harNasjonaltFilter() && nasjonaltAlleredeSokt && sistModus !== 'klynger') return;
+    sokSelskaper();
   }, 600);
 });
 </script>

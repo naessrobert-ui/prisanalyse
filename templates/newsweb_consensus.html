@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="no"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>Private konsensusestimater – Nyhetsmonitor</title>
+<style>
+:root{color-scheme:dark}*{box-sizing:border-box}
+body{font-family:system-ui,-apple-system,Segoe UI,Arial;background:#0a142b;color:#e5ecf9;margin:0}
+main{max-width:940px;margin:0 auto;padding:35px 22px 65px}
+h1{font-size:32px;line-height:1.15;margin:18px 0 12px}h2{font-size:19px}
+p{line-height:1.6;color:#bdd0e8}
+a{color:#9ac6ff;text-decoration:none}a:hover{text-decoration:underline}
+.panel{margin:24px 0;padding:25px;border:1px solid #30415e;border-radius:14px;background:#111f38}
+header{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px}
+label{display:block;font-size:14px;font-weight:650;margin:14px 0 6px;color:#d9e8fa}
+input,select{font:inherit;width:100%;padding:12px;background:#0b172c;color:#eef4ff;border:1px solid #3c5274;border-radius:9px}
+input[type="checkbox"]{width:auto;margin-right:8px}
+button{font:inherit;color:white;background:#2968c3;padding:12px 21px;border:0;border-radius:9px;font-weight:700;cursor:pointer;margin-top:18px}
+button.secondary{background:#263c5b}
+.alert{padding:14px;border:1px solid #6c4d2c;background:#3e2b1a;border-radius:10px;color:#ffe4ba}
+.good{padding:14px;border:1px solid #2a735b;background:#13342d;border-radius:10px;color:#c4f4d9}
+.small{font-size:13px;color:#a4b6d0}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+.stat{padding:14px;border:1px solid #3a4a60;border-radius:9px}
+.big{font-size:25px;font-weight:750}
+.list{margin:0;padding-left:20px;color:#bfcfe4;line-height:1.8}
+@media(max-width:620px){.grid{grid-template-columns:1fr}}
+.records{max-height:620px;overflow:auto;margin-top:14px;border-top:1px solid #344b6c}.story{padding:14px 0;border-bottom:1px solid #344b6c}.story .small{margin-top:4px}table{width:100%;border-collapse:collapse;margin-top:9px;font-size:13px}th,td{padding:8px;border-bottom:1px solid #30415e;text-align:left}.story:nth-child(even){background:#17243d}</style></head><body>
+<main>
+<header><div><a href="/newsweb/">← Nyhetsmonitor</a></div><div class="small">Privat funksjon · Opplasting av Bloomberg-konsensus</div></header>
+<h1>Forventninger før regnskapsfremleggelsen</h1>
+<p>Du er allerede innlogget på prisanalyse.no. Last opp Bloomberg-Excel-filen her. Tallene lagres privat med korrekt opplastingstidspunkt.</p>
+<div class="good"><strong>Automatisk testkjøring:</strong> Ved opplasting sammenlignes alle dagens tilgjengelige NewsWeb-meldinger med estimatene <strong>som om de var lastet opp 24 timer tidligere</strong>. Dette er kun en simulering og endrer ikke datoen på de virkelig lagrede estimatene.</div>
+{% if error %}<div class="alert">{{error}}</div>{% endif %}
+{% if message %}<div class="good">{{message}}</div>{% endif %}
+<div class="panel">
+<header><h2>Ny konsensusopplasting</h2><div class="small">Beskyttet av eksisterende innlogging</div></header>
+<form method="post" action="/newsweb/konsensus/" enctype="multipart/form-data">
+<input type="hidden" name="csrf" value="{{csrf}}"><input type="hidden" name="action" value="upload">
+<label for="file">Bloomberg Excel-fil</label><input id="file" type="file" name="file" accept=".xlsx" required>
+<label for="annual_year">Hvilket regnskapsår gjelder kolonnene merket «Year»?</label>
+<select id="annual_year" name="annual_year">
+<option value="">Ukjent – ikke bruk helårstall ved sammenligning</option>
+{% for year in range(2025,2033) %}
+<option value="{{year}}">{{year}}</option>
+{% endfor %}
+</select>
+<p class="small">Dette kan ikke utledes fra den opplastede filen, fordi kolonneoverskriften bare er «Year». Velg riktig regnskapsår. Kvartalet hentes automatisk fra eksempelvis 26Q3/26Q4.</p>
+<label><input type="checkbox" name="confirmed_units" value="yes"> Jeg bekrefter at BEST-beløpene er i millioner av selskapets rapporteringsvaluta, og EPS er per aksje.</label>
+<p class="small">Dersom dette ikke bekreftes, lagres estimatene, men automatisk avviksberegning er deaktivert. NB: Feltet <code>net int inc</code> uten BEST-prefiks tas ikke med som konsensus.</p>
+<p class="small"><strong>Valgfritt, analytikerdata:</strong> Legg til egne kolonner i samme ark med feltnavnet i rad 2 (rad 1 kan stå tom): <code>TOT_BUY_REC</code>, <code>TOT_HOLD_REC</code>, <code>TOT_SELL_REC</code>, <code>BEST_TARGET_PRICE</code>, <code>PX_LAST</code>, <code>CRNCY</code>, <code>BEST_ANALYST_RATING</code>, <code>TOT_ANALYST_REC</code>, <code>EXPECTED_REPORT_DT</code>. Da vises anbefalinger, kursmål og neste rapportdato på nyhetskortene, og kommende rapporter i «Kommer snart».</p>
+<button type="submit">Last opp og lagre estimater privat</button>
+</form></div>
+{% if summary and summary.simulation %}
+<div class="panel">
+<h2>Simulert testkjøring – {{summary.simulation.target_day}}</h2>
+<p class="small">Kun test: estimatene behandles som om de forelå {{summary.simulation.effective_asof}}. Det opprinnelige opplastingstidspunktet lagres uendret. Ikke presenter disse resultatene som faktiske overraskelser mot historisk konsensus.</p>
+<div class="grid">
+  <div class="stat"><div class="big">{{summary.simulation.messages_scanned}}</div><div class="small">Dagens børsmeldinger gjennomgått</div></div>
+  <div class="stat"><div class="big">{{summary.simulation.messages_with_matches}}</div><div class="small">Meldinger med sammenlignbare tall</div></div>
+  <div class="stat"><div class="big">{{summary.simulation.metrics_matched}}</div><div class="small">Nøkkeltall sammenlignet</div></div>
+  <div class="stat"><div class="big">{{summary.value_count}}</div><div class="small">Lagrede estimatverdier</div></div>
+</div>
+<details open><summary>Gjennomgang av alle dagens meldinger ({{summary.simulation.messages_scanned}})</summary>
+<div class="records">
+{% for story in summary.simulation["items"] %}
+<article class="story">
+<div><strong>{{story.ticker}}</strong> · {{story.title}}</div>
+<div class="small">{{story.published_at}} · {{story.period or 'Ingen identifisert periode'}}</div>
+<div class="small">{{story.status}}</div>
+{% if story.comparisons %}
+<table><thead><tr><th>Nøkkeltall</th><th>Rapportert</th><th>Konsensus</th><th>Avvik (simulert)</th></tr></thead>
+<tbody>{% for c in story.comparisons %}
+<tr><td>{{c.label}}</td><td>{{c.actual}}</td><td>{{c.consensus}}</td><td>{{(c.surprise_pct|string ~ '%') if c.surprise_pct is not none else '–'}}</td></tr>
+{% endfor %}</tbody></table>
+{% endif %}
+</article>
+{% endfor %}
+</div></details>
+</div>
+{% endif %}
+{% if summary %}
+<div class="panel"><h2>Siste opplasting</h2>
+<div class="grid">
+<div class="stat"><div class="big">{{summary.company_count}}</div><div class="small">Selskaper</div></div>
+<div class="stat"><div class="big">{{summary.value_count}}</div><div class="small">Lagrede tall</div></div>
+</div>
+<p><strong>Fil:</strong> {{summary.original_name}}<br>
+<strong>Opplastet:</strong> {{summary.uploaded_at|norsk_tid}}<br>
+<strong>Perioder:</strong> {{summary.periods|join(', ')}}<br>
+<strong>Selskaper med analytikerdata:</strong> {{summary.analyst_count or 0}}<br>
+<strong>Manglende/ugyldige felt:</strong> {{summary.invalid_or_missing_cells}}<br>
+<strong>Enheter bekreftet:</strong> {{'Ja' if summary.amount_units_confirmed else 'Nei'}}</p>
+<p><a href="/newsweb/">Åpne nyhetsmonitoren med private sammenligninger →</a></p>
+</div>
+{% endif %}
+<div class="panel"><h2>Hvordan sammenligningen virker</h2>
+<ol class="list">
+<li>Finn selskapets Bloomberg-ticker og rapportperiode.</li>
+<li>Velg det siste lagrede estimatet <strong>før</strong> meldingen ble offentliggjort.</li>
+<li>Sammenlign faktiske tall med konsensus for samme nøkkeltall.</li>
+<li>Vis avviket bare når valutagrunnlag, definisjon og tidsstempel er kontrollert.</li>
+</ol>
+<p class="small">Ingen Excel-fil, konsensusbeløp eller avvik publiseres i den offentlige GitHub-rapporten. Historiske Q3-resultater som kom før opplastingen får ikke retroaktive «bedre enn ventet»-etiketter.</p>
+</div>
+</main></body></html>

@@ -77,6 +77,26 @@ def _apply_near_me_filter(df, filters):
     mask = dist_km <= radius_km
     return df[mask.fillna(False)]
 
+@bolig_bp.route("/liggetid/")
+def bolig_liggetid_view():
+    """Historiske liggetider for aktive bruktboligannonser."""
+    return render_template("bolig_liggetid.html")
+
+
+@bolig_bp.route("/liggetid/data")
+def bolig_liggetid_data():
+    from bolig_liggetid_service import dashboard, ensure_refresh
+
+    try:
+        ensure_refresh()
+        response = jsonify(dashboard())
+        response.headers["Cache-Control"] = "no-store"
+        return response
+    except Exception as exc:
+        print(f"[liggetid] {type(exc).__name__}", flush=True)
+        return jsonify({"error": "Kunne ikke lese liggetid"}), 503
+
+
 @bolig_bp.route("/historikk/")
 def bolig_historikk_view():
     level = request.args.get("level", "Fylke")

@@ -1,0 +1,1110 @@
+{% extends "base.html" %}
+
+{% block title %}Medieovervåkning - Robert Næss{% endblock %}
+
+{% block content %}
+<style>
+    .media-page {
+        max-width: 1320px;
+        margin: 0 auto 42px;
+        color: #122033;
+    }
+
+    .media-hero,
+    .media-panel,
+    .mention-card {
+        background: rgba(255, 255, 255, 0.94);
+        border: 1px solid rgba(15, 23, 42, 0.12);
+        border-radius: 8px;
+        box-shadow: 0 18px 48px rgba(0, 0, 0, 0.28);
+    }
+
+    .media-hero {
+        padding: 28px;
+        margin-bottom: 18px;
+    }
+
+    .media-hero h1 {
+        font-size: clamp(2rem, 4vw, 3.4rem);
+        line-height: 1.02;
+        margin: 0 0 10px;
+        color: #07111f;
+        letter-spacing: 0;
+    }
+
+    .media-hero p {
+        max-width: 820px;
+        color: #475569;
+        margin: 0;
+    }
+
+    .controls-row {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 10px;
+        margin-top: 20px;
+    }
+
+    .days-control {
+        display: inline-flex;
+        background: #eef2f7;
+        border-radius: 8px;
+        border: 1px solid #d9e0ea;
+        padding: 4px;
+        gap: 4px;
+    }
+
+    .days-control button,
+    .refresh-button {
+        border: 0;
+        border-radius: 6px;
+        min-height: 38px;
+        padding: 0 14px;
+        font-weight: 700;
+        color: #223047;
+        background: transparent;
+    }
+
+    .days-control button.active {
+        background: #0f766e;
+        color: white;
+    }
+
+    .refresh-button {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        background: #111827;
+        color: white;
+    }
+
+    .status-text {
+        color: #64748b;
+        font-size: 0.9rem;
+    }
+
+    .manual-searches {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        margin-top: 12px;
+    }
+
+    .manual-searches a {
+        display: inline-flex;
+        align-items: center;
+        min-height: 36px;
+        padding: 0 12px;
+        border-radius: 6px;
+        background: #ecfeff;
+        border: 1px solid #bae6fd;
+        color: #075985;
+        font-weight: 800;
+        text-decoration: none;
+        font-size: 0.9rem;
+    }
+
+    .manual-searches a:hover {
+        color: #0f766e;
+        border-color: #5eead4;
+        text-decoration: none;
+    }
+
+    .custom-period {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        min-height: 38px;
+        padding: 4px 6px 4px 10px;
+        border-radius: 8px;
+        background: #eef2f7;
+        border: 1px solid #d9e0ea;
+        color: #334155;
+        font-weight: 800;
+    }
+
+    .custom-period input {
+        width: 64px;
+        min-height: 30px;
+        border: 1px solid #cbd5e1;
+        border-radius: 6px;
+        padding: 0 8px;
+        font-weight: 800;
+    }
+
+    .custom-period button {
+        min-height: 30px;
+        border: 0;
+        border-radius: 6px;
+        background: #0f766e;
+        color: white;
+        padding: 0 10px;
+        font-weight: 800;
+    }
+
+    .metric-grid {
+        display: grid;
+        grid-template-columns: repeat(4, minmax(160px, 1fr));
+        gap: 12px;
+        margin: 18px 0;
+    }
+
+    .metric {
+        background: rgba(255, 255, 255, 0.94);
+        border-radius: 8px;
+        border: 1px solid rgba(15, 23, 42, 0.12);
+        padding: 16px;
+        min-height: 98px;
+    }
+
+    .metric-label {
+        font-size: 0.82rem;
+        text-transform: uppercase;
+        letter-spacing: 0.06em;
+        color: #64748b;
+        font-weight: 800;
+    }
+
+    .metric-value {
+        color: #07111f;
+        font-size: 2rem;
+        line-height: 1.1;
+        font-weight: 800;
+        margin-top: 6px;
+    }
+
+    .metric-sub {
+        margin-top: 6px;
+        font-size: 0.85rem;
+        color: #64748b;
+    }
+
+    .media-layout {
+        display: grid;
+        grid-template-columns: minmax(0, 1.45fr) minmax(320px, 0.85fr);
+        gap: 18px;
+    }
+
+    .media-panel {
+        padding: 18px;
+        margin-bottom: 18px;
+    }
+
+    .panel-title {
+        display: flex;
+        justify-content: space-between;
+        align-items: baseline;
+        gap: 12px;
+        margin-bottom: 14px;
+    }
+
+    .panel-title h2 {
+        margin: 0;
+        color: #07111f;
+        font-size: 1.28rem;
+        font-weight: 800;
+    }
+
+    .panel-title span {
+        color: #64748b;
+        font-size: 0.9rem;
+    }
+
+    .filter-row {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        margin-bottom: 14px;
+    }
+
+    .filter-row button {
+        border: 1px solid #d9e0ea;
+        background: #ffffff;
+        border-radius: 999px;
+        min-height: 32px;
+        padding: 0 14px;
+        font-size: 0.86rem;
+        font-weight: 700;
+        color: #334155;
+        cursor: pointer;
+    }
+
+    .filter-row button.active {
+        background: #0f766e;
+        border-color: #0f766e;
+        color: white;
+    }
+
+    .filter-row .filter-sep {
+        width: 1px;
+        background: #e2e8f0;
+        margin: 4px 4px;
+    }
+
+    .mention-list {
+        display: grid;
+        gap: 10px;
+    }
+
+    .news-front {
+        display: grid;
+        gap: 16px;
+    }
+
+    .lead-story {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) 180px;
+        gap: 18px;
+        padding: 18px;
+        border-radius: 8px;
+        background: #f8fafc;
+        border: 1px solid #dbe4ee;
+    }
+
+    .lead-story a.story-link {
+        display: block;
+        color: #07111f;
+        font-size: clamp(1.5rem, 2.2vw, 2.1rem);
+        line-height: 1.05;
+        font-weight: 900;
+        text-decoration: none;
+        letter-spacing: 0;
+    }
+
+    .lead-story a.story-link:hover,
+    .story-card a.story-link:hover {
+        color: #0f766e;
+        text-decoration: underline;
+    }
+
+    .story-mark {
+        display: grid;
+        place-items: center;
+        min-height: 128px;
+        border-radius: 8px;
+        background: #0f172a;
+        color: white;
+        font-size: 2.2rem;
+        font-weight: 900;
+        letter-spacing: 0;
+    }
+
+    .story-image {
+        width: 100%;
+        height: 100%;
+        min-height: 128px;
+        object-fit: cover;
+        border-radius: 8px;
+        background: #0f172a;
+    }
+
+    .story-grid {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 12px;
+    }
+
+    .story-card {
+        padding: 14px;
+        border-radius: 8px;
+        background: #ffffff;
+        border: 1px solid #e2e8f0;
+    }
+
+    .story-card a.story-link {
+        color: #0f172a;
+        font-weight: 900;
+        font-size: 1.06rem;
+        line-height: 1.18;
+        text-decoration: none;
+    }
+
+    .mention-card {
+        box-shadow: none;
+        padding: 14px;
+    }
+
+    .mention-topline {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        align-items: center;
+        margin-bottom: 8px;
+        color: #64748b;
+        font-size: 0.86rem;
+    }
+
+    .source-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        min-height: 24px;
+        padding: 2px 8px;
+        border-radius: 999px;
+        background: #e0f2fe;
+        color: #075985;
+        font-weight: 800;
+    }
+
+    .source-pill img {
+        width: 14px;
+        height: 14px;
+        border-radius: 3px;
+    }
+
+    .badge {
+        display: inline-flex;
+        align-items: center;
+        min-height: 22px;
+        padding: 1px 9px;
+        border-radius: 999px;
+        font-size: 0.78rem;
+        font-weight: 800;
+    }
+
+    .badge-positiv { background: #dcfce7; color: #166534; }
+    .badge-negativ { background: #fee2e2; color: #991b1b; }
+    .badge-noytral { background: #f1f5f9; color: #475569; }
+    .badge-tema { background: #ede9fe; color: #5b21b6; }
+    .badge-kategori { background: #fef3c7; color: #92400e; }
+
+    .mention-card a.story-link {
+        color: #0f172a;
+        font-weight: 800;
+        font-size: 1.02rem;
+        text-decoration: none;
+    }
+
+    .mention-card a.story-link:hover {
+        color: #0f766e;
+        text-decoration: underline;
+    }
+
+    .snippet {
+        color: #475569;
+        margin: 8px 0 0;
+        font-size: 0.93rem;
+    }
+
+    .quote {
+        margin: 8px 0 0;
+        padding-left: 10px;
+        border-left: 3px solid #99f6e4;
+        color: #334155;
+        font-size: 0.95rem;
+        font-style: italic;
+    }
+
+    .also-in {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        align-items: center;
+        margin-top: 10px;
+        font-size: 0.82rem;
+        color: #64748b;
+    }
+
+    .also-in span.chip {
+        padding: 1px 8px;
+        border-radius: 999px;
+        background: #f1f5f9;
+        color: #475569;
+        font-weight: 700;
+    }
+
+    .engagement {
+        margin-top: 8px;
+        font-size: 0.84rem;
+        color: #64748b;
+        font-weight: 700;
+    }
+
+    .chart-wrap {
+        height: 260px;
+        position: relative;
+    }
+
+    #mentionsChart {
+        width: 100%;
+        height: 100%;
+    }
+
+    .heatmap {
+        display: none;
+        overflow-x: auto;
+        padding-bottom: 6px;
+    }
+
+    .heatmap-grid {
+        display: grid;
+        grid-auto-flow: column;
+        grid-template-rows: repeat(7, 11px);
+        gap: 2px;
+    }
+
+    .heatmap-grid div {
+        width: 11px;
+        height: 11px;
+        border-radius: 2px;
+        background: #e2e8f0;
+    }
+
+    .heatmap-legend {
+        display: flex;
+        gap: 6px;
+        align-items: center;
+        margin-top: 8px;
+        font-size: 0.8rem;
+        color: #64748b;
+    }
+
+    .heatmap-legend i {
+        width: 11px;
+        height: 11px;
+        border-radius: 2px;
+        display: inline-block;
+    }
+
+    .source-row {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto;
+        gap: 12px;
+        align-items: center;
+        margin: 10px 0;
+        color: #334155;
+    }
+
+    .bar-track {
+        height: 8px;
+        border-radius: 999px;
+        background: #e2e8f0;
+        margin-top: 5px;
+        overflow: hidden;
+    }
+
+    .bar-fill {
+        height: 100%;
+        border-radius: inherit;
+        background: #0f766e;
+    }
+
+    .sentiment-bars {
+        display: flex;
+        height: 12px;
+        border-radius: 999px;
+        overflow: hidden;
+        margin: 8px 0 4px;
+        background: #f1f5f9;
+    }
+
+    .sentiment-bars div { height: 100%; }
+    .sentiment-legend {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 10px;
+        font-size: 0.82rem;
+        color: #64748b;
+    }
+
+    .note-box {
+        background: #f8fafc;
+        border: 1px solid #e2e8f0;
+        border-radius: 8px;
+        color: #475569;
+        font-size: 0.92rem;
+        padding: 14px;
+    }
+
+    .empty-state {
+        color: #64748b;
+        background: #f8fafc;
+        border-radius: 8px;
+        padding: 18px;
+        border: 1px dashed #cbd5e1;
+    }
+
+    @media (max-width: 980px) {
+        .media-layout,
+        .metric-grid,
+        .story-grid,
+        .lead-story {
+            grid-template-columns: 1fr;
+        }
+
+        .story-mark,
+        .story-image {
+            min-height: 76px;
+        }
+    }
+</style>
+
+<div class="media-page">
+    <section class="media-hero">
+        <h1>Medieovervåkning for Robert Næss</h1>
+        <p>
+            Siden søker etter “Robert Næss” og “Robert Naess” i nyhetsindekser (Google, Bing, GDELT, norske RSS-feeds),
+            sosiale medier (X, Bluesky, Reddit), podkaster og YouTube. Treffene lagres i et eget arkiv som bygger
+            historikk over tid, og nye treff vurderes automatisk for sentiment og tema.
+        </p>
+        <div class="controls-row">
+            <div class="days-control" aria-label="Velg periode">
+                <button type="button" data-days="1">1 døgn</button>
+                <button type="button" data-days="3">3 døgn</button>
+                <button type="button" data-days="7">7 døgn</button>
+                <button type="button" data-days="30">30 døgn</button>
+                <button type="button" data-days="{{ ytd_days }}">I år</button>
+                <button type="button" data-days="365">1 år</button>
+                <button type="button" data-days="1095">3 år</button>
+            </div>
+            <label class="custom-period">
+                <span>X år</span>
+                <input id="customYears" type="number" min="1" max="10" step="1" value="2" aria-label="Antall år">
+                <button type="button" id="customYearsButton">Vis</button>
+            </label>
+            <button class="refresh-button" type="button" id="refreshMentions">
+                <i class="fas fa-sync-alt" aria-hidden="true"></i>
+                Oppdater
+            </button>
+            <span class="status-text" id="statusText">Klar</span>
+        </div>
+        <div class="manual-searches" aria-label="Manuelle søk">
+            <a href="https://www.google.com/search?q=robert+n%C3%A6ss&tbm=nws" target="_blank" rel="noopener noreferrer">
+                Google Nyheter
+            </a>
+            <a href="https://www.google.com/search?q=robert+n%C3%A6ss&tbs=qdr:d" target="_blank" rel="noopener noreferrer">
+                Google siste døgn
+            </a>
+            <a href="https://trends.google.com/trends/explore?date=today%2012-m&geo=NO&q=Robert%20N%C3%A6ss,Robert%20Naess" target="_blank" rel="noopener noreferrer">
+                Google Trends
+            </a>
+            <a href="https://x.com/search?q=%22Robert%20N%C3%A6ss%22%20OR%20%22Robert%20Naess%22&f=live" target="_blank" rel="noopener noreferrer">
+                X-søk
+            </a>
+            <a href="https://bsky.app/search?q=%22Robert%20N%C3%A6ss%22" target="_blank" rel="noopener noreferrer">
+                Bluesky-søk
+            </a>
+            <a href="https://www.facebook.com/search/posts/?q=Robert%20N%C3%A6ss" target="_blank" rel="noopener noreferrer">
+                Facebook-søk
+            </a>
+        </div>
+    </section>
+
+    <section class="metric-grid">
+        <div class="metric">
+            <div class="metric-label">Treff i perioden</div>
+            <div class="metric-value" id="totalMentions">0</div>
+            <div class="metric-sub" id="categorySummary"></div>
+        </div>
+        <div class="metric">
+            <div class="metric-label">Kilder</div>
+            <div class="metric-value" id="sourceCount">0</div>
+        </div>
+        <div class="metric">
+            <div class="metric-label">Siste treff</div>
+            <div class="metric-value" id="latestMention">-</div>
+        </div>
+        <div class="metric">
+            <div class="metric-label">Arkiv</div>
+            <div class="metric-value" id="archiveRows">0</div>
+            <div class="metric-sub" id="archiveInfo"></div>
+        </div>
+    </section>
+
+    <div class="media-layout">
+        <main>
+            <section class="media-panel">
+                <div class="panel-title">
+                    <h2>Nyhetsbildet siste <span id="articleDays">{{ days }}</span> døgn</h2>
+                    <span id="updatedAt"></span>
+                </div>
+                <div class="filter-row" id="categoryFilters" aria-label="Filtrer på type">
+                    <button type="button" data-category="alle" class="active">Alle</button>
+                    <button type="button" data-category="nyheter">Nyheter</button>
+                    <button type="button" data-category="sosialt">Sosialt</button>
+                    <button type="button" data-category="podkast">Podkast</button>
+                    <button type="button" data-category="video">Video</button>
+                    <div class="filter-sep" aria-hidden="true"></div>
+                    <button type="button" data-sentiment="positiv">Positiv</button>
+                    <button type="button" data-sentiment="nøytral">Nøytral</button>
+                    <button type="button" data-sentiment="negativ">Negativ</button>
+                </div>
+                <div class="news-front">
+                    <div id="topStory"></div>
+                    <div class="story-grid" id="articleList"></div>
+                </div>
+            </section>
+        </main>
+
+        <aside>
+            <section class="media-panel">
+                <div class="panel-title">
+                    <h2>Omtaler over tid</h2>
+                    <span id="trendMode">daglig antall</span>
+                </div>
+                <div class="chart-wrap" id="chartWrap">
+                    <canvas id="mentionsChart" width="520" height="260"></canvas>
+                </div>
+                <div class="heatmap" id="heatmap"></div>
+            </section>
+
+            <section class="media-panel">
+                <div class="panel-title">
+                    <h2>Sentiment</h2>
+                    <span>automatisk vurdert</span>
+                </div>
+                <div id="sentimentPanel"></div>
+            </section>
+
+            <section class="media-panel">
+                <div class="panel-title">
+                    <h2>Kilder</h2>
+                    <span>rangert</span>
+                </div>
+                <div id="sourceList"></div>
+            </section>
+
+            <section class="media-panel">
+                <div class="panel-title">
+                    <h2>Mest omtalt</h2>
+                    <span>bredest dekning</span>
+                </div>
+                <div class="mention-list" id="rankedList"></div>
+            </section>
+
+            <section class="media-panel">
+                <div class="panel-title">
+                    <h2>Kilder og arkiv</h2>
+                </div>
+                <div class="note-box">
+                    Automatisk innhenting: Google News, Bing News, GDELT, direkte RSS fra norske medier,
+                    Bluesky, Reddit og podkast-episoder (iTunes). X hentes for perioder opp til 7 døgn når
+                    <code>X_BEARER_TOKEN</code> er satt, YouTube når <code>YOUTUBE_API_KEY</code> er satt.
+                    En cron-jobb lagrer alle treff i et parquet-arkiv på S3 hver 6. time og vurderer nye treff
+                    for sentiment/tema, slik at lange perioder bygger reell historikk over tid.
+                    Saker som dekkes av flere medier klynges til ett kort («også omtalt i»).
+                </div>
+            </section>
+        </aside>
+    </div>
+</div>
+<script id="initialMentionData" type="application/json">{{ initial_data | tojson }}</script>
+{% endblock %}
+
+{% block scripts %}
+<script>
+    let currentData = JSON.parse(document.getElementById("initialMentionData").textContent || "{}");
+    let categoryFilter = "alle";
+    let sentimentFilter = null;
+
+    function escapeHtml(value) {
+        return String(value || "").replace(/[&<>"']/g, (char) => ({
+            "&": "&amp;",
+            "<": "&lt;",
+            ">": "&gt;",
+            '"': "&quot;",
+            "'": "&#039;"
+        }[char]));
+    }
+
+    function formatDate(value, mode = "short") {
+        if (!value) return "-";
+        const date = new Date(value);
+        if (Number.isNaN(date.getTime())) return "-";
+        return new Intl.DateTimeFormat("nb-NO", {
+            dateStyle: mode,
+            timeStyle: mode === "short" ? "short" : undefined
+        }).format(date);
+    }
+
+    function periodLabel(days) {
+        const value = Number(days || 0);
+        if (value === 1) return "1 døgn";
+        if (value === 365) return "1 år";
+        if (value > 365 && value % 365 === 0) return `${value / 365} år`;
+        return `${value} døgn`;
+    }
+
+    function xStatusLabel(data) {
+        const status = data.x_status || {};
+        if (Number(data.days || 0) > Number(data.x_recent_days || 7)) return "";
+        if (!status.enabled) return " X krever token.";
+        if (status.state === "ok") return ` X aktiv (${status.post_count || 0} treff).`;
+        if (status.state === "ok_no_results") return " X aktiv, ingen treff siste 7 døgn.";
+        if (status.state === "http_401" || status.state === "http_403") return " X-token mangler tilgang.";
+        if (status.state === "http_429") return " X rate limit.";
+        if (status.state === "request_error" || status.state === "error") return " X-feil ved henting.";
+        return " X aktiv.";
+    }
+
+    function faviconUrl(domain) {
+        return `https://www.google.com/s2/favicons?domain=${encodeURIComponent(domain || "")}&sz=32`;
+    }
+
+    function sentimentBadge(article) {
+        const value = article.sentiment;
+        if (!value) return "";
+        const cls = value === "positiv" ? "badge-positiv" : value === "negativ" ? "badge-negativ" : "badge-noytral";
+        const label = value.charAt(0).toUpperCase() + value.slice(1);
+        return `<span class="badge ${cls}">${escapeHtml(label)}</span>`;
+    }
+
+    function temaBadge(article) {
+        return article.tema ? `<span class="badge badge-tema">${escapeHtml(article.tema)}</span>` : "";
+    }
+
+    function categoryBadge(article) {
+        const labels = { podkast: "Podkast", video: "Video", sosialt: "" };
+        const label = labels[article.category];
+        return label ? `<span class="badge badge-kategori">${escapeHtml(label)}</span>` : "";
+    }
+
+    function toplineMarkup(article, cluster) {
+        return `
+            <div class="mention-topline">
+                <span class="source-pill">
+                    <img src="${faviconUrl(article.domain)}" alt="" loading="lazy" onerror="this.style.display='none'">
+                    ${escapeHtml(article.domain || article.source)}
+                </span>
+                ${sentimentBadge(article)}
+                ${temaBadge(article)}
+                ${categoryBadge(article)}
+                <span>${formatDate(article.published_at)}</span>
+            </div>
+        `;
+    }
+
+    function normalizedText(value) {
+        return String(value || "").toLowerCase().replace(/[^a-z0-9æøå]+/g, "");
+    }
+
+    function bodyMarkup(article) {
+        if (article.sitat) {
+            return `<p class="quote">«${escapeHtml(article.sitat)}»</p>`;
+        }
+        const snippet = article.snippet || "";
+        const normSnippet = normalizedText(snippet);
+        const normTitle = normalizedText(article.title);
+        if (!normSnippet || normSnippet.startsWith(normTitle) || normTitle.startsWith(normSnippet)) {
+            return "";
+        }
+        return `<p class="snippet">${escapeHtml(snippet)}</p>`;
+    }
+
+    function alsoInMarkup(cluster) {
+        if (!cluster || !cluster.also_in || !cluster.also_in.length) return "";
+        const chips = cluster.also_in.slice(0, 5).map((domain) => `<span class="chip">${escapeHtml(domain)}</span>`).join("");
+        const more = cluster.also_in.length > 5 ? `<span class="chip">+${cluster.also_in.length - 5}</span>` : "";
+        return `<div class="also-in"><span>også omtalt i</span>${chips}${more}</div>`;
+    }
+
+    function engagementMarkup(article) {
+        if (!article.engagement || article.category !== "sosialt") return "";
+        return `<div class="engagement">♥ ${article.engagement} interaksjoner</div>`;
+    }
+
+    function sourceInitials(article) {
+        const source = String(article.source || article.domain || "NY").replace(/\.[a-z]+$/i, "");
+        return source.split(/\s+/).map((part) => part[0]).join("").slice(0, 3).toUpperCase() || "NY";
+    }
+
+    function leadStoryMarkup(cluster) {
+        const article = cluster.primary;
+        const visual = article.image
+            ? `<img class="story-image" src="${escapeHtml(article.image)}" alt="" loading="lazy" onerror="this.outerHTML='<div class=&quot;story-mark&quot;>${escapeHtml(sourceInitials(article))}</div>'">`
+            : `<div class="story-mark" aria-hidden="true">${escapeHtml(sourceInitials(article))}</div>`;
+        return `
+            <article class="lead-story">
+                <div>
+                    ${toplineMarkup(article, cluster)}
+                    <a class="story-link" href="${escapeHtml(article.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(article.title)}</a>
+                    ${bodyMarkup(article)}
+                    ${alsoInMarkup(cluster)}
+                    ${engagementMarkup(article)}
+                </div>
+                ${visual}
+            </article>
+        `;
+    }
+
+    function storyCardMarkup(cluster) {
+        const article = cluster.primary;
+        return `
+            <article class="story-card">
+                ${toplineMarkup(article, cluster)}
+                <a class="story-link" href="${escapeHtml(article.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(article.title)}</a>
+                ${bodyMarkup(article)}
+                ${alsoInMarkup(cluster)}
+                ${engagementMarkup(article)}
+            </article>
+        `;
+    }
+
+    function rankedMarkup(cluster) {
+        const article = cluster.primary;
+        const coverage = cluster.count > 1 ? `<span class="badge badge-kategori">${cluster.count} kilder</span>` : "";
+        return `
+            <article class="mention-card">
+                <div class="mention-topline">
+                    <span class="source-pill">
+                        <img src="${faviconUrl(article.domain)}" alt="" loading="lazy" onerror="this.style.display='none'">
+                        ${escapeHtml(article.domain || article.source)}
+                    </span>
+                    ${coverage}
+                    <span>${formatDate(article.published_at)}</span>
+                </div>
+                <a class="story-link" href="${escapeHtml(article.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(article.title)}</a>
+            </article>
+        `;
+    }
+
+    function filteredClusters(data) {
+        return (data.clusters || []).filter((cluster) => {
+            const article = cluster.primary || {};
+            const category = article.category || "nyheter";
+            if (categoryFilter !== "alle" && category !== categoryFilter) return false;
+            if (sentimentFilter && (article.sentiment || "") !== sentimentFilter) return false;
+            return true;
+        });
+    }
+
+    function drawChart(trend) {
+        const canvas = document.getElementById("mentionsChart");
+        const ctx = canvas.getContext("2d");
+        const width = canvas.width;
+        const height = canvas.height;
+        const pad = 34;
+        ctx.clearRect(0, 0, width, height);
+        ctx.fillStyle = "#ffffff";
+        ctx.fillRect(0, 0, width, height);
+
+        const maxValue = Math.max(1, ...trend.map((row) => row.mentions));
+        const step = trend.length > 1 ? (width - pad * 2) / (trend.length - 1) : 0;
+        const points = trend.map((row, index) => ({
+            x: trend.length > 1 ? pad + index * step : width / 2,
+            y: height - pad - (row.mentions / maxValue) * (height - pad * 2),
+            ...row
+        }));
+
+        ctx.strokeStyle = "#cbd5e1";
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(pad, pad);
+        ctx.lineTo(pad, height - pad);
+        ctx.lineTo(width - pad, height - pad);
+        ctx.stroke();
+
+        ctx.strokeStyle = "#0f766e";
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        points.forEach((point, index) => {
+            if (index === 0) ctx.moveTo(point.x, point.y);
+            else ctx.lineTo(point.x, point.y);
+        });
+        ctx.stroke();
+
+        points.forEach((point) => {
+            ctx.fillStyle = "#0f766e";
+            ctx.beginPath();
+            ctx.arc(point.x, point.y, 4, 0, Math.PI * 2);
+            ctx.fill();
+        });
+
+        ctx.fillStyle = "#475569";
+        ctx.font = "12px Segoe UI, sans-serif";
+        ctx.textAlign = "left";
+        ctx.fillText(`Maks ${maxValue}`, pad + 6, pad + 12);
+        ctx.textAlign = "center";
+        if (points.length) {
+            ctx.fillText(points[0].date.slice(5), points[0].x, height - 8);
+            ctx.fillText(points[points.length - 1].date.slice(5), points[points.length - 1].x, height - 8);
+        }
+    }
+
+    const HEAT_COLORS = ["#e2e8f0", "#99f6e4", "#2dd4bf", "#0f766e", "#134e4a"];
+
+    function heatLevel(value, maxValue) {
+        if (!value) return 0;
+        const ratio = value / Math.max(1, maxValue);
+        if (ratio <= 0.25) return 1;
+        if (ratio <= 0.5) return 2;
+        if (ratio <= 0.75) return 3;
+        return 4;
+    }
+
+    function drawHeatmap(trend) {
+        const container = document.getElementById("heatmap");
+        const maxValue = Math.max(1, ...trend.map((row) => row.mentions));
+        const firstDate = new Date(trend[0].date);
+        const leadingBlanks = (firstDate.getDay() + 6) % 7;
+        const cells = [];
+        for (let i = 0; i < leadingBlanks; i += 1) {
+            cells.push('<div style="background: transparent"></div>');
+        }
+        trend.forEach((row) => {
+            const color = HEAT_COLORS[heatLevel(row.mentions, maxValue)];
+            cells.push(`<div style="background:${color}" title="${row.date}: ${row.mentions} treff"></div>`);
+        });
+        container.innerHTML = `
+            <div class="heatmap-grid">${cells.join("")}</div>
+            <div class="heatmap-legend">
+                <span>Færre</span>
+                ${HEAT_COLORS.map((color) => `<i style="background:${color}"></i>`).join("")}
+                <span>Flere</span>
+            </div>
+        `;
+    }
+
+    function renderTrend(data) {
+        const trend = data.trend || [];
+        const useHeatmap = Number(data.days || 0) > 120 && trend.length > 0;
+        document.getElementById("chartWrap").style.display = useHeatmap ? "none" : "block";
+        document.getElementById("heatmap").style.display = useHeatmap ? "block" : "none";
+        document.getElementById("trendMode").textContent = useHeatmap ? "kalender-heatmap" : "daglig antall";
+        if (useHeatmap) drawHeatmap(trend);
+        else drawChart(trend);
+    }
+
+    function renderSentiment(data) {
+        const sentiments = data.sentiments || {};
+        const positive = sentiments["positiv"] || 0;
+        const neutral = sentiments["nøytral"] || 0;
+        const negative = sentiments["negativ"] || 0;
+        const unknown = sentiments["ukjent"] || 0;
+        const rated = positive + neutral + negative;
+        const panel = document.getElementById("sentimentPanel");
+        if (!rated) {
+            panel.innerHTML = `<div class="empty-state">Ingen vurderte treff ennå. Sentiment settes av arkiv-jobben (krever <code>ANTHROPIC_API_KEY</code>).</div>`;
+            return;
+        }
+        const pct = (value) => Math.round((value / rated) * 100);
+        panel.innerHTML = `
+            <div class="sentiment-bars">
+                <div style="width:${pct(positive)}%; background:#22c55e"></div>
+                <div style="width:${pct(neutral)}%; background:#cbd5e1"></div>
+                <div style="width:${pct(negative)}%; background:#ef4444"></div>
+            </div>
+            <div class="sentiment-legend">
+                <span>● ${positive} positive</span>
+                <span>● ${neutral} nøytrale</span>
+                <span>● ${negative} negative</span>
+                ${unknown ? `<span>${unknown} uvurderte</span>` : ""}
+            </div>
+        `;
+    }
+
+    function renderArticles(data) {
+        const clusters = filteredClusters(data);
+        const topStory = document.getElementById("topStory");
+        const articleList = document.getElementById("articleList");
+        topStory.innerHTML = clusters.length ? leadStoryMarkup(clusters[0]) : "";
+        articleList.innerHTML = clusters.length
+            ? clusters.slice(1).map(storyCardMarkup).join("")
+            : `<div class="empty-state">Ingen treff for valgt filter/periode. Prøv «Alle» eller en lengre periode.</div>`;
+    }
+
+    function render(data) {
+        currentData = data;
+        document.querySelectorAll("[data-days]").forEach((button) => {
+            button.classList.toggle("active", Number(button.dataset.days) === Number(data.days));
+        });
+        document.getElementById("totalMentions").textContent = data.total_mentions || 0;
+        document.getElementById("sourceCount").textContent = (data.sources || []).length;
+        document.getElementById("articleDays").textContent = data.days || 0;
+        document.getElementById("updatedAt").textContent = `Oppdatert ${formatDate(data.updated_at)} · ${periodLabel(data.days)}`;
+        document.getElementById("latestMention").textContent = data.articles?.length ? formatDate(data.articles[0].published_at, "medium") : "-";
+
+        const categories = data.categories || {};
+        const parts = [];
+        if (categories.nyheter) parts.push(`${categories.nyheter} nyheter`);
+        if (categories.sosialt) parts.push(`${categories.sosialt} sosialt`);
+        if (categories.podkast) parts.push(`${categories.podkast} podkast`);
+        if (categories.video) parts.push(`${categories.video} video`);
+        document.getElementById("categorySummary").textContent = parts.join(" · ");
+
+        const archive = data.archive || {};
+        document.getElementById("archiveRows").textContent = archive.rows || 0;
+        document.getElementById("archiveInfo").textContent = archive.last_updated
+            ? `sist oppdatert ${formatDate(archive.last_updated)}`
+            : "venter på første cron-kjøring";
+
+        renderArticles(data);
+
+        const rankedList = document.getElementById("rankedList");
+        rankedList.innerHTML = data.ranked_articles?.length
+            ? data.ranked_articles.map(rankedMarkup).join("")
+            : `<div class="empty-state">Ingen artikler å rangere ennå.</div>`;
+
+        const sourceMax = Math.max(1, ...(data.sources || []).map((row) => row.mentions));
+        document.getElementById("sourceList").innerHTML = data.sources?.length
+            ? data.sources.slice(0, 14).map((row) => `
+                <div class="source-row">
+                    <div>
+                        <strong>${escapeHtml(row.source)}</strong>
+                        <div class="bar-track"><div class="bar-fill" style="width:${Math.round((row.mentions / sourceMax) * 100)}%"></div></div>
+                    </div>
+                    <strong>${row.mentions}</strong>
+                </div>
+            `).join("")
+            : `<div class="empty-state">Ingen kilder i perioden.</div>`;
+
+        renderTrend(data);
+        renderSentiment(data);
+        const warning = data.errors?.length ? ` Delvis henting feilet (${data.errors.length} kilde).` : "";
+        document.getElementById("statusText").textContent = `Klar.${xStatusLabel(data)}${warning}`;
+    }
+
+    async function loadMentions(days, forceRefresh = false) {
+        document.getElementById("statusText").textContent = "Henter omtaler...";
+        const refreshParam = forceRefresh ? "&refresh=1" : "";
+        const response = await fetch(`/media/api/robert-naess?days=${encodeURIComponent(days)}${refreshParam}`);
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        render(await response.json());
+    }
+
+    document.querySelectorAll("#categoryFilters [data-category]").forEach((button) => {
+        button.addEventListener("click", () => {
+            categoryFilter = button.dataset.category;
+            document.querySelectorAll("#categoryFilters [data-category]").forEach((other) => {
+                other.classList.toggle("active", other === button);
+            });
+            renderArticles(currentData);
+        });
+    });
+
+    document.querySelectorAll("#categoryFilters [data-sentiment]").forEach((button) => {
+        button.addEventListener("click", () => {
+            sentimentFilter = sentimentFilter === button.dataset.sentiment ? null : button.dataset.sentiment;
+            document.querySelectorAll("#categoryFilters [data-sentiment]").forEach((other) => {
+                other.classList.toggle("active", other.dataset.sentiment === sentimentFilter);
+            });
+            renderArticles(currentData);
+        });
+    });
+
+    document.querySelectorAll("[data-days]").forEach((button) => {
+        button.addEventListener("click", () => loadMentions(button.dataset.days).catch((error) => {
+            document.getElementById("statusText").textContent = `Kunne ikke hente: ${error.message}`;
+        }));
+    });
+
+    document.getElementById("customYearsButton").addEventListener("click", () => {
+        const years = Math.max(1, Math.min(10, Number(document.getElementById("customYears").value || 1)));
+        loadMentions(Math.round(years * 365)).catch((error) => {
+            document.getElementById("statusText").textContent = `Kunne ikke hente: ${error.message}`;
+        });
+    });
+
+    document.getElementById("refreshMentions").addEventListener("click", () => {
+        loadMentions(currentData.days || 7, true).catch((error) => {
+            document.getElementById("statusText").textContent = `Kunne ikke hente: ${error.message}`;
+        });
+    });
+
+    render(currentData);
+    window.setInterval(() => {
+        loadMentions(currentData.days || 7).catch(() => {});
+    }, 10 * 60 * 1000);
+</script>
+{% endblock %}

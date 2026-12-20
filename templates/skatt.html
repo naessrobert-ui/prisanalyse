@@ -1,0 +1,1297 @@
+<!DOCTYPE html>
+<html lang="no">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="robots" content="noindex">
+<title>Skattelister på kart | prisanalyse.no</title>
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<style>
+  :root {
+    --bg: #0b1119;
+    --panel: rgba(16, 24, 36, 0.92);
+    --panel-2: rgba(255, 255, 255, 0.04);
+    --line: rgba(255, 255, 255, 0.10);
+    --text: #eef2f7;
+    --text-2: #9fb0c3;
+    --accent: #338ced;
+    --neg: #e76624;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font-family: "Montserrat", system-ui, -apple-system, "Segoe UI", sans-serif;
+    font-size: 14px;
+  }
+  a { color: #6aabf1; text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  .wrap { max-width: 1680px; margin: 0 auto; padding: 18px 20px 40px; }
+  header { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-bottom: 14px; }
+  .brand { letter-spacing: .18em; text-transform: uppercase; font-size: 11px; color: #84b9f3; font-weight: 600; }
+  h1 { margin: 4px 0 2px; font-size: 26px; font-weight: 800; letter-spacing: -0.01em; }
+  .sub { color: var(--text-2); font-size: 13px; max-width: 900px; }
+
+  .controls { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-bottom: 12px; }
+  .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+  .seg button { background: transparent; color: var(--text-2); border: 0; padding: 8px 14px; font: inherit; font-weight: 600; cursor: pointer; }
+  .seg button.on { background: var(--accent); color: #fff; }
+  select, input[type=search] {
+    background: var(--panel-2); color: var(--text); border: 1px solid var(--line);
+    border-radius: 10px; padding: 8px 10px; font: inherit;
+  }
+  select option { background: #131c28; }
+  .sok { position: relative; margin-left: auto; }
+  .sok input { width: 280px; }
+  .sok-treff {
+    position: absolute; right: 0; top: 42px; width: 420px; max-height: 420px; overflow-y: auto; z-index: 1200;
+    background: #131c28; border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 18px 44px rgba(0,0,0,.5); display: none;
+  }
+  .sok-treff div { padding: 9px 12px; border-bottom: 1px solid var(--line); cursor: pointer; }
+  .sok-treff div:hover { background: rgba(51,140,237,.15); }
+  .sok-treff small { color: var(--text-2); display: block; }
+  .sok-treff .gruppe { padding: 6px 12px 4px; font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--text-2); cursor: default; background: rgba(255,255,255,.03); }
+  .sok-treff .gruppe:hover { background: rgba(255,255,255,.03); }
+
+  .grid { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(440px, 1fr); gap: 14px; }
+  @media (max-width: 1100px) { .grid { grid-template-columns: 1fr; } .sok { margin-left: 0; } }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 14px; }
+  #kart { height: 74vh; min-height: 520px; border-radius: 12px; background: #0e1722; }
+  .leaflet-container { font-family: inherit; }
+  .leaflet-tile-pane { filter: invert(1) hue-rotate(180deg) brightness(0.75) contrast(0.9) saturate(0.4); }
+  .leaflet-tooltip.skatt-tt {
+    background: #131c28; color: var(--text); border: 1px solid var(--line); border-radius: 10px;
+    box-shadow: 0 10px 28px rgba(0,0,0,.45); padding: 8px 10px; font-size: 12.5px;
+  }
+  .leaflet-tooltip.skatt-tt::before { display: none; }
+  .tt-navn { font-weight: 700; font-size: 13.5px; }
+  .etikett { pointer-events: none !important; background: none; border: none; }
+  .etikett div { transform: translate(-50%, -50%); width: max-content; text-align: center; line-height: 1.15;
+    color: #eef4fb; font-size: 11.5px; font-weight: 700; text-shadow: 0 0 3px #0b1219, 0 0 3px #0b1219, 0 0 6px #0b1219; }
+  .etikett small { display: block; font-weight: 600; font-size: 10.5px; color: #cfe2f7; }
+  .etikett.valgt div { color: #ffe9a8; }
+  .tt-verdi { font-weight: 700; color: #b6d5f8; }
+  .tt-dim { color: var(--text-2); }
+
+  .legende { display: flex; align-items: center; gap: 10px; margin-top: 10px; flex-wrap: wrap; color: var(--text-2); font-size: 12px; }
+  .legende .skala { display: flex; gap: 2px; }
+  .legende .boks { width: 74px; }
+  .legende .boks span { display: block; height: 10px; border-radius: 2px; }
+  .legende .boks small { display: block; font-size: 10.5px; margin-top: 3px; white-space: nowrap; }
+  .forklaring { color: var(--text-2); font-size: 12px; margin-top: 6px; }
+
+  .side h2 { margin: 0 0 2px; font-size: 20px; font-weight: 800; }
+  .side .meta { color: var(--text-2); font-size: 12.5px; margin-bottom: 12px; }
+  .tiles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 12px; }
+  .tile { background: var(--panel-2); border: 1px solid var(--line); border-radius: 12px; padding: 9px 10px; }
+  .tile .l { font-size: 10.5px; letter-spacing: .06em; text-transform: uppercase; color: var(--text-2); }
+  .tile .v { font-size: 18px; font-weight: 800; margin-top: 2px; }
+  .tile .d { font-size: 11.5px; color: var(--text-2); }
+  .tile .d.pos { color: #84b9f3; } .tile .d.neg { color: #f2a57e; }
+  .chart-box { position: relative; height: 190px; margin-bottom: 12px; }
+  .vekst-tittel { font-size: 12px; color: var(--text-2); margin: 2px 0 6px; }
+  .tile.vekst .v.pos { color: #84b9f3; } .tile.vekst .v.neg { color: #f2a57e; }
+  .snu { margin-left: 8px; background: var(--panel-2); color: var(--text-2); border: 1px solid var(--line); border-radius: 8px; padding: 3px 9px; font: inherit; font-size: 11.5px; cursor: pointer; }
+  .aarlinje { display: flex; flex-wrap: wrap; gap: 4px; margin: 4px 0 8px; }
+  .aarlinje button { background: var(--panel-2); color: var(--text-2); border: 1px solid var(--line); border-radius: 7px; padding: 3px 7px; font: inherit; font-size: 11.5px; cursor: pointer; }
+  .aarlinje button.on { color: #fff; border-color: var(--accent); background: rgba(51,140,237,.3); }
+  .aarlinje button.periode { margin-left: 6px; font-weight: 600; }
+  .periodevalg { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin: 0 0 8px; color: var(--text-2); font-size: 12.5px; }
+  .periodevalg select { padding: 4px 6px; }
+  .seg.liten button { padding: 4px 9px; font-size: 12px; }
+  th.sortert { color: #cce3fd; }
+  .tabs { display: flex; gap: 6px; margin: 6px 0 8px; }
+  .tabs button { background: var(--panel-2); color: var(--text-2); border: 1px solid var(--line); border-radius: 8px; padding: 5px 10px; font: inherit; font-size: 12.5px; cursor: pointer; }
+  .tabs button.on { color: #fff; border-color: var(--accent); background: rgba(51,140,237,.25); }
+  .tabell-boks { max-height: 46vh; overflow: auto; border: 1px solid var(--line); border-radius: 10px; }
+  table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+  th, td { padding: 6px 8px; text-align: right; white-space: nowrap; border-bottom: 1px solid rgba(255,255,255,.05); }
+  th { position: sticky; top: 0; background: #131c28; color: var(--text-2); font-weight: 600; font-size: 11.5px; cursor: pointer; z-index: 1; }
+  th:first-child, td:first-child, th.v, td.v { text-align: left; }
+  tbody tr:hover { background: rgba(51,140,237,.10); }
+  td.navn { text-align: left; color: #cce3fd; cursor: pointer; max-width: 220px; overflow: hidden; text-overflow: ellipsis; }
+  .profil { font-size: 11px; padding: 1px 7px; border-radius: 999px; border: 1px solid var(--line); color: var(--text-2); }
+  .tomt { color: var(--text-2); padding: 18px 4px; }
+  .rangering { margin-top: 14px; }
+  .rangering h3 { margin: 0 0 8px; font-size: 15px; }
+  .rad2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-top: 14px; }
+  @media (max-width: 1100px) { .rad2 { grid-template-columns: 1fr; } }
+  .rangering tbody tr { cursor: pointer; }
+  .spred-valg { display: flex; gap: 14px; flex-wrap: wrap; align-items: center; margin-bottom: 10px; font-size: 12.5px; color: var(--text-2); }
+  .spred-valg select { margin-left: 6px; max-width: 320px; }
+  .spred-rad { display: grid; grid-template-columns: 2fr 1fr; gap: 14px; }
+  @media (max-width: 1100px) { .spred-rad { grid-template-columns: 1fr; } }
+
+  .modal-bak { position: fixed; inset: 0; background: rgba(0,0,0,.6); display: none; z-index: 2000; align-items: center; justify-content: center; }
+  .modal { width: min(980px, 94vw); max-height: 88vh; overflow: auto; background: #101824; border: 1px solid var(--line); border-radius: 16px; padding: 18px; }
+  .modal .lukk { float: right; background: transparent; border: 1px solid var(--line); color: var(--text); border-radius: 8px; padding: 4px 10px; cursor: pointer; }
+  .note { color: var(--text-2); font-size: 12px; line-height: 1.5; margin-top: 16px; }
+  tr.usikker td { opacity: .55; }
+  tr.skille td { border-top: 2px dashed #f2c38b; }
+  .kilde { font-size: 11px; padding: 1px 6px; border-radius: 6px; border: 1px solid var(--line); color: var(--text-2); }
+  .kilde.ba { border-color: #338ced; color: #cce3fd; }
+  .statuslinje { font-size: 12px; color: #f2c38b; margin-bottom: 8px; display: none; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <div class="brand"><a href="/">prisanalyse.no</a> · skattelister</div>
+      <h1>Skattelistene på kart</h1>
+      <div class="sub">Kommune: topp 100 etter inntekt, formue og skatt (VG), 2012–2025, ført over til dagens kommuner. Postnummer: topp 15 etter inntekt (BA), 2024–2025. Lønn og finansinntekt er modellestimater.</div>
+    </div>
+  </header>
+
+  <div class="controls">
+    <div class="seg" id="niva">
+      <button data-v="kommune" class="on">Kommune</button>
+      <button data-v="postnr">Postnummer</button>
+    </div>
+    <select id="aar" aria-label="År"></select>
+    <select id="maal" aria-label="Mål"></select>
+    <div class="seg" id="visning">
+      <button data-v="niva">Nivå</button>
+      <button data-v="endring" class="on">Fra året før</button>
+      <button data-v="vekst">Snitt per år</button>
+      <button data-v="over">Mer enn lønnsveksten</button>
+    </div>
+    <span id="fraBoks" style="display:none"><select id="fra" aria-label="Fra år"></select></span>
+    <div class="sok">
+      <input type="search" id="sok" placeholder="Søk på kommune, postnummer eller person …" autocomplete="off">
+      <div class="sok-treff" id="sokTreff"></div>
+    </div>
+  </div>
+
+  <div class="grid">
+    <div class="card">
+      <div id="kart"></div>
+      <div class="legende" id="legende"></div>
+      <div class="forklaring" id="forklaring"></div>
+    </div>
+    <div class="card side" id="side">
+      <div class="statuslinje" id="statuslinje"></div>
+      <div id="sideInnhold"><div class="tomt">Klikk på en kommune eller et postnummer i kartet.</div></div>
+    </div>
+  </div>
+
+  <div class="rad2">
+    <div class="card rangering">
+      <h3 id="rangTittelTopp">Høyest</h3>
+      <div class="tabell-boks" style="max-height:420px"><table id="rangTopp"></table></div>
+    </div>
+    <div class="card rangering">
+      <h3 id="rangTittelBunn">Størst endring</h3>
+      <div class="tabell-boks" style="max-height:420px"><table id="rangEndring"></table></div>
+    </div>
+  </div>
+
+  <div class="card rangering" id="spredningKort">
+    <h3 id="spredTittel">Rikdom i toppen mot boligpris</h3>
+    <div class="spred-valg">
+      <label>Vannrett <select id="spredX"></select></label>
+      <label>Loddrett <select id="spredY"></select></label>
+      <span class="tt-dim" id="spredInfo"></span>
+    </div>
+    <div class="spred-rad">
+      <div class="chart-box" style="height:460px"><canvas id="spredning" aria-label="Spredningsgraf"></canvas></div>
+      <div>
+        <div class="vekst-tittel">Dyrest bolig i forhold til rikdommen</div>
+        <div class="tabell-boks" style="max-height:200px"><table id="spredOver"></table></div>
+        <div class="vekst-tittel" style="margin-top:10px">Billigst bolig i forhold til rikdommen</div>
+        <div class="tabell-boks" style="max-height:200px"><table id="spredUnder"></table></div>
+      </div>
+    </div>
+    <div class="note" style="margin-top:8px" id="spredNote"></div>
+  </div>
+
+  <div class="note">
+    Kilder: VG og BA sine skattelister (Skatteetaten), hentet til Robert Næss sin database. Kommuner som er slått sammen
+    etter 2012 er regnet om: topp 100 i dagens kommune er topp 100 av de gamle kommunenes lister. Haram (skilt ut fra
+    Ålesund i 2024) ligger i Ålesund for 2020–2023. Små kommuner har færre enn 100 personer på listene, og «inngangsbillett»
+    vises bare der listen er full. Estimert lønn og finansinntekt er beregnet fra utlignet skatt, inntekt og formue og
+    er usikre for personer med store fradrag eller gevinster. Lønnsveksten er gjennomsnittlig årslønnsvekst for alle lønnstakere
+    (SSB/TBU, påløpt årslønn); medianlønnen per heltidsekvivalent var 55 800 kr i måneden i 2025. Årstallene er inntektsår. Boligtallene er brukte boliger lagt ut for salg det året (prisantydning fra annonsen, ikke salgspris), samme data som /bolig. Medianer vises når det er minst 5 boliger.
+  </div>
+</div>
+
+<div class="modal-bak" id="modalBak">
+  <div class="modal" id="modal"></div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+<script>
+(function () {
+  "use strict";
+
+  // ---------------------------------------------------------------- oppsett
+  const MAAL = {
+    kommune: [
+      { k: "sum_formue", t: "Samlet formue, topp 100", f: "kr" },
+      { k: "formue_per_innb", t: "Topp-100-formue per innbygger", f: "kr", avledet: true },
+      { k: "median_formue", t: "Medianformue, topp 100", f: "kr" },
+      { k: "grense_formue", t: "Inngangsbillett formue (plass 100)", f: "kr" },
+      { k: "sum_inntekt", t: "Samlet inntekt, topp 100", f: "kr" },
+      { k: "median_inntekt", t: "Medianinntekt, topp 100", f: "kr" },
+      { k: "grense_inntekt", t: "Inngangsbillett inntekt (plass 100)", f: "kr" },
+      { k: "sum_skatt", t: "Samlet skatt, topp 100", f: "kr" },
+      { k: "grense_skatt", t: "Inngangsbillett skatt (plass 100)", f: "kr" },
+      { k: "formuesskatt_formue", t: "Formuesskatt (est.), formuestoppen", f: "kr" },
+      { k: "utbytteskatt_fs_formue", t: "Utbytteskatt for å betale formuesskatten (est.), formuestoppen", f: "kr" },
+      { k: "fs_inkl_utbytte", t: "Formuesskatt inkl. utbytteskatt (est.), formuestoppen", f: "kr", avledet: true },
+      { k: "andel_finans", t: "Andel finansinntekt (est.), inntektstoppen", f: "pct" },
+      { k: "andel_kapital", t: "Andel kapitaleiere, inntektstoppen", f: "pct" },
+      { k: "effektiv_skatt", t: "Effektiv skatt (median), inntektstoppen", f: "pct" },
+      { k: "median_alder_formue", t: "Medianalder, formuestoppen", f: "aar" },
+      { k: "n_lonn14", t: "Antall med lønn over 1,4 mill (est.)", f: "n", lonn14: true },
+      { k: "lonn14_per_1000", t: "Lønn over 1,4 mill per 1000 innbyggere", f: "rate", lonn14: true, avledet: true },
+      { k: "snitt_lonn14", t: "Snittlønn for dem over 1,4 mill (est.)", f: "kr", lonn14: true },
+    ],
+    postnr: [
+      { k: "sum_inntekt", t: "Samlet inntekt, topp 15", f: "kr" },
+      { k: "median_inntekt", t: "Medianinntekt, topp 15", f: "kr" },
+      { k: "grense_inntekt", t: "Inngangsbillett inntekt (plass 15)", f: "kr" },
+      { k: "sum_formue", t: "Samlet formue, topp 15", f: "kr" },
+      { k: "median_formue", t: "Medianformue, topp 15", f: "kr" },
+      { k: "sum_skatt", t: "Samlet skatt, topp 15", f: "kr" },
+      { k: "formuesskatt", t: "Formuesskatt (est.), topp 15", f: "kr" },
+      { k: "utbytteskatt_fs", t: "Utbytteskatt for å betale formuesskatten (est.), topp 15", f: "kr" },
+      { k: "fs_inkl_utbytte", t: "Formuesskatt inkl. utbytteskatt (est.), topp 15", f: "kr", avledet: true },
+      { k: "andel_finans", t: "Andel finansinntekt (est.)", f: "pct" },
+      { k: "andel_kapital", t: "Andel kapitaleiere", f: "pct" },
+      { k: "effektiv_skatt", t: "Effektiv skatt (median)", f: "pct" },
+      { k: "median_alder", t: "Medianalder, topp 15", f: "aar" },
+      { k: "n_lonn14", t: "Antall med lønn over 1,4 mill (est.)", f: "n", lonn14: true },
+      { k: "snitt_lonn14", t: "Snittlønn for dem over 1,4 mill (est.)", f: "kr", lonn14: true },
+    ],
+  };
+  // Sekvensiell skala (én blåtone), mørk -> lys på mørk bakgrunn.
+  const SEKV = ["#0e3d7e", "#1757ac", "#2370cd", "#338ced", "#6aabf1", "#9dc8f7", "#cce3fd"];
+  // Divergerende: oransje (ned) - grå - blå (opp).
+  const DIV = ["#b9480f", "#e76624", "#f2a57e", "#5b6573", "#84b9f3", "#338ced", "#1757ac"];
+  const MANGLER = "#273242";
+  const GEO = { kommune: "/static/geo/Kommuner-S.geojson", postnr: "/static/geo/Postnummer-S.geojson" };
+  const PROFIL = { "lønnstaker": "Lønnstaker", "kapitaleier": "Kapitaleier", "blandet": "Blandet", "formuesdominert": "Formuesdominert", "pensjonist": "Pensjonist" };
+
+  const S = { niva: "kommune", aar: null, maal: "sum_formue", visning: "endring", valgt: null, liste: "formue", fra: null, graf: "endring", rangSnu: false, toppSnu: false, folgKart: true, etiketter: true,
+    listeModus: "aar", pFra: null, pTil: null, snitt: "liste", pSort: "sum_inntekt" };
+  const agg = {}, geo = {}, idx = {};
+  let kart, lag = null, breaks = [], seriegraf = null, persongraf = null;
+
+  // ---------------------------------------------------------------- format
+  const nf0 = new Intl.NumberFormat("nb-NO", { maximumFractionDigits: 0 });
+  const nf1 = new Intl.NumberFormat("nb-NO", { maximumFractionDigits: 1, minimumFractionDigits: 1 });
+  const nf2 = new Intl.NumberFormat("nb-NO", { maximumFractionDigits: 2, minimumFractionDigits: 2 });
+  function kr(v) {
+    if (v == null || !isFinite(v)) return "–";
+    const a = Math.abs(v);
+    if (a >= 1e9) return nf1.format(v / 1e9) + " mrd";
+    if (a >= 1e6) return nf1.format(v / 1e6) + " mill";
+    if (a >= 1e3) return nf0.format(v / 1e3) + " k";
+    return nf0.format(v);
+  }
+  function fmt(v, f) {
+    if (v == null || !isFinite(v)) return "–";
+    if (f === "pct") return nf1.format(v) + " %";
+    if (f === "aar") return nf0.format(v) + " år";
+    if (f === "kvm") return nf0.format(Math.round(v / 1000) * 1000) + " kr/m²";
+    if (f === "n") return nf0.format(v);
+    if (f === "rate") return nf1.format(v) + " ‰";
+    if (f === "x") return nf1.format(v) + " ×";
+    return kr(v);
+  }
+  function pctEndring(v) { return v == null || !isFinite(v) ? "–" : (v > 0 ? "+" : "") + nf1.format(v) + " %"; }
+  function esc(s) { return String(s == null ? "" : s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])); }
+  function tittelNavn(s) { return String(s || "").toLocaleLowerCase("nb-NO").replace(/(^|[\s\-])(\p{L})/gu, (m, a, b) => a + b.toLocaleUpperCase("nb-NO")); }
+
+  // ---------------------------------------------------------------- data
+  async function hentJson(url) {
+    const r = await fetch(url, { credentials: "same-origin" });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) { const e = new Error(j.melding || ("HTTP " + r.status)); e.status = r.status; e.body = j; throw e; }
+    return j;
+  }
+  async function lastNiva(niva) {
+    if (!agg[niva]) {
+      const [a, g] = await Promise.all([hentJson("/skatt/api/aggregater/" + niva), hentJson(GEO[niva])]);
+      agg[niva] = a; geo[niva] = g;
+      idx[niva] = {};
+      a.felt.forEach((f, i) => idx[niva][f] = i);
+    }
+    flettBolig(niva);
+  }
+
+  // ---------------------------------------------------------------- boligpriser
+  // Hentes i bakgrunnen (første kall leser masterfila fra S3) og flettes inn som
+  // ekstra felt i skatteaggregatene, så kart, rangering og panel virker som før.
+  let bolig = null, onsketMaal = null;
+  const BOLIG_MAAL = [
+    { k: "bolig_m2", t: "Boliger: kvadratmeterpris (median)", f: "kvm" },
+    { k: "bolig_pris", t: "Boliger: prisantydning (median)", f: "kr" },
+    { k: "bolig_m2_leil", t: "Leiligheter: kvadratmeterpris (median)", f: "kvm" },
+    { k: "bolig_pris_ene", t: "Eneboliger: prisantydning (median)", f: "kr" },
+    { k: "bolig_n", t: "Boliger lagt ut for salg (antall)", f: "n" },
+  ];
+  function flettBolig(niva) {
+    const a = agg[niva];
+    if (!bolig || !a || a.harBolig) return;
+    const start = a.felt.length;
+    bolig.felt.forEach((f, i) => { a.felt.push(f); idx[niva][f] = start + i; });
+    const tom = bolig.felt.map(() => null), bd = bolig[niva] || {};
+    for (const aar in a.data) {
+      const per = a.data[aar], b = bd[aar] || {};
+      for (const k in per) per[k] = per[k].concat(b[k] || tom);
+    }
+    a.harBolig = true;
+    MAAL[niva].push(...BOLIG_MAAL);
+  }
+  async function lastBolig() {
+    try { bolig = await hentJson("/skatt/api/aggregater/bolig"); } catch (e) { bolig = false; tegnRangering(); return; }
+    ["kommune", "postnr"].forEach(flettBolig);
+    if (onsketMaal && MAAL[S.niva].some(m => m.k === onsketMaal)) S.maal = onsketMaal;
+    fyllKontroller(); restyle(); skrivHash();
+    if (S.valgt) velg(S.valgt, false);
+  }
+  function metaFor(niva, kode) {
+    const a = agg[niva];
+    return niva === "kommune" ? (a.kommuner[kode] || {}) : (a.postnr[kode] || {});
+  }
+  function navnFor(niva, kode) {
+    const m = metaFor(niva, kode);
+    if (niva === "kommune") return m.navn || kode;
+    const kom = agg.kommune && m.kommune ? (agg.kommune.kommuner[m.kommune] || {}).navn : null;
+    return kode + " " + (m.poststed || "") + (kom && kom.toLowerCase() !== (m.poststed || "").toLowerCase() ? " (" + kom + ")" : "");
+  }
+  // Mål som kan summeres over alle kommuner (brukes for «Hele Norge»).
+  const SUMMERBARE = ["sum_formue", "sum_inntekt", "sum_skatt", "formuesskatt_formue", "utbytteskatt_fs_formue", "fs_inkl_utbytte"];
+  // Formuesskatt og utbytteskatten som trengs for å betale den (felt per nivå).
+  const FS_FELT = { kommune: ["formuesskatt_formue", "utbytteskatt_fs_formue"], postnr: ["formuesskatt", "utbytteskatt_fs"] };
+  let UTB = { satser: {}, fs_andel_av_inntekt: 0.1 };
+  const NORGE = "NORGE";
+  const VISNINGER = {
+    niva: "Nivå",
+    endring: "Endring fra året før",
+    vekst: "Snitt per år",
+    over: "Mer enn lønnsveksten",
+  };
+  let lonn = { vekst: {} };
+  const norgeCache = {};
+
+  function verdi(niva, aar, kode, maal) {
+    const a = agg[niva];
+    if (maal === "fs_inkl_utbytte") {
+      const [fsF, uF] = FS_FELT[niva];
+      const fs = verdi(niva, aar, kode, fsF), u = verdi(niva, aar, kode, uF);
+      return fs == null ? null : fs + (u || 0);
+    }
+    if (kode === NORGE) {
+      if (niva !== "kommune" || !SUMMERBARE.includes(maal)) return null;
+      const nokkel = aar + "|" + maal;
+      if (!(nokkel in norgeCache)) {
+        const per = a.data[String(aar)];
+        let sum = null;
+        if (per) { sum = 0; const i = idx[niva][maal]; for (const k in per) sum += per[k][i] || 0; }
+        norgeCache[nokkel] = sum;
+      }
+      return norgeCache[nokkel];
+    }
+    const rad = (a.data[String(aar)] || {})[kode];
+    if (!rad) return null;
+    if (maal === "lonn14_per_1000") {
+      const inn = (a.kommuner[kode] || {}).innbyggere;
+      const nn = rad[idx[niva].n_lonn14];
+      return inn && nn != null ? 1000 * nn / inn : null;
+    }
+    if (maal === "formue_per_innb") {
+      const inn = (a.kommuner[kode] || {}).innbyggere;
+      const s = rad[idx[niva].sum_formue];
+      return inn && s != null ? s / inn : null;
+    }
+    const i = idx[niva][maal];
+    return i == null ? null : rad[i];
+  }
+  function defFor(niva, maal) { return MAAL[niva].find(m => m.k === maal) || {}; }
+  function erKr(niva, maal) { return ["kr", "kvm", "n", "rate"].includes(defFor(niva, maal).f || "kr"); }
+  // Endring mellom to år: prosent for kronebeløp, prosentpoeng/år for andeler og alder.
+  function endringMellom(niva, kode, maal, fra, til) {
+    const na = verdi(niva, til, kode, maal), fo = verdi(niva, fra, kode, maal);
+    if (na == null || fo == null) return null;
+    if (!erKr(niva, maal)) return na - fo;
+    if (!fo || fo < 0 || na < 0) return null;
+    return 100 * (na / fo - 1);
+  }
+  function endring(niva, aar, kode, maal) { return endringMellom(niva, kode, maal, aar - 1, aar); }
+  function snittPerAar(niva, kode, maal, fra, til) {
+    if (til <= fra) return null;
+    const na = verdi(niva, til, kode, maal), fo = verdi(niva, fra, kode, maal);
+    if (na == null || fo == null) return null;
+    if (!erKr(niva, maal)) return (na - fo) / (til - fra);
+    if (!fo || fo <= 0 || na <= 0) return null;
+    return 100 * (Math.pow(na / fo, 1 / (til - fra)) - 1);
+  }
+  // Lønn (SSB/TBU årslønnsvekst)
+  function lonnAar(aar) { const v = lonn.vekst[String(aar)]; return v == null ? null : v; }
+  function lonnIndeks(fra, til) {
+    let x = 1;
+    for (let y = fra + 1; y <= til; y++) { const g = lonnAar(y); if (g == null) return null; x *= 1 + g / 100; }
+    return x;
+  }
+  function lonnTotal(fra, til) { const x = lonnIndeks(fra, til); return x == null ? null : 100 * (x - 1); }
+  function lonnSnitt(fra, til) { const x = lonnIndeks(fra, til); return x == null || til <= fra ? null : 100 * (Math.pow(x, 1 / (til - fra)) - 1); }
+
+  function maalDef() { return defFor(S.niva, S.maal).k ? defFor(S.niva, S.maal) : MAAL[S.niva][0]; }
+  function fraAar() { const l = agg[S.niva].aar; return Math.min(Math.max(S.fra || l[0], l[0]), S.aar - 1); }
+  function kartVerdiFor(kode, visning) {
+    const n = S.niva, m = S.maal, a = S.aar;
+    if (visning === "endring") return endring(n, a, kode, m);
+    if (visning === "vekst") return snittPerAar(n, kode, m, fraAar(), a);
+    if (visning === "over") {
+      if (!erKr(n, m)) return null;
+      const v = snittPerAar(n, kode, m, fraAar(), a), l = lonnSnitt(fraAar(), a);
+      return v == null || l == null ? null : v - l;
+    }
+    return verdi(n, a, kode, m);
+  }
+  function kartVerdi(kode) { return kartVerdiFor(kode, S.visning); }
+  function sign(v) { return v > 0 ? "+" : ""; }
+  function fmtVis(v, visning) {
+    if (v == null || !isFinite(v)) return "–";
+    const kr_ = erKr(S.niva, S.maal), f = maalDef().f;
+    if (visning === "niva") return fmt(v, f);
+    if (visning === "over") return sign(v) + nf1.format(v) + " pp/år";
+    const enhet = kr_ ? " %" : (f === "aar" ? " år" : " pp");
+    return sign(v) + nf1.format(v) + enhet + (visning === "vekst" ? "/år" : "");
+  }
+  function visTittel(visning) {
+    if (visning === "endring") return "endring " + (S.aar - 1) + "–" + S.aar;
+    if (visning === "vekst") return "snitt per år " + fraAar() + "–" + S.aar;
+    if (visning === "over") return "vekst per år utover lønnsveksten, " + fraAar() + "–" + S.aar;
+    return String(S.aar);
+  }
+
+  // ---------------------------------------------------------------- farger
+  function kvantiler(vals, n) {
+    const v = vals.filter(x => x != null && isFinite(x)).sort((a, b) => a - b);
+    if (!v.length) return [];
+    const out = [];
+    for (let i = 1; i < n; i++) out.push(v[Math.min(v.length - 1, Math.floor(i * v.length / n))]);
+    return out;
+  }
+  function divergerende() { return S.visning !== "niva"; }
+  function lagBreaks() {
+    const vals = geo[S.niva].features.map(f => kartVerdi(kodeFra(f)));
+    if (divergerende()) {
+      const abs = vals.filter(x => x != null && isFinite(x)).map(Math.abs).sort((a, b) => a - b);
+      const m = abs.length ? abs[Math.floor(abs.length * 0.9)] || 1 : 1;
+      const t = [m * 0.6, m * 0.25, m * 0.05];
+      breaks = [-t[0], -t[1], -t[2], t[2], t[1], t[0]];
+    } else {
+      breaks = kvantiler(vals, SEKV.length);
+    }
+  }
+  function farge(v) {
+    if (v == null || !isFinite(v)) return MANGLER;
+    const skala = divergerende() ? DIV : SEKV;
+    let i = 0;
+    while (i < breaks.length && v >= breaks[i]) i++;
+    return skala[Math.min(i, skala.length - 1)];
+  }
+  function tegnLegende() {
+    const skala = divergerende() ? DIV : SEKV;
+    const fm = x => fmtVis(x, S.visning);
+    const tekst = skala.map((c, i) => i === 0 ? "< " + fm(breaks[0]) : i >= breaks.length ? "≥ " + fm(breaks[breaks.length - 1]) : fm(breaks[i - 1]) + "–");
+    document.getElementById("legende").innerHTML =
+      '<span>' + esc(maalDef().t + ", " + visTittel(S.visning)) + '</span>' +
+      '<div class="skala">' + skala.map((c, i) => '<div class="boks"><span style="background:' + c + '"></span><small>' + esc(tekst[i]) + '</small></div>').join("") + '</div>' +
+      '<span><span style="display:inline-block;width:14px;height:10px;background:' + MANGLER + ';border-radius:2px;vertical-align:middle"></span> ingen data</span>' +
+      '<label style="margin-left:auto;cursor:pointer"><input type="checkbox" id="visEtiketter"' + (S.etiketter ? " checked" : "") + '> Navn og tall på kartet</label>';
+    let fork = "Sju like store grupper (kvantiler): mørk = lavest, lys = høyest.";
+    const ls = lonnSnitt(fraAar(), S.aar), l1 = lonnAar(S.aar);
+    if (S.visning === "endring") fork = "Endring fra " + (S.aar - 1) + ". Grå = liten endring." + (erKr(S.niva, S.maal) && l1 != null ? " Lønnsveksten i Norge var " + pctTekst(l1) + " i " + S.aar + "." : "");
+    if (S.visning === "vekst") fork = "Gjennomsnittlig årlig vekst " + fraAar() + "–" + S.aar + "." + (erKr(S.niva, S.maal) && ls != null ? " Lønnsveksten var " + pctTekst(ls) + " per år i samme periode." : "");
+    if (S.visning === "over") fork = erKr(S.niva, S.maal)
+      ? "Blå = vokst raskere enn lønningene i Norge (" + pctTekst(ls) + " per år " + fraAar() + "–" + S.aar + "), oransje = saktere."
+      : "Sammenligning med lønnsveksten gjelder bare kronebeløp. Velg et beløp i målmenyen.";
+    if (maalDef().lonn14) fork += " Lønn over 1,4 mill vises bare der nr. " + (S.niva === "kommune" ? "100" : "15") +
+      " på inntektslista har under 1,3 mill, slik at (nesten) alle over grensen er med. Grått: lista går ikke langt nok ned. Grensen er 1,4 mill alle år.";
+    document.getElementById("forklaring").textContent = fork;
+  }
+  document.getElementById("legende").addEventListener("change", ev => {
+    if (ev.target.id === "visEtiketter") { S.etiketter = ev.target.checked; tegnEtiketter(); }
+  });
+  function pctTekst(v) { return v == null ? "–" : sign(v) + nf1.format(v) + " %"; }
+
+  // ---------------------------------------------------------------- kart
+  function kodeFra(f) { return S.niva === "kommune" ? f.properties.kommunenummer : f.properties.postnummer; }
+  function stil(f) {
+    const kode = kodeFra(f), valgt = kode === S.valgt;
+    return {
+      fillColor: farge(kartVerdi(kode)), fillOpacity: 0.82,
+      color: valgt ? "#ffffff" : "#0b1119", weight: valgt ? 2.5 : (S.niva === "kommune" ? 0.6 : 0.4),
+    };
+  }
+  function tooltip(f) {
+    const kode = kodeFra(f), d = maalDef();
+    const v = verdi(S.niva, S.aar, kode, S.maal), e = endring(S.niva, S.aar, kode, S.maal);
+    const s = snittPerAar(S.niva, kode, S.maal, fraAar(), S.aar);
+    const kr_ = erKr(S.niva, S.maal);
+    const l1 = kr_ ? lonnAar(S.aar) : null, ls = kr_ ? lonnSnitt(fraAar(), S.aar) : null;
+    return '<div class="tt-navn">' + esc(navnFor(S.niva, kode)) + '</div>' +
+      '<div class="tt-dim">' + esc(d.t) + ', ' + S.aar + '</div>' +
+      '<div class="tt-verdi">' + esc(v == null && d.lonn14 ? "Lista går ikke langt nok ned" : fmt(v, d.f)) + '</div>' +
+      (d.lonn14 && v != null ? lonn14Tekst(S.niva, S.aar, kode) : "") +
+      (e != null ? '<div class="tt-dim">Fra ' + (S.aar - 1) + ': <b>' + esc(fmtVis(e, "endring")) + '</b>' + (l1 != null ? ' (lønn ' + esc(pctTekst(l1)) + ')' : "") + '</div>' : "") +
+      (s != null && fraAar() < S.aar - 1 ? '<div class="tt-dim">Snitt ' + fraAar() + '–' + S.aar + ': <b>' + esc(fmtVis(s, "vekst")) + '</b>' + (ls != null ? ' (lønn ' + esc(pctTekst(ls)) + '/år)' : "") + '</div>' : "");
+  }
+  function lonn14Tekst(n, a, kode) {
+    const antall = verdi(n, a, kode, "n_lonn14"), snitt = verdi(n, a, kode, "snitt_lonn14"), usikker = verdi(n, a, kode, "usikker_lonn14");
+    if (antall == null) return "";
+    return '<div class="tt-dim">' + esc(nf0.format(antall) + " personer, snitt " + kr(snitt)) +
+      (usikker ? esc(" · " + nf0.format(usikker) + " % med usikkert lønnsestimat") : "") + '</div>';
+  }
+  let senter = {};
+  function tegnKart() {
+    if (lag) kart.removeLayer(lag);
+    senter = {};
+    lagBreaks();
+    lag = L.geoJSON(geo[S.niva], {
+      style: stil,
+      onEachFeature: (f, l) => {
+        l.bindTooltip(() => tooltip(f), { sticky: true, className: "skatt-tt", direction: "top", offset: [0, -8] });
+        l.on("mouseover", () => l.setStyle({ weight: 2, color: "#e6f0ff" }));
+        l.on("mouseout", () => lag.resetStyle(l));
+        l.on("click", () => velg(kodeFra(f), false));
+        senter[kodeFra(f)] = l.getBounds().getCenter();
+      },
+    }).addTo(kart);
+    tegnLegende();
+    tegnRangering();
+    etiketterSnart();
+  }
+  function restyle() { lagBreaks(); lag.setStyle(stil); tegnLegende(); tegnRangering(); etiketterSnart(); }
+  function zoomTil(kode) {
+    if (!lag || kode === NORGE) return;
+    // Zoom fra et klikk skal ikke bytte ut tabellen brukeren klikket i.
+    programFlytt = Date.now();
+    lag.eachLayer(l => { if (kodeFra(l.feature) === kode) kart.fitBounds(l.getBounds(), { maxZoom: S.niva === "kommune" ? 9 : 12, padding: [30, 30] }); });
+  }
+
+  // ---------------------------------------------------------------- etiketter på kartet
+  // Navn og verdi (det kartet farger etter) vises når det er plass. De største
+  // stedene får plass først; etiketter som ville overlappet hoppes over.
+  let etiketter = null, etikettTimer = null;
+  const ETIKETT_ZOOM = { kommune: 4, postnr: 10 };
+  function tegnEtiketter() {
+    if (!kart) return;
+    if (!etiketter) etiketter = L.layerGroup().addTo(kart);
+    etiketter.clearLayers();
+    if (!S.etiketter || kart.getZoom() < ETIKETT_ZOOM[S.niva]) return;
+    const b = kart.getBounds().pad(-0.02), z = kart.getZoom();
+    const vekt = k => S.niva === "kommune" ? (metaFor("kommune", k).innbyggere || 0) : (verdi("postnr", S.aar, k, "sum_inntekt") || 0);
+    const kandidater = Object.keys(senter).filter(k => b.contains(senter[k])).sort((a, c) => (c === S.valgt) - (a === S.valgt) || vekt(c) - vekt(a));
+    const plassert = [], maks = 120;
+    const visVerdi = z >= (S.niva === "kommune" ? 6 : 10);
+    for (const k of kandidater) {
+      if (plassert.length >= maks) break;
+      const navn = S.niva === "kommune" ? kortNavn(metaFor("kommune", k).navn || k) : k + " " + (metaFor("postnr", k).poststed || "");
+      const v = kartVerdi(k);
+      const vis = visVerdi && v != null;
+      const bredde = Math.max(navn.length * 6.6, vis ? 60 : 0) + 8, hoyde = vis ? 30 : 17;
+      const pt = kart.latLngToContainerPoint(senter[k]);
+      const boks = [pt.x - bredde / 2, pt.y - hoyde / 2, pt.x + bredde / 2, pt.y + hoyde / 2];
+      if (plassert.some(o => boks[0] < o[2] && boks[2] > o[0] && boks[1] < o[3] && boks[3] > o[1])) continue;
+      plassert.push(boks);
+      const html = '<div>' + esc(navn) + (vis ? '<small>' + esc(fmtVis(v, S.visning)) + '</small>' : "") + '</div>';
+      L.marker(senter[k], { icon: L.divIcon({ className: "etikett" + (k === S.valgt ? " valgt" : ""), html, iconSize: [0, 0] }),
+        interactive: false, keyboard: false }).addTo(etiketter);
+    }
+  }
+  // Tospråklige kommunenavn: kartet viser den norske formen (hele navnet står i verktøytipset).
+  const SAMISK_FORST = new Set(["Aarborte", "Hábmer", "Rosse", "Snåase", "Raarvihke", "Dielddanuorri", "Loabák", "Gáivuotna", "Kárášjohka", "Guovdageaidnu", "Deatnu", "Unjárga"]);
+  function kortNavn(navn) { const d = navn.split(" - "); return SAMISK_FORST.has(d[0]) && d[1] ? d[1] : d[0]; }
+  function etiketterSnart() { clearTimeout(etikettTimer); etikettTimer = setTimeout(tegnEtiketter, 120); }
+
+  // ---------------------------------------------------------------- rangering
+  // Er hele listen med? Ved "lavest" på summer gir ufullstendige lister (f.eks. 5 av 15) misvisende lave tall.
+  function fullListe(k) {
+    const rad = agg[S.niva].data[String(S.aar)][k], ix = idx[S.niva];
+    if (!rad) return false;
+    if (S.niva === "postnr") return rad[ix.n] === 15;
+    const nf = "n_" + S.maal.split("_")[1];
+    return ix[nf] == null || rad[ix[nf]] === 100;
+  }
+  function iUtsnitt(k, b) { const c = senter[k]; return !b || !c || b.contains(c); }
+  function tegnRangering() {
+    const d = maalDef();
+    const endrVis = S.visning === "niva" ? "endring" : S.visning;
+    const alle = Object.keys(agg[S.niva].data[String(S.aar)] || {});
+    const b = S.folgKart && kart ? kart.getBounds() : null;
+    const koder = alle.filter(k => iUtsnitt(k, b));
+    const helt = koder.length === alle.length;
+    const rader = koder.map(k => ({ k, v: verdi(S.niva, S.aar, k, S.maal), e: kartVerdiFor(k, endrVis) }));
+    const kunFulle = S.toppSnu && S.maal.startsWith("sum_");
+    const topp = rader.filter(r => r.v != null && (!kunFulle || fullListe(r.k)))
+      .sort((a, c) => S.toppSnu ? a.v - c.v : c.v - a.v).slice(0, 40);
+    const endr = rader.filter(r => r.e != null).sort((a, c) => S.rangSnu ? a.e - c.e : c.e - a.e).slice(0, 40);
+    const omraade = helt ? "" : " · " + koder.length + " av " + alle.length + " i kartutsnittet";
+    const knapp = (id, tekst) => ' <button class="snu" id="' + id + '">' + esc(tekst) + '</button>';
+    const folg = knapp("rangFolg", S.folgKart ? "Vis hele landet" : "Følg kartet");
+    document.getElementById("rangTittelTopp").innerHTML = esc((S.toppSnu ? "Lavest: " : "Høyest: ") + d.t + ", " + S.aar + omraade) +
+      knapp("toppSnu", S.toppSnu ? "Vis høyest" : "Vis lavest") + folg;
+    document.getElementById("rangTittelBunn").innerHTML = esc((S.rangSnu ? "Svakest: " : "Sterkest: ") + visTittel(endrVis) + omraade) +
+      knapp("rangSnu", S.rangSnu ? "Vis sterkest" : "Vis svakest");
+    const hode = (kol) => '<thead><tr><th>#</th><th class="v">' + (S.niva === "kommune" ? "Kommune" : "Postnummer") + '</th><th>' + esc(S.aar) + '</th><th>' + esc(kol) + '</th></tr></thead>';
+    const rad = (vis) => (r, i) => '<tr data-k="' + esc(r.k) + '"><td>' + (i + 1) + '</td><td class="v">' + esc(navnFor(S.niva, r.k)) + '</td><td>' + esc(fmt(r.v, d.f)) + '</td><td>' + esc(fmtVis(r.e, vis)) + '</td></tr>';
+    const tom = (t) => '<tr><td colspan="4" class="tomt">' + esc(t) + '</td></tr>';
+    const fotnote = kunFulle ? '<tr><td colspan="4" class="tt-dim" style="white-space:normal">Bare områder med full liste (' +
+      (S.niva === "postnr" ? "15" : "100") + ' personer), ellers blir summene misvisende lave.</td></tr>' : "";
+    document.getElementById("rangTopp").innerHTML = hode("Fra året før") + '<tbody>' +
+      (topp.length ? topp.map(r => ({ ...r, e: endring(S.niva, S.aar, r.k, S.maal) })).map(rad("endring")).join("") + fotnote : tom("Ingen områder i kartutsnittet.")) + '</tbody>';
+    document.getElementById("rangEndring").innerHTML = hode(VISNINGER[endrVis]) + '<tbody>' +
+      (endr.length ? endr.map(rad(endrVis)).join("") : tom(koder.length ? "Ingen sammenligningsår for dette valget." : "Ingen områder i kartutsnittet.")) + '</tbody>';
+    document.getElementById("rangSnu").onclick = () => { S.rangSnu = !S.rangSnu; tegnRangering(); };
+    document.getElementById("toppSnu").onclick = () => { S.toppSnu = !S.toppSnu; tegnRangering(); };
+    document.getElementById("rangFolg").onclick = () => { S.folgKart = !S.folgKart; tegnRangering(); };
+    tegnSpredning(koder);
+  }
+
+  // ---------------------------------------------------------------- spredningsgraf
+  // Hvert område er en prikk: rikdom i toppen (x) mot boligpris (y), begge på
+  // log-skala. Trendlinje med minste kvadraters metode på log10-verdiene; avviket
+  // fra linjen (i prosent) fargelegger prikkene og gir tabellene ved siden av.
+  let spredgraf = null;
+  const SPRED_X = {
+    kommune: ["median_formue", "sum_formue", "median_inntekt", "grense_inntekt", "formue_per_innb"],
+    postnr: ["median_formue", "sum_formue", "median_inntekt", "grense_inntekt"],
+  };
+  const SPRED_Y = ["bolig_m2", "bolig_pris", "bolig_m2_leil", "bolig_pris_ene"];
+  const KORT = {
+    median_formue: "medianformue i toppen", sum_formue: "samlet formue i toppen", median_inntekt: "medianinntekt i toppen",
+    grense_inntekt: "inngangsbilletten (inntekt)", formue_per_innb: "toppformue per innbygger",
+    bolig_m2: "kvadratmeterpris", bolig_pris: "boligpris", bolig_m2_leil: "kvm-pris for leiligheter", bolig_pris_ene: "eneboligpris",
+  };
+  const spredValg = { kommune: { x: "median_formue", y: "bolig_m2" }, postnr: { x: "median_formue", y: "bolig_m2" } };
+  function fyllSpredValg() {
+    const v = spredValg[S.niva];
+    const opt = (k, valgt) => '<option value="' + k + '"' + (k === valgt ? " selected" : "") + '>' + esc(defFor(S.niva, k).t || k) + '</option>';
+    document.getElementById("spredX").innerHTML = SPRED_X[S.niva].map(k => opt(k, v.x)).join("");
+    document.getElementById("spredY").innerHTML = SPRED_Y.map(k => opt(k, v.y)).join("");
+  }
+  ["spredX", "spredY"].forEach(id => document.getElementById(id).addEventListener("change", ev => {
+    spredValg[S.niva][id === "spredX" ? "x" : "y"] = ev.target.value; tegnRangering();
+  }));
+  function fullListeFor(k, maal) {
+    const rad = agg[S.niva].data[String(S.aar)][k], ix = idx[S.niva];
+    if (S.niva === "postnr") return rad[ix.n] === 15;
+    const del = maal.split("_")[1];
+    const nf = "n_" + (del === "per" ? "formue" : del);
+    return ix[nf] == null || rad[ix[nf]] === 100;
+  }
+  function tegnSpredning(koder) {
+    const kort = document.getElementById("spredningKort");
+    const info = document.getElementById("spredInfo"), note = document.getElementById("spredNote");
+    if (!agg[S.niva].harBolig) {
+      if (spredgraf) { spredgraf.destroy(); spredgraf = null; }
+      info.textContent = bolig === null ? "Laster boligtall …" : "Boligtallene er ikke tilgjengelige akkurat nå.";
+      ["spredOver", "spredUnder"].forEach(id => document.getElementById(id).innerHTML = "");
+      note.textContent = "";
+      return;
+    }
+    if (document.getElementById("spredX").options.length !== SPRED_X[S.niva].length || !document.getElementById("spredX").value) fyllSpredValg();
+    const { x: mx, y: my } = spredValg[S.niva];
+    const dx = defFor(S.niva, mx), dy = defFor(S.niva, my);
+    const pkt = [];
+    for (const k of koder) {
+      const xv = verdi(S.niva, S.aar, k, mx), yv = verdi(S.niva, S.aar, k, my);
+      if (!(xv > 0) || !(yv > 0) || !fullListeFor(k, mx)) continue;
+      pkt.push({ k, x: xv, y: yv, lx: Math.log10(xv), ly: Math.log10(yv) });
+    }
+    const storForbokstav = t => t.charAt(0).toUpperCase() + t.slice(1);
+    document.getElementById("spredTittel").textContent = storForbokstav(KORT[mx]) + " mot " + KORT[my] + ", " + S.aar;
+    let a = null, b = null, r2 = null;
+    // Trenden tilpasses uten den ytterste prosenten på x, så noen få postnumre med
+    // nesten null formue i toppen ikke vipper linjen. Alle prikkene vises likevel.
+    const lxs = pkt.map(p => p.lx).sort((p, q) => p - q);
+    const kv = f => lxs[Math.min(lxs.length - 1, Math.max(0, Math.round(f * (lxs.length - 1))))];
+    const tilpass = pkt.length >= 50 ? pkt.filter(p => p.lx >= kv(0.01) && p.lx <= kv(0.99)) : pkt;
+    if (tilpass.length >= 3) {
+      const n = tilpass.length, sx = tilpass.reduce((s, p) => s + p.lx, 0) / n, sy = tilpass.reduce((s, p) => s + p.ly, 0) / n;
+      let sxy = 0, sxx = 0, syy = 0;
+      tilpass.forEach(p => { sxy += (p.lx - sx) * (p.ly - sy); sxx += (p.lx - sx) ** 2; syy += (p.ly - sy) ** 2; });
+      if (sxx > 0) { b = sxy / sxx; a = sy - b * sx; r2 = syy > 0 ? (sxy * sxy) / (sxx * syy) : null; }
+    }
+    pkt.forEach(p => { p.avvik = a == null ? null : 100 * (Math.pow(10, p.ly - (a + b * p.lx)) - 1); });
+    info.textContent = pkt.length + " " + (S.niva === "kommune" ? "kommuner" : "postnumre") +
+      (r2 != null ? " · R² " + nf2.format(r2) + " · stigning " + nf2.format(b) : "") + (koder.length < Object.keys(agg[S.niva].data[String(S.aar)] || {}).length ? " · kartutsnittet" : "");
+    note.textContent = "Hver prikk er " + (S.niva === "kommune" ? "en kommune" : "et postnummer") + ". Begge aksene er logaritmiske. " +
+      "Linjen er trenden; blå prikker ligger over den (dyrere boliger enn rikdommen i toppen tilsier), oransje under. " +
+      (b != null ? "Stigningen betyr at 10 % høyere " + KORT[mx] + " i snitt henger sammen med " + nf1.format(100 * (Math.pow(1.1, b) - 1)) + " % høyere " + KORT[my] + ". " : "") +
+      "Bare områder med full toppliste og minst " + (bolig.min_n || 5) + " boliger er med. Rikdommen gjelder toppsjiktet, ikke folk flest, og boligprisen er prisantydning.";
+
+    const farge = p => p.avvik == null ? "#9fb0c3" : p.avvik >= 0 ? "rgba(51,140,237,.8)" : "rgba(231,102,36,.8)";
+    const linje = [];
+    if (a != null && pkt.length) {
+      const lo = Math.pow(10, Math.min(...tilpass.map(p => p.lx))), hi = Math.pow(10, Math.max(...tilpass.map(p => p.lx)));
+      for (let i = 0; i <= 20; i++) { const lx = Math.log10(lo) + (Math.log10(hi) - Math.log10(lo)) * i / 20; linje.push({ x: Math.pow(10, lx), y: Math.pow(10, a + b * lx) }); }
+    }
+    const ctx = document.getElementById("spredning");
+    if (spredgraf) spredgraf.destroy();
+    const aks = { ticks: { color: "#9fb0c3" }, grid: { color: "rgba(255,255,255,.06)" } };
+    spredgraf = new Chart(ctx, {
+      type: "scatter",
+      data: { datasets: [
+        { label: "Områder", data: pkt, parsing: false, pointBackgroundColor: pkt.map(farge), pointBorderColor: pkt.map(p => p.k === S.valgt ? "#ffe9a8" : "transparent"),
+          pointBorderWidth: pkt.map(p => p.k === S.valgt ? 2 : 0), pointRadius: pkt.map(p => p.k === S.valgt ? 7 : (pkt.length > 400 ? 2.5 : 3.5)), pointHoverRadius: 7 },
+        { label: "Trend", data: linje, parsing: false, type: "line", borderColor: "#cfd8e3", borderDash: [6, 4], borderWidth: 1.5, pointRadius: 0, fill: false },
+      ] },
+      options: {
+        responsive: true, maintainAspectRatio: false, animation: false,
+        plugins: {
+          legend: { display: false },
+          tooltip: { filter: c => c.datasetIndex === 0, callbacks: {
+            title: items => items.length ? navnFor(S.niva, items[0].raw.k) : "",
+            label: c => [(dx.t || mx) + ": " + fmt(c.raw.x, dx.f), (dy.t || my) + ": " + fmt(c.raw.y, dy.f),
+              c.raw.avvik == null ? "" : "Avvik fra trend: " + sign(c.raw.avvik) + nf0.format(c.raw.avvik) + " %"].filter(Boolean),
+          } },
+        },
+        onClick: (ev, el) => { const e = el.find(x => x.datasetIndex === 0); if (e) velg(pkt[e.index].k, true); },
+        onHover: (ev, el) => { ev.native.target.style.cursor = el.some(x => x.datasetIndex === 0) ? "pointer" : "default"; },
+        scales: {
+          x: { ...aks, type: "logarithmic", title: { display: true, text: dx.t || mx, color: "#9fb0c3" }, ticks: { color: "#9fb0c3", maxTicksLimit: 8, callback: v => fmt(v, dx.f) } },
+          y: { ...aks, type: "logarithmic", title: { display: true, text: dy.t || my, color: "#9fb0c3" }, ticks: { color: "#9fb0c3", maxTicksLimit: 8, callback: v => fmt(v, dy.f) } },
+        },
+      },
+    });
+    // Tabellene bruker bare områdene trenden er tilpasset på; avviket for de ytterste er en ekstrapolasjon.
+    const sortert = tilpass.filter(p => p.avvik != null).sort((p, q) => q.avvik - p.avvik);
+    const tab = liste => '<thead><tr><th class="v">' + (S.niva === "kommune" ? "Kommune" : "Postnummer") + '</th><th>' + esc(storForbokstav(KORT[my])) + '</th><th>Avvik</th></tr></thead><tbody>' +
+      (liste.length ? liste.map(p => '<tr data-k="' + esc(p.k) + '"><td class="v">' + esc(navnFor(S.niva, p.k)) + '</td><td>' + esc(fmt(p.y, dy.f)) + '</td><td>' + sign(p.avvik) + nf0.format(p.avvik) + ' %</td></tr>').join("")
+        : '<tr><td colspan="3" class="tomt">For få områder.</td></tr>') + '</tbody>';
+    document.getElementById("spredOver").innerHTML = tab(sortert.slice(0, 10));
+    document.getElementById("spredUnder").innerHTML = tab(sortert.slice(-10).reverse());
+  }
+  ["spredOver", "spredUnder"].forEach(id => document.getElementById(id).addEventListener("click", ev => {
+    const tr = ev.target.closest("tr[data-k]"); if (tr) velg(tr.dataset.k, true);
+  }));
+  let rangTimer = null;
+  let programFlytt = 0;
+  function rangVedFlytt() { if (Date.now() - programFlytt < 1500 || !S.folgKart) return; clearTimeout(rangTimer); rangTimer = setTimeout(tegnRangering, 150); }
+  ["rangTopp", "rangEndring"].forEach(id => document.getElementById(id).addEventListener("click", ev => {
+    const tr = ev.target.closest("tr[data-k]"); if (tr) velg(tr.dataset.k, true);
+  }));
+
+  // ---------------------------------------------------------------- sidepanel
+  function tile(label, v, f, e, kode) {
+    let d = "";
+    if (e != null && isFinite(e)) {
+      const enhet = f === "pct" ? " pp" : f === "aar" ? " år" : " %";
+      d = '<div class="d ' + (e >= 0 ? "pos" : "neg") + '">' + sign(e) + nf1.format(e) + enhet + ' fra ' + (S.aar - 1) + '</div>';
+    }
+    return '<div class="tile"><div class="l">' + esc(label) + '</div><div class="v">' + esc(fmt(v, f)) + '</div>' + d + '</div>';
+  }
+  function boligTiles(T, n, a, kode) {
+    if (!agg[n].harBolig) return "";
+    const antall = verdi(n, a, kode, "bolig_n");
+    const tittel = '<div class="vekst-tittel" style="margin-top:4px">Brukte boliger lagt ut i ' + a + ' (prisantydning)</div>';
+    if (!antall) return tittel + '<div class="tt-dim" style="font-size:12px;margin-bottom:8px">Ingen boliger i dataene for dette året.</div>';
+    const fo = verdi(n, a, kode, "median_formue"), bp = verdi(n, a, kode, "bolig_pris");
+    return tittel + '<div class="tiles">' +
+      T("bolig_m2", "Kvm-pris, median", "kvm") + T("bolig_pris", "Pris, median", "kr") + T("bolig_n", "Antall boliger", "n") +
+      T("bolig_m2_leil", "Kvm-pris leilighet", "kvm") + T("bolig_pris_ene", "Pris enebolig", "kr") +
+      tile("Medianformue toppen / boligpris", fo != null && bp ? fo / bp : null, "x", null) + '</div>' +
+      (antall < bolig.min_n ? '<div class="tt-dim" style="font-size:12px;margin-bottom:8px">Under ' + bolig.min_n + ' boliger, så medianene vises ikke.</div>' : "");
+  }
+  function vekstTile(label, v, lonnV, enhet) {
+    const har = v != null && isFinite(v);
+    const kl = har && lonnV != null ? (v >= lonnV ? "pos" : "neg") : "";
+    const sml = lonnV != null ? '<div class="d">Lønn i Norge: ' + esc(sign(lonnV) + nf1.format(lonnV) + enhet) + '</div>' : "";
+    const diff = har && lonnV != null ? '<div class="d ' + kl + '">' + esc(sign(v - lonnV) + nf1.format(v - lonnV)) + ' pp ' + (v >= lonnV ? "over" : "under") + ' lønn</div>' : "";
+    return '<div class="tile vekst"><div class="l">' + esc(label) + '</div><div class="v ' + kl + '">' + (har ? esc(sign(v) + nf1.format(v) + enhet) : "–") + '</div>' + sml + diff + '</div>';
+  }
+  function panelMaal(kode) { return kode === NORGE && !SUMMERBARE.includes(S.maal) ? "sum_formue" : S.maal; }
+  function vekstBoks(n, kode) {
+    const mm = panelMaal(kode), a = S.aar, fra = fraAar();
+    const d = defFor(n, mm), kr_ = erKr(n, mm);
+    const e = endring(n, a, kode, mm), s = snittPerAar(n, kode, mm, fra, a);
+    if (!kr_) {
+      const enh = d.f === "aar" ? " år" : " pp";
+      return '<div class="vekst-tittel">Utvikling i ' + esc(d.t.toLowerCase()) + '</div><div class="tiles">' +
+        vekstTile("Fra " + (a - 1), e, null, enh) + vekstTile("Snitt per år " + fra + "–" + a, s, null, enh + "/år") + '</div>';
+    }
+    const t = endringMellom(n, kode, mm, fra, a);
+    return '<div class="vekst-tittel">Utvikling i ' + esc(d.t.toLowerCase()) + ' sammenlignet med lønnsveksten</div><div class="tiles">' +
+      vekstTile("Fra " + (a - 1) + " til " + a, e, lonnAar(a), " %") +
+      (fra < a - 1 ? vekstTile("Snitt per år " + fra + "–" + a, s, lonnSnitt(fra, a), " %") +
+                     vekstTile("Totalt " + fra + "–" + a, t, lonnTotal(fra, a), " %") : "") + '</div>';
+  }
+  function fsTiles(T, n, a) {
+    const [fsF, uF] = FS_FELT[n];
+    const sats = UTB.satser[String(a)];
+    return '<div class="vekst-tittel" style="margin-top:2px">Formuesskatt ' + (n === "kommune" ? "på formuestoppen" : "for topp 15") + ', med utbytteskatten som trengs for å betale den</div>' +
+      '<div class="tiles">' + T(fsF, "Formuesskatt (est.)", "kr") + T(uF, "+ utbytteskatt for å betale den", "kr") + T("fs_inkl_utbytte", "Samlet", "kr") + '</div>' +
+      '<div class="note" style="margin:-4px 0 10px">Utbyttet som trengs er formuesskatt / (1 − t), der t er skatten på utbytte' +
+      (sats != null ? ' (' + esc(new Intl.NumberFormat("nb-NO", { maximumFractionDigits: 2 }).format(sats)) + ' % i ' + a + ')' : "") +
+      '. Gjelder dem med formuesskatt på minst ' + nf0.format(100 * UTB.fs_andel_av_inntekt) + ' % av inntekten og positiv finansinntekt, og aldri mer enn den estimerte finansinntekten.</div>';
+  }
+  function lonn14Tiles(T, n, a, kode) {
+    if (verdi(n, a, kode, "n_lonn14") == null) {
+      return '<div class="tile" style="grid-column: 1 / -1"><div class="l">Lønn over 1,4 mill</div><div class="d">Ikke tilgjengelig her: nr. ' +
+        (n === "kommune" ? "100" : "15") + ' på inntektslista har over 1,3 mill, så ikke alle over grensen er med.</div></div>';
+    }
+    return T("n_lonn14", "Lønn over 1,4 mill", "n") + T("snitt_lonn14", "Snittlønn over 1,4 mill", "kr") +
+      (n === "kommune" ? T("lonn14_per_1000", "Over 1,4 mill per 1000 innb.", "rate") : "");
+  }
+  async function velg(kode, zoom) {
+    S.valgt = kode;
+    if (lag) lag.setStyle(stil);
+    etiketterSnart();
+    if (spredgraf) tegnRangering();
+    if (zoom) zoomTil(kode);
+    skrivHash();
+    const n = S.niva, a = S.aar, m = metaFor(n, kode);
+    const T = (k, l, f) => tile(l, verdi(n, a, kode, k), f, endring(n, a, kode, k));
+    let html;
+    if (kode === NORGE) {
+      html = '<h2>Hele Norge</h2><div class="meta">Summen av topp 100 i alle kommuner · ' + a + ' · klikk i kartet for én kommune</div>';
+      html += vekstBoks(n, kode);
+      html += '<div class="tiles">' + T("sum_formue", "Formue, alle topp 100", "kr") + T("sum_inntekt", "Inntekt, alle topp 100", "kr") + T("sum_skatt", "Skatt, alle topp 100", "kr") + '</div>';
+      html += fsTiles(T, n, a);
+    } else if (n === "kommune") {
+      html = '<h2>' + esc(navnFor(n, kode)) + '</h2>';
+      html += '<div class="meta">Kommunenr. ' + esc(kode) + (m.innbyggere ? ' · ' + nf0.format(m.innbyggere) + ' innbyggere' : "") + ' · ' + a + ' · <a href="#" id="tilNorge">Vis hele Norge</a></div>';
+      html += vekstBoks(n, kode);
+      html += '<div class="tiles">' +
+        T("sum_formue", "Formue topp 100", "kr") + T("grense_formue", "Inngang formue", "kr") + T("median_formue", "Medianformue", "kr") +
+        T("sum_inntekt", "Inntekt topp 100", "kr") + T("grense_inntekt", "Inngang inntekt", "kr") + T("andel_finans", "Finansandel", "pct") +
+        lonn14Tiles(T, n, a, kode) + '</div>' + fsTiles(T, n, a) + boligTiles(T, n, a, kode);
+    } else {
+      html = '<h2>' + esc(navnFor(n, kode)) + '</h2>';
+      html += '<div class="meta">' + esc(m.poststed || "") + ' · topp 15 etter inntekt · ' + a + '</div>';
+      html += vekstBoks(n, kode);
+      html += '<div class="tiles">' +
+        T("sum_inntekt", "Inntekt topp 15", "kr") + T("grense_inntekt", "Inngang (plass 15)", "kr") + T("median_inntekt", "Medianinntekt", "kr") +
+        T("sum_formue", "Formue topp 15", "kr") + T("andel_finans", "Finansandel", "pct") + T("median_alder", "Medianalder", "aar") +
+        lonn14Tiles(T, n, a, kode) + '</div>' + fsTiles(T, n, a) + boligTiles(T, n, a, kode);
+    }
+    html += '<div class="tabs" id="grafTabs">' + [["endring", "Årlig endring"], ["indeks", "Indeks (" + fraAar() + " = 100)"], ["niva", "Nivå"]].map(([v, t]) =>
+      '<button data-g="' + v + '" class="' + (S.graf === v ? "on" : "") + '">' + esc(t) + '</button>').join("") + '</div>';
+    html += '<div class="chart-box"><canvas id="serie" aria-label="Utvikling over tid"></canvas></div>';
+    if (kode !== NORGE) {
+      const alleAar = agg[n].aar;
+      if (S.pFra == null || !alleAar.includes(S.pFra)) S.pFra = alleAar[0];
+      if (S.pTil == null || !alleAar.includes(S.pTil)) S.pTil = alleAar[alleAar.length - 1];
+      const aarValg = (id, verdiNa) => '<select id="' + id + '">' + alleAar.map(y => '<option value="' + y + '"' + (y === verdiNa ? " selected" : "") + '>' + y + '</option>').join("") + '</select>';
+      html += '<div class="vekst-tittel" style="margin-top:4px">Topplister</div><div class="aarlinje" id="aarLinje">' +
+        alleAar.map(y => '<button data-y="' + y + '" class="' + (S.listeModus === "aar" && y === a ? "on" : "") + '">' + y + '</button>').join("") +
+        '<button data-y="periode" class="periode' + (S.listeModus === "periode" ? " on" : "") + '">Flere år</button></div>';
+      html += '<div class="periodevalg" id="periodeValg" style="display:' + (S.listeModus === "periode" ? "flex" : "none") + '">' +
+        '<span>Fra</span>' + aarValg("pFra", S.pFra) + '<span>til</span>' + aarValg("pTil", S.pTil) +
+        '<span style="margin-left:8px">Snitt over</span><div class="seg liten" id="snittValg">' +
+        '<button data-v="liste" class="' + (S.snitt === "liste" ? "on" : "") + '" title="Delt på antall år personen er på listene. Kan blåse opp tallene.">år på listene</button>' +
+        '<button data-v="periode" class="' + (S.snitt === "periode" ? "on" : "") + '" title="Delt på alle år i perioden. År utenfor listene teller som 0.">alle år i perioden</button></div></div>';
+      if (S.liste === "utvidet" && !(n === "kommune" && harPostnrAar(a))) S.liste = "inntekt";
+      html += '<div class="tabs" id="listeTabs" style="display:' + (S.listeModus === "periode" ? "none" : "flex") + '">' +
+        (n === "kommune" ? ["formue", "inntekt", "skatt"] : ["inntekt"]).map(l =>
+          '<button data-l="' + l + '" class="' + ((n === "postnr" || l === S.liste) ? "on" : "") + '">Topp ' + (n === "kommune" ? "100" : "15") + ' ' + l + '</button>').join("") +
+        (n === "kommune" && harPostnrAar(a) ? '<button data-l="utvidet" class="' + (S.liste === "utvidet" ? "on" : "") +
+          '" title="Topp 100 i kommunen slått sammen med topp 15 i hvert postnummer (BA)">Inntekt + postnummer</button>' : "") +
+        '</div><div class="tabell-boks" id="liste"><div class="tomt">Laster toppliste …</div></div>';
+    }
+    document.getElementById("sideInnhold").innerHTML = html;
+    tegnSerie(kode);
+    document.getElementById("grafTabs").addEventListener("click", ev => {
+      const b = ev.target.closest("button[data-g]"); if (!b) return;
+      S.graf = b.dataset.g;
+      document.querySelectorAll("#grafTabs button").forEach(x => x.classList.toggle("on", x === b));
+      tegnSerie(kode); skrivHash();
+    });
+    const tilNorge = document.getElementById("tilNorge");
+    if (tilNorge) tilNorge.addEventListener("click", ev => { ev.preventDefault(); velg(NORGE, false); });
+    if (kode === NORGE) return;
+    document.getElementById("aarLinje").addEventListener("click", ev => {
+      const b = ev.target.closest("button[data-y]"); if (!b) return;
+      if (b.dataset.y === "periode") {
+        S.listeModus = "periode";
+        document.querySelectorAll("#aarLinje button").forEach(x => x.classList.toggle("on", x === b));
+        document.getElementById("periodeValg").style.display = "flex";
+        document.getElementById("listeTabs").style.display = "none";
+        hentListe(kode);
+        return;
+      }
+      S.listeModus = "aar";
+      const y = Number(b.dataset.y);
+      if (y !== S.aar) {
+        S.aar = y; document.getElementById("aar").value = String(y);
+        fyllFra(); restyle(); skrivHash(); velg(kode, false);
+      } else {
+        velg(kode, false);
+      }
+    });
+    ["pFra", "pTil"].forEach(id => document.getElementById(id).addEventListener("change", ev => {
+      S[id] = Number(ev.target.value); hentListe(kode);
+    }));
+    document.getElementById("snittValg").addEventListener("click", ev => {
+      const b = ev.target.closest("button[data-v]"); if (!b || S.snitt === b.dataset.v) return;
+      S.snitt = b.dataset.v;
+      document.querySelectorAll("#snittValg button").forEach(x => x.classList.toggle("on", x === b));
+      hentListe(kode);
+    });
+    document.getElementById("listeTabs").addEventListener("click", ev => {
+      const b = ev.target.closest("button[data-l]"); if (!b) return;
+      S.liste = b.dataset.l;
+      document.querySelectorAll("#listeTabs button").forEach(x => x.classList.toggle("on", x === b));
+      if (S.liste === "utvidet" && listeData && !listeData.utvidet) hentListe(kode); else visListe();
+    });
+    await hentListe(kode);
+  }
+
+  function tegnSerie(kode) {
+    const n = S.niva, mm = panelMaal(kode), d = defFor(n, mm), kr_ = erKr(n, mm);
+    const alle = agg[n].aar;
+    if (seriegraf) seriegraf.destroy();
+    const ctx = document.getElementById("serie");
+    const aksefarge = { ticks: { color: "#9fb0c3" }, grid: { color: "rgba(255,255,255,.06)" } };
+    let data, yFmt, tittel;
+    if (S.graf === "indeks") {
+      const fra = fraAar(), aar = alle.filter(y => y >= fra), basis = verdi(n, fra, kode, mm);
+      const v = aar.map(y => { const x = verdi(n, y, kode, mm); return x != null && basis ? 100 * x / basis : null; });
+      const ds = [{ label: d.t, data: v, borderColor: "#338ced", backgroundColor: "#338ced", borderWidth: 2, pointRadius: 2.5, tension: 0.2 }];
+      if (kr_) ds.push({ label: "Lønn i Norge", data: aar.map(y => { const x = lonnIndeks(fra, y); return x == null ? null : 100 * x; }),
+        borderColor: "#cfd8e3", backgroundColor: "#cfd8e3", borderDash: [6, 4], borderWidth: 2, pointRadius: 0, tension: 0.2 });
+      data = { labels: aar.map(String), datasets: ds };
+      yFmt = v => nf0.format(v); tittel = "Indeks, " + fra + " = 100";
+    } else if (S.graf === "niva") {
+      data = { labels: alle.map(String), datasets: [{ label: d.t, data: alle.map(y => verdi(n, y, kode, mm)), borderColor: "#338ced",
+        backgroundColor: "rgba(51,140,237,.15)", borderWidth: 2, pointRadius: alle.map(y => y === S.aar ? 5 : 2.5), fill: true, tension: 0.25, spanGaps: true }] };
+      yFmt = v => fmt(v, d.f); tittel = d.t;
+    } else {
+      const aar = alle.slice(1);
+      const v = aar.map(y => endring(n, y, kode, mm));
+      const ds = [{ type: "bar", label: d.t, data: v, backgroundColor: v.map(x => x != null && x < 0 ? "#e76624" : "#338ced"), borderRadius: 4, maxBarThickness: 36, order: 2 }];
+      if (kr_) ds.push({ type: "line", label: "Lønnsvekst i Norge", data: aar.map(lonnAar), borderColor: "#cfd8e3", backgroundColor: "#cfd8e3",
+        borderDash: [6, 4], borderWidth: 2, pointRadius: 2.5, tension: 0.2, order: 1 });
+      data = { labels: aar.map(String), datasets: ds };
+      yFmt = v => sign(v) + nf0.format(v) + (kr_ ? " %" : d.f === "aar" ? " år" : " pp");
+      tittel = "Endring fra året før" + (kr_ ? " og lønnsvekst" : "");
+    }
+    const enhet = kr_ ? " %" : d.f === "aar" ? " år" : " pp";
+    const ttFmt = v => v == null ? "–" : S.graf === "niva" ? fmt(v, d.f) : S.graf === "indeks" ? nf1.format(v) : sign(v) + nf1.format(v) + enhet;
+    seriegraf = new Chart(ctx, {
+      type: S.graf === "endring" ? "bar" : "line", data,
+      options: {
+        responsive: true, maintainAspectRatio: false, animation: false,
+        plugins: {
+          legend: { display: data.datasets.length > 1, labels: { color: "#cfd8e3", boxWidth: 14 } },
+          title: { display: true, text: tittel, color: "#9fb0c3", font: { size: 12, weight: "600" } },
+          tooltip: { callbacks: { label: c => c.dataset.label + ": " + ttFmt(c.parsed.y) } },
+        },
+        interaction: { mode: "index", intersect: false },
+        scales: { x: { ticks: { color: "#9fb0c3" }, grid: { display: false } }, y: { ...aksefarge, ticks: { color: "#9fb0c3", callback: yFmt }, beginAtZero: S.graf !== "indeks" } },
+      },
+    });
+  }
+
+  let listeData = null, periodeData = null, listeKode = null;
+  async function hentListe(kode) {
+    listeKode = kode;
+    const boks = document.getElementById("liste");
+    if (!boks) return;
+    boks.innerHTML = '<div class="tomt">Laster …</div>';
+    try {
+      if (S.listeModus === "periode") {
+        const q = new URLSearchParams({ fra: S.pFra, til: S.pTil, snitt: S.snitt, sorter: S.pSort });
+        const j = await hentJson("/skatt/api/periode/" + S.niva + "/" + encodeURIComponent(kode) + "?" + q);
+        if (listeKode !== kode) return;
+        periodeData = j; settStatus(""); visPeriode();
+      } else {
+        const utvid = S.niva === "kommune" && S.liste === "utvidet" && harPostnrAar(S.aar);
+        const url = "/skatt/api/" + (S.niva === "kommune" ? "kommune/" : "postnr/") + encodeURIComponent(kode) + "?aar=" + S.aar + (utvid ? "&utvid=1" : "");
+        const j = await hentJson(url);
+        if (listeKode !== kode) return;
+        listeData = j; settStatus(""); visListe();
+      }
+    } catch (e) {
+      listeData = null; periodeData = null;
+      boks.innerHTML = '<div class="tomt">' + esc(e.message) + '</div>';
+    }
+  }
+  function visListe() {
+    const boks = document.getElementById("liste");
+    if (!boks || !listeData || S.listeModus !== "aar") return;
+    if (S.niva === "kommune" && S.liste === "utvidet") {
+      if (listeData.utvidet) return visUtvidet(boks);
+      S.liste = "inntekt";
+    }
+    const l = S.niva === "postnr" ? "inntekt" : S.liste;
+    const rader = (listeData.lister || {})[l] || [];
+    if (!rader.length) { boks.innerHTML = '<div class="tomt">Ingen personer på listen i ' + esc(S.aar) + '.</div>'; return; }
+    const h = '<thead><tr><th>#</th><th class="v">Navn</th><th>Født</th><th>Inntekt</th><th>Formue</th><th>Skatt</th><th title="Estimert formuesskatt (inngår i skatten)">Formuesskatt</th>' +
+      '<th title="Skatt på utbyttet som trengs for å betale formuesskatten (est.)">+ utbytteskatt</th><th title="Estimert lønn/personinntekt">Est. lønn</th><th title="Estimert finansinntekt">Est. finans</th><th class="v">Profil</th></tr></thead>';
+    const b = rader.map(r => '<tr><td>' + r.plass + '</td><td class="navn" data-n="' + esc(r.navn) + '" data-f="' + esc(r.fodselsaar) + '">' + esc(tittelNavn(r.navn)) + '</td><td>' + esc(r.fodselsaar || "") +
+      '</td><td>' + kr(r.inntekt) + '</td><td>' + kr(r.formue) + '</td><td>' + kr(r.skatt) + '</td><td>' + kr(r.formuesskatt) + '</td><td>' + (r.utbytteskatt_fs ? kr(r.utbytteskatt_fs) : "–") +
+      '</td><td>' + kr(r.personinntekt_est) + '</td><td>' + kr(r.finansinntekt_est) +
+      '</td><td class="v"><span class="profil">' + esc(PROFIL[r.profil] || r.profil || "") + '</span></td></tr>').join("");
+    boks.innerHTML = '<table>' + h + '<tbody>' + b + '</tbody></table>';
+  }
+  const POSTNR_AAR = {{ postnr_aar | tojson }};
+  function harPostnrAar(aar) { return POSTNR_AAR.includes(Number(aar)); }
+  function visUtvidet(boks) {
+    const rader = listeData.utvidet, info = listeData.utvidet_info || {};
+    if (!rader.length) { boks.innerHTML = '<div class="tomt">Ingen personer på listene i ' + esc(S.aar) + '.</div>'; return; }
+    const h = '<thead><tr><th>#</th><th class="v">Navn</th><th>Født</th><th>Inntekt</th><th>Formue</th><th>Skatt</th>' +
+      '<th class="v" title="VG = topp 100 i kommunen, BA = topp 15 i postnummeret">Kilde</th><th class="v">Postnr.</th><th class="v">Profil</th></tr></thead>';
+    let forrigeSikker = true;
+    const b = rader.map(r => {
+      const kls = [r.usikker_plass ? "usikker" : "", r.usikker_plass && forrigeSikker ? "skille" : ""].filter(Boolean).join(" ");
+      forrigeSikker = !r.usikker_plass;
+      const plassTips = [r.vg_plass && ("VG plass " + r.vg_plass), r.ba_plass && ("BA plass " + r.ba_plass + " i " + r.postnummer)].filter(Boolean).join(", ");
+      return '<tr class="' + kls + '"><td title="' + esc(plassTips) + '">' + r.plass + '</td><td class="navn" data-n="' + esc(r.navn) + '" data-f="' + esc(r.fodselsaar) + '">' +
+        esc(tittelNavn(r.navn)) + '</td><td>' + esc(r.fodselsaar || "") + '</td><td>' + kr(r.inntekt) + '</td><td>' + kr(r.formue) + '</td><td>' + kr(r.skatt) +
+        '</td><td class="v"><span class="kilde' + (r.kilde === "BA" ? " ba" : "") + '">' + esc(r.kilde) + '</span></td><td class="v">' + esc(r.postnummer || "") +
+        '</td><td class="v"><span class="profil">' + esc(PROFIL[r.profil] || r.profil || "") + '</span></td></tr>';
+    }).join("");
+    const deler = [nf0.format(info.antall) + " personer: " + nf0.format(info.fra_vg) + " fra VG og " + nf0.format(info.nye_fra_ba) + " nye fra BA (" + nf0.format(info.postnumre) + " postnumre)."];
+    if (info.komplett_til != null) deler.push("Lista er komplett ned til " + kr(info.komplett_til) + " i inntekt (" + nf0.format(info.komplette_plasser) +
+      " plasser). Under den stiplede linjen kan personer mangle: de som verken er topp 100 i kommunen eller topp 15 i sitt postnummer, så plassene der er omtrentlige.");
+    if (info.avvik) deler.push(nf0.format(info.avvik) + " BA-personer har høyere inntekt enn VG-grensen uten å stå på VG-lista. Det skyldes trolig flytting eller ulik adresse i de to kildene.");
+    deler.push("Samme person telles én gang (navn og fødselsår, eller fødselsår, inntekt og formue). BA har bare inntektslister, så formue- og skattelistene kan ikke utvides på samme måte.");
+    boks.innerHTML = '<table>' + h + '<tbody>' + b + '</tbody></table><div class="note" style="margin:8px">' + esc(deler.join(" ")) + '</div>';
+  }
+  const PERIODE_KOL = [
+    ["antall_aar", "År på lista", "Antall år personen er på minst én av listene i perioden"],
+    ["sum_inntekt", "Sum inntekt", ""], ["sum_skatt", "Sum skatt", ""],
+    ["snitt_inntekt", "Snitt inntekt", ""], ["snitt_skatt", "Snitt skatt", ""],
+    ["snitt_formue", "Snitt formue", "Snitt over årene personen er på listene"], ["maks_formue", "Høyeste formue", ""],
+    ["sum_lonn", "Sum est. lønn", "Estimert personinntekt"], ["sum_finans", "Sum est. finans", "Estimert finansinntekt"],
+  ];
+  function visPeriode() {
+    const boks = document.getElementById("liste");
+    const j = periodeData;
+    if (!boks || !j || S.listeModus !== "periode") return;
+    if (!j.personer.length) { boks.innerHTML = '<div class="tomt">Ingen personer i perioden.</div>'; return; }
+    const h = '<thead><tr><th>#</th><th class="v">Navn</th><th>Født</th>' + PERIODE_KOL.map(([k, t, tip]) =>
+      '<th data-s="' + k + '" title="' + esc(tip || "Klikk for å sortere") + '" class="' + (k === S.pSort ? "sortert" : "") + '">' + esc(t) + (k === S.pSort ? " ▾" : "") + '</th>').join("") + '</tr></thead>';
+    const b = j.personer.map(r => '<tr><td>' + r.plass + '</td><td class="navn" data-n="' + esc(r.navn) + '" data-f="' + esc(r.fodselsaar) + '">' + esc(tittelNavn(r.navn)) + '</td><td>' + esc(r.fodselsaar || "") + '</td>' +
+      PERIODE_KOL.map(([k]) => '<td>' + (k === "antall_aar" ? esc(r.antall_aar) + (r.forste_aar !== r.siste_aar ? ' <small class="tt-dim">(' + r.forste_aar + '–' + r.siste_aar + ')</small>' : "") : kr(r[k])) + '</td>').join("") + '</tr>').join("");
+    const snittTekst = j.snitt === "liste"
+      ? "Snitt er delt på antall år personen er på listene. Det kan blåse opp tallene for dem som bare er med i gode år."
+      : "Snitt er delt på alle " + j.aar_med_data + " år i perioden. År utenfor listene teller som 0, så tallene er et nedre anslag.";
+    boks.innerHTML = '<table>' + h + '<tbody>' + b + '</tbody></table>' +
+      '<div class="note" style="margin:8px">' + esc(j.fra + "–" + j.til + ": " + j.antall_personer + " personer har vært på listene. " + (j.antall_personer > j.personer.length ? "Viser de " + j.personer.length + " første. " : "") + snittTekst) + '</div>';
+    boks.querySelectorAll("th[data-s]").forEach(th => th.addEventListener("click", () => { S.pSort = th.dataset.s; hentListe(listeKode); }));
+  }
+  document.getElementById("sideInnhold").addEventListener("click", ev => {
+    const td = ev.target.closest("td.navn"); if (td) visPerson(td.dataset.n, td.dataset.f);
+  });
+
+  function settStatus(t) {
+    const el = document.getElementById("statuslinje");
+    el.textContent = t; el.style.display = t ? "block" : "none";
+  }
+
+  // ---------------------------------------------------------------- personer
+  function normNavn(s) { return String(s || "").toLocaleLowerCase("nb-NO").split(/\s+/).filter(Boolean).join(" "); }
+  async function visPerson(navn, fodselsaar) {
+    const bak = document.getElementById("modalBak"), m = document.getElementById("modal");
+    bak.style.display = "flex";
+    m.innerHTML = '<button class="lukk" id="lukk">Lukk</button><div class="tomt">Laster …</div>';
+    try {
+      const p = await hentJson("/skatt/api/person?navn_sok=" + encodeURIComponent(normNavn(navn)) + "&fodselsaar=" + encodeURIComponent(fodselsaar));
+      const rader = [];
+      p.vg.forEach(r => rader.push({ aar: r.aar, sted: r.kommunenavn || r.kommune, kilde: "VG",
+        plass: [r.p_inntekt && ("I" + r.p_inntekt), r.p_formue && ("F" + r.p_formue), r.p_skatt && ("S" + r.p_skatt)].filter(Boolean).join(" "), r }));
+      p.ba.forEach(r => rader.push({ aar: r.aar, sted: r.postnummer + " " + (r.poststed || ""), kilde: "BA", plass: "I" + r.plass, r }));
+      rader.sort((a, b) => a.aar - b.aar || a.kilde.localeCompare(b.kilde));
+      const perAar = {};
+      rader.forEach(x => { if (!perAar[x.aar] || x.kilde === "VG") perAar[x.aar] = x.r; });
+      const aarL = Object.keys(perAar).map(Number).sort();
+      m.innerHTML = '<button class="lukk" id="lukk">Lukk</button><h2 style="margin:0">' + esc(tittelNavn(p.navn)) + '</h2>' +
+        '<div class="meta" style="color:var(--text-2);margin-bottom:10px">Født ' + esc(p.fodselsaar) + ' · ' + rader.length + ' oppføringer</div>' +
+        '<div class="chart-box" style="height:240px"><canvas id="personGraf"></canvas></div>' +
+        '<div class="tabell-boks" style="max-height:50vh"><table><thead><tr><th>År</th><th class="v">Sted</th><th class="v">Liste</th><th>Inntekt</th><th>Formue</th><th>Skatt</th><th>Formuesskatt</th><th>+ utbytteskatt</th><th>Est. lønn</th><th>Est. finans</th><th>Eff. skatt</th></tr></thead><tbody>' +
+        rader.map(x => '<tr><td>' + x.aar + '</td><td class="v">' + esc(x.sted) + '</td><td class="v">' + esc(x.kilde + " " + x.plass) + '</td><td>' + kr(x.r.inntekt) + '</td><td>' + kr(x.r.formue) + '</td><td>' + kr(x.r.skatt) +
+          '</td><td>' + kr(x.r.formuesskatt) + '</td><td>' + (x.r.utbytteskatt_fs ? kr(x.r.utbytteskatt_fs) : "–") + '</td><td>' + kr(x.r.personinntekt_est) + '</td><td>' + kr(x.r.finansinntekt_est) + '</td><td>' + (x.r.effektiv_skatt != null ? nf1.format(x.r.effektiv_skatt) + " %" : "–") + '</td></tr>').join("") +
+        '</tbody></table></div><div class="note">Liste: I = plass på inntektslisten, F = formue, S = skatt. Navnelike personer med samme fødselsår slås sammen. «+ utbytteskatt» er skatten på utbyttet som trengs for å betale formuesskatten (est.).</div>';
+      if (persongraf) persongraf.destroy();
+      persongraf = new Chart(document.getElementById("personGraf"), {
+        type: "line",
+        data: { labels: aarL.map(String), datasets: [
+          { label: "Formue", data: aarL.map(y => perAar[y].formue), borderColor: "#338ced", backgroundColor: "#338ced", borderWidth: 2, pointRadius: 3, tension: 0.2 },
+          { label: "Inntekt", data: aarL.map(y => perAar[y].inntekt), borderColor: "#e76624", backgroundColor: "#e76624", borderWidth: 2, pointRadius: 3, tension: 0.2 },
+        ] },
+        options: { responsive: true, maintainAspectRatio: false, animation: false,
+          plugins: { legend: { labels: { color: "#cfd8e3" } }, tooltip: { callbacks: { label: c => c.dataset.label + ": " + kr(c.parsed.y) } } },
+          interaction: { mode: "index", intersect: false },
+          scales: { x: { ticks: { color: "#9fb0c3" }, grid: { display: false } },
+                    y: { ticks: { color: "#9fb0c3", callback: v => kr(v) }, grid: { color: "rgba(255,255,255,.06)" }, beginAtZero: true } } },
+      });
+    } catch (e) {
+      m.innerHTML = '<button class="lukk" id="lukk">Lukk</button><div class="tomt">' + esc(e.message) + '</div>';
+    }
+  }
+  document.getElementById("modalBak").addEventListener("click", ev => {
+    if (ev.target.id === "modalBak" || ev.target.id === "lukk") document.getElementById("modalBak").style.display = "none";
+  });
+  document.addEventListener("keydown", ev => { if (ev.key === "Escape") document.getElementById("modalBak").style.display = "none"; });
+
+  let sokTimer = null;
+  const sokInput = document.getElementById("sok"), sokTreff = document.getElementById("sokTreff");
+  let sokNr = 0;
+  sokInput.addEventListener("input", () => {
+    clearTimeout(sokTimer);
+    const q = sokInput.value.trim();
+    if (q.length < 2) { sokTreff.style.display = "none"; return; }
+    sokTimer = setTimeout(async () => {
+      const nr = ++sokNr;
+      const steder = hentJson("/skatt/api/steder?q=" + encodeURIComponent(q)).catch(() => ({ kommuner: [], postnr: [] }));
+      const personer = q.length >= 3 && !/^\d+$/.test(q)
+        ? hentJson("/skatt/api/sok?q=" + encodeURIComponent(q)).then(j => j.treff, e => ({ feil: e.message }))
+        : Promise.resolve([]);
+      const [st, pe] = await Promise.all([steder, personer]);
+      if (nr !== sokNr) return;
+      let html = "";
+      if (st.kommuner.length) html += '<div class="gruppe">Kommuner</div>' + st.kommuner.map(k =>
+        '<div data-niva="kommune" data-k="' + esc(k.kode) + '">' + esc(k.navn) + '<small>Kommunenr. ' + esc(k.kode) +
+        (k.innbyggere ? ' · ' + nf0.format(k.innbyggere) + ' innbyggere' : "") + '</small></div>').join("");
+      if (st.postnr.length) html += '<div class="gruppe">Postnumre</div>' + st.postnr.map(p =>
+        '<div data-niva="postnr" data-k="' + esc(p.kode) + '">' + esc(p.kode + " " + (p.poststed || "")) +
+        '<small>' + esc(p.kommunenavn || "") + '</small></div>').join("");
+      if (pe.feil) html += '<div class="gruppe">Personer</div><div class="tomt" style="cursor:default">' + esc(pe.feil) + '</div>';
+      else if (pe.length) html += '<div class="gruppe">Personer</div>' + pe.map(t =>
+        '<div data-n="' + esc(t.navn) + '" data-f="' + esc(t.fodselsaar) + '">' + esc(tittelNavn(t.navn)) + ' (' + esc(t.fodselsaar || "?") + ')' +
+        '<small>' + esc([t.kommunenavn, t.postnummer ? t.postnummer + " " + (t.poststed || "") : null].filter(Boolean).join(" · ")) +
+        ' · ' + t.forste_aar + (t.siste_aar !== t.forste_aar ? "–" + t.siste_aar : "") + '</small></div>').join("");
+      sokTreff.innerHTML = html || '<div class="tomt" style="cursor:default">Ingen treff</div>';
+      sokTreff.style.display = "block";
+    }, 200);
+  });
+  async function gaaTilSted(niva, kode) {
+    if (S.niva !== niva) {
+      S.niva = niva; settSeg("niva", niva);
+      await byttNiva();
+    }
+    if (!agg[niva].data[String(S.aar)] || !(kode in agg[niva].data[String(S.aar)])) {
+      const aarMed = agg[niva].aar.filter(y => kode in (agg[niva].data[String(y)] || {}));
+      if (aarMed.length) { S.aar = aarMed[aarMed.length - 1]; fyllKontroller(); restyle(); }
+    }
+    kart.once("moveend", () => { if (S.folgKart) setTimeout(tegnRangering, 0); });
+    await velg(kode, true);
+    skrivHash();
+  }
+  sokTreff.addEventListener("click", ev => {
+    const sted = ev.target.closest("div[data-niva]");
+    if (sted) { sokTreff.style.display = "none"; sokInput.value = ""; gaaTilSted(sted.dataset.niva, sted.dataset.k); return; }
+    const d = ev.target.closest("div[data-n]"); if (!d) return;
+    sokTreff.style.display = "none"; visPerson(d.dataset.n, d.dataset.f);
+  });
+  sokInput.addEventListener("keydown", ev => {
+    if (ev.key !== "Enter") return;
+    const forste = sokTreff.querySelector("div[data-niva], div[data-n]");
+    if (forste && sokTreff.style.display === "block") forste.click();
+  });
+  document.addEventListener("click", ev => { if (!ev.target.closest(".sok")) sokTreff.style.display = "none"; });
+
+  // ---------------------------------------------------------------- kontroller
+  function fyllKontroller() {
+    const aarSel = document.getElementById("aar"), maalSel = document.getElementById("maal");
+    const aarListe = agg[S.niva].aar.slice().reverse();
+    if (!aarListe.includes(S.aar)) S.aar = aarListe[0];
+    aarSel.innerHTML = aarListe.map(y => '<option value="' + y + '"' + (y === S.aar ? " selected" : "") + '>' + y + '</option>').join("");
+    if (!MAAL[S.niva].some(m => m.k === S.maal)) S.maal = MAAL[S.niva][0].k;
+    maalSel.innerHTML = MAAL[S.niva].map(m => '<option value="' + m.k + '"' + (m.k === S.maal ? " selected" : "") + '>' + esc(m.t) + '</option>').join("");
+    fyllFra();
+  }
+  function fyllFra() {
+    const fraSel = document.getElementById("fra");
+    const muligeFra = agg[S.niva].aar.filter(y => y < S.aar);
+    if (!muligeFra.includes(S.fra)) S.fra = muligeFra[0] || null;
+    fraSel.innerHTML = muligeFra.map(y => '<option value="' + y + '"' + (y === S.fra ? " selected" : "") + '>siden ' + y + '</option>').join("");
+    document.getElementById("fraBoks").style.display = (S.visning === "vekst" || S.visning === "over") ? "" : "none";
+  }
+  function seg(id, key, cb) {
+    document.getElementById(id).addEventListener("click", ev => {
+      const b = ev.target.closest("button[data-v]"); if (!b || S[key] === b.dataset.v) return;
+      document.querySelectorAll("#" + id + " button").forEach(x => x.classList.toggle("on", x === b));
+      S[key] = b.dataset.v; cb();
+    });
+  }
+  function settSeg(id, v) { document.querySelectorAll("#" + id + " button").forEach(x => x.classList.toggle("on", x.dataset.v === v)); }
+  function oppdaterSide() { if (S.valgt) velg(S.valgt, false); }
+
+  async function byttNiva() {
+    await lastNiva(S.niva);
+    S.valgt = null;
+    fyllKontroller();
+    tegnKart();
+    if (S.niva === "kommune") velg(NORGE, false);
+    else document.getElementById("sideInnhold").innerHTML = '<div class="tomt">Klikk på et postnummer i kartet. Postnummerlistene finnes for 2024 og 2025, så endringen gjelder ett år.</div>';
+    skrivHash();
+  }
+  seg("niva", "niva", byttNiva);
+  seg("visning", "visning", () => { fyllFra(); restyle(); skrivHash(); oppdaterSide(); });
+  document.getElementById("aar").addEventListener("change", ev => {
+    S.aar = Number(ev.target.value); fyllFra(); restyle(); skrivHash(); oppdaterSide();
+  });
+  document.getElementById("fra").addEventListener("change", ev => {
+    S.fra = Number(ev.target.value); restyle(); skrivHash(); oppdaterSide();
+  });
+  document.getElementById("maal").addEventListener("change", ev => {
+    S.maal = ev.target.value;
+    if (S.valgt === NORGE && !SUMMERBARE.includes(S.maal)) S.valgt = null;
+    restyle(); skrivHash();
+    if (S.valgt) velg(S.valgt, false);
+    else if (S.niva === "kommune") velg(NORGE, false);
+  });
+
+  function skrivHash() {
+    const p = new URLSearchParams({ niva: S.niva, aar: S.aar, maal: S.maal, visning: S.visning, graf: S.graf });
+    if (S.fra) p.set("fra", S.fra);
+    if (S.valgt && S.valgt !== NORGE) p.set("kode", S.valgt);
+    history.replaceState(null, "", "#" + p.toString());
+  }
+  function lesHash() {
+    const p = new URLSearchParams(location.hash.slice(1));
+    if (p.get("niva") === "postnr") S.niva = "postnr";
+    if (p.get("aar")) S.aar = Number(p.get("aar"));
+    if (p.get("fra")) S.fra = Number(p.get("fra"));
+    if (p.get("maal")) { S.maal = p.get("maal"); onsketMaal = S.maal; }
+    if (VISNINGER[p.get("visning")]) S.visning = p.get("visning");
+    if (["endring", "indeks", "niva"].includes(p.get("graf"))) S.graf = p.get("graf");
+    return p.get("kode");
+  }
+
+  // ---------------------------------------------------------------- start
+  async function start() {
+    kart = L.map("kart", { zoomControl: true, preferCanvas: true }).setView([64.8, 13.5], 4);
+    kart.on("moveend", rangVedFlytt);
+    kart.on("moveend", etiketterSnart);
+    // Nøkkelfrie OSM-fliser gjort mørke med CSS (CARTO krever nå API-nøkkel), som på /kart.
+    L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+      attribution: "&copy; OpenStreetMap · Kommune- og postnummergrenser: Kartverket", maxZoom: 14,
+    }).addTo(kart);
+    const kode = lesHash();
+    settSeg("niva", S.niva); settSeg("visning", S.visning);
+    const [, l, u] = await Promise.all([lastNiva("kommune"), hentJson("/skatt/api/aggregater/lonnsvekst").catch(() => null),
+      hentJson("/skatt/api/utbytteskatt-satser").catch(() => null)]);
+    if (u && u.satser) UTB = u;
+    if (l && l.vekst) lonn = l;
+    if (S.niva !== "kommune") await lastNiva(S.niva);
+    fyllKontroller();
+    tegnKart();
+    lastBolig();
+    if (kode && (agg[S.niva].data[String(S.aar)] || {})[kode]) velg(kode, true);
+    else if (S.niva === "kommune") velg(NORGE, false);
+    else skrivHash();
+    try {
+      const st = await hentJson("/skatt/api/status");
+      if (st.status === "mangler") settStatus("Persondatabasen er ikke koblet til. Kartet og tallene virker, men topplister og personsøk krever den.");
+      if (st.status === "feil") settStatus("Får ikke kontakt med persondatabasen på Raspberry Pi-en. Kartet og tallene virker likevel.");
+    } catch (e) { /* ignorer */ }
+  }
+  start().catch(e => { document.getElementById("sideInnhold").innerHTML = '<div class="tomt">Feil: ' + esc(e.message) + '</div>'; });
+})();
+</script>
+</body>
+</html>

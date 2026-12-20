@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import argparse
 import json
-import math
+from html import escape
 import os
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -422,7 +422,7 @@ def _temp_legend_html() -> str:
       width: 280px;
     ">
       <div style="font-size:12px; font-weight:700; color:#0f172a; margin-bottom:6px;">
-        Temperaturskala
+        Temperaturskala · st. = antall stasjoner
       </div>
       <div style="position:relative; height:12px; border-radius:6px;
         background: linear-gradient(to right, {stops});
@@ -561,8 +561,9 @@ def make_empty_map_with_dropdown(
     )
 
     temp_opts = "\n".join(
-        f'<option value="{k}" {"selected" if k == selected_temp else ""}>{v["label"]}</option>'
-        for k, v in TEMP_TYPES.items()
+        f'<label style="display:flex;align-items:center;gap:3px;padding:8px 4px;cursor:pointer;background:#eef5fc;border-radius:8px;font-size:13px">'
+        f'<input type="radio" name="tempSel" value="{k}" {"checked" if selected_temp == k else ""}>{label}</label>'
+        for k, label in [("mean", "Gjennomsnitt"), ("min", "Min"), ("max", "Maks")]
     )
 
     period_opts: dict[Period, str] = {
@@ -610,13 +611,9 @@ def make_empty_map_with_dropdown(
       </select>
 
       <label style="font-size:12px; color:#64748b;">Temperatur</label>
-      <select id="tempSel" style="
-        width:100%; margin-top:4px; margin-bottom:10px;
-        padding:8px 10px; border:1px solid #e2e8f0; border-radius:10px;
-        background:white;
-      ">
+      <div role="group" aria-label="Temperaturmål" style="display:flex;gap:4px;margin:5px 0 12px">
         {temp_opts}
-      </select>
+      </div>
 
       <label style="font-size:12px; color:#64748b;">Periode</label>
       <select id="periodSel" style="
@@ -695,7 +692,7 @@ def make_empty_map_with_dropdown(
           alert('Velg fylke først.');
           return;
         }}
-        const t = document.getElementById('tempSel').value || 'min';
+        const t = document.querySelector('input[name=tempSel]:checked')?.value || 'mean';
         const p = document.getElementById('periodSel').value || 'last';
 
         const qs = new URLSearchParams();
@@ -764,17 +761,9 @@ def make_temp_map(
     if d.empty:
         raise RuntimeError("Har data, men ingen rader med både koordinater og verdi.")
 
-    vals = d["value"].astype(float)
 
     def color_for(tc: float) -> str:
         return color_for_temp(tc)
-
-    def radius_for(tc: float) -> float:
-        # Med fast fargeskala bærer fargen all info — hold radius lik for
-        # ryddig kart, men la outliere være litt større.
-        med = float(vals.median())
-        strength = abs(tc - med)
-        return float(max(7.0, min(7.0 + 0.5 * math.sqrt(max(strength, 0.0)), 11.0)))
 
     center_lat = float(d["lat"].mean())
     center_lon = float(d["lon"].mean())
@@ -795,8 +784,9 @@ def make_temp_map(
         ]
     )
     temp_opts = "\n".join(
-        f'<option value="{k}" {"selected" if k == selected_temp else ""}>{v["label"]}</option>'
-        for k, v in TEMP_TYPES.items()
+        f'<label style="display:flex;align-items:center;gap:3px;padding:8px 4px;cursor:pointer;background:#eef5fc;border-radius:8px;font-size:13px">'
+        f'<input type="radio" name="tempSel" value="{k}" {"checked" if selected_temp == k else ""}>{label}</label>'
+        for k, label in [("mean", "Gjennomsnitt"), ("min", "Min"), ("max", "Maks")]
     )
     period_opts: dict[Period, str] = {
         "last": "Siste døgn",
@@ -841,13 +831,9 @@ def make_temp_map(
       </select>
 
       <label style="font-size:12px; color:#64748b;">Temperatur</label>
-      <select id="tempSel" style="
-        width:100%; margin-top:4px; margin-bottom:10px;
-        padding:8px 10px; border:1px solid #e2e8f0; border-radius:10px;
-        background:white;
-      ">
+      <div role="group" aria-label="Temperaturmål" style="display:flex;gap:4px;margin:5px 0 12px">
         {temp_opts}
-      </select>
+      </div>
 
       <label style="font-size:12px; color:#64748b;">Periode</label>
       <select id="periodSel" style="
@@ -926,7 +912,7 @@ def make_temp_map(
           alert('Velg fylke først.');
           return;
         }}
-        const t = document.getElementById('tempSel').value || 'min';
+        const t = document.querySelector('input[name=tempSel]:checked')?.value || 'mean';
         const p = document.getElementById('periodSel').value || 'last';
 
         const qs = new URLSearchParams();
@@ -983,60 +969,35 @@ def make_temp_map(
 
     # Cluster-bobler viser temperatur (min/max/snitt – avhenger av valgt
     # temperaturtype) og fargelegges med samme skala som markørene.
-    # Antall stasjoner vises som "n=<N>" under temperaturen.
+    # Each marker carries its own value, even when stations share a coordinate.
     cluster_icon_fn = """
 function(cluster) {
-  var children = cluster.getAllChildMarkers();
-  var lookup = window._tempLookup || {};
-  var temps = [];
-  for (var i = 0; i < children.length; i++) {
-    var ll = children[i].getLatLng();
-    var k = ll.lat.toFixed(6) + ',' + ll.lng.toFixed(6);
-    var v = lookup[k];
-    if (typeof v === 'number' && !isNaN(v)) temps.push(v);
-  }
-  var n = cluster.getChildCount();
-  var label, color;
-  if (temps.length === 0) {
-    label = String(n);
-    color = '#94a3b8';
-  } else {
-    var mode = window._tempMode || 'max';
-    var v;
-    if (mode === 'min') {
-      v = Math.min.apply(null, temps);
-    } else if (mode === 'mean') {
-      v = temps.reduce(function(a, b) { return a + b; }, 0) / temps.length;
-    } else {
-      v = Math.max.apply(null, temps);
-    }
-    label = (v >= 0 ? '+' : '') + v.toFixed(1) + '°';
-    color = window._colorForTemp ? window._colorForTemp(v) : '#94a3b8';
-  }
-  var size = Math.min(58, Math.max(38, 34 + Math.log2(n + 1) * 3));
-  var html =
-    '<div style="' +
-      'background:' + color + ';' +
-      'border:2px solid rgba(15,23,42,.85);' +
-      'border-radius:50%;' +
-      'width:' + size + 'px;height:' + size + 'px;' +
-      'display:flex;flex-direction:column;align-items:center;justify-content:center;' +
-      'box-shadow:0 4px 12px rgba(0,0,0,.25);' +
-    '">' +
-      '<span style="font-size:13px;font-weight:800;line-height:1;color:#0f172a;' +
-        'text-shadow:0 0 4px rgba(255,255,255,.85);">' + label + '</span>' +
-      '<span style="font-size:9px;line-height:1;margin-top:2px;color:#0f172a;opacity:.7;">' +
-        'n=' + n + '</span>' +
-    '</div>';
-  return L.divIcon({
-    html: html,
-    className: 'temp-cluster-icon',
-    iconSize: L.point(size, size)
-  });
+  const children = cluster.getAllChildMarkers();
+  const values = children.map(m => m.options.degrees);
+  const low = Math.min(...values), high = Math.max(...values);
+  const mode = window._tempMode;
+  const mean = mode === 'mean';
+  const temp = mean ? values.reduce((sum,t)=>sum+t,0)/values.length : mode==='min' ? low : high;
+  const center = cluster.getLatLng();
+  const station = mean ? children.reduce((a,b)=>
+    center.distanceTo(a.getLatLng()) <= center.distanceTo(b.getLatLng()) ? a : b)
+    : children[values.indexOf(temp)];
+  const place = (mean ? 'Ved ' : '') + station.options.title;
+  const format = t => (t>=0.05?'+':'')+(Math.abs(t)<0.05?0:t).toFixed(1).replace('.',',')+'°';
+  const measure = mean ? 'Snitt' : mode==='min' ? 'Min' : 'Maks';
+  const tag=document.createElement('div');
+  tag.className='wx-temp grouped';
+  tag.style.backgroundColor=window._colorForTemp(temp);
+  tag.title=place+' · '+measure+' for '+children.length+' stasjoner · Fra '+format(low)+' til '+format(high)+' · Trykk for å zoome';
+  tag.innerHTML='<b></b><small></small><span></span>';
+  tag.firstChild.textContent=format(temp);
+  tag.children[1].textContent=measure+' · '+children.length+' st.';
+  tag.lastChild.textContent=place;
+  return L.divIcon({html:tag.outerHTML,className:'temp-cluster-icon',iconSize:[62,40]});
 }
 """
     layer_for_markers = (
-        MarkerCluster(icon_create_function=cluster_icon_fn).add_to(points_layer)
+        MarkerCluster(icon_create_function=cluster_icon_fn, max_cluster_radius=70).add_to(points_layer)
         if cluster
         else points_layer
     )
@@ -1059,7 +1020,7 @@ function(cluster) {
             f"&sted={quote_plus(str(name))}"
         )
         html = (
-            f"{name}<br>"
+            f"{escape(str(name))}<br>"
             f"Temperatur: <b>{tc:.1f} {unit}</b><br>"
             f"Tid: {t_str}<br>"
             f"Kvalitet: {qc_str}<br>"
@@ -1068,62 +1029,17 @@ function(cluster) {
             f'text-decoration:none;font-size:12px;font-weight:700;">'
             f"Åpne aktivitetsvarsel</a>"
         )
-        point_label = f"{tc:+.1f}°"
-        place_label = str(name)
-        if len(place_label) > 16:
-            place_label = place_label[:15] + "…"
-
+        point_label = f"{tc:+.1f}°".replace(".", ",")
         col = color_for(tc)
-        folium.CircleMarker(
-            location=[float(r["lat"]), float(r["lon"])],
-            radius=radius_for(tc),
-            color="#0f172a",
-            weight=1,
-            fill=True,
-            fill_color=col,
-            fill_opacity=0.95,
-            opacity=0.6,
-            tooltip=folium.Tooltip(
-                point_label,
-                sticky=False,
-                permanent=True,
-                direction="center",
-                opacity=0.92,
-                style=(
-                    "background:rgba(255,255,255,.92);"
-                    "border:1px solid rgba(15,23,42,.45);"
-                    "border-radius:999px;"
-                    "padding:1px 6px;"
-                    "font-weight:800;"
-                    "font-size:12px;"
-                    "color:#0f172a;"
-                    "box-shadow:0 1px 4px rgba(15,23,42,.18);"
-                ),
-            ),
-            popup=folium.Popup(html, max_width=360),
-        ).add_to(layer_for_markers)
-
         folium.Marker(
             location=[float(r["lat"]), float(r["lon"])],
+            title=str(name), degrees=tc,
             icon=folium.DivIcon(
-                html=(
-                    '<a class="temp-point-label" '
-                    f'href="{aktivt_url}" '
-                    'style="transform:translate(-50%,-34px);'
-                    'display:inline-flex;flex-direction:column;gap:1px;'
-                    'padding:2px 7px;'
-                    f'background:{col};'
-                    'border:1px solid rgba(15,23,42,.55);'
-                    'border-radius:10px;'
-                    'font-size:12px;font-weight:800;line-height:1.1;'
-                    'color:#0f172a;text-decoration:none;white-space:nowrap;'
-                    'box-shadow:0 2px 6px rgba(15,23,42,.25);">'
-                    f'<span>{point_label}</span>'
-                    f'<span style="font-size:10px;font-weight:700;opacity:.9;">{place_label}</span>'
-                    '</a>'
-                )
+                class_name="temp-site-icon", icon_size=(58, 28),
+                html=(f'<div class="wx-temp" style="background-color:{col}">'
+                      f'<b>{point_label}</b><span>{escape(str(name))}</span></div>'),
             ),
-            z_index_offset=1000,
+            popup=folium.Popup(html, max_width=360),
         ).add_to(layer_for_markers)
 
         points_js.append(
@@ -1220,16 +1136,6 @@ function(cluster) {
 
       window._tempPoints = {points_json};
       window._tempMode = "{selected_temp}";
-      window._tempLookup = {{}};
-      (function() {{
-        var pts = window._tempPoints || [];
-        for (var i = 0; i < pts.length; i++) {{
-          var p = pts[i];
-          var k = p.lat.toFixed(6) + ',' + p.lon.toFixed(6);
-          window._tempLookup[k] = p.value;
-        }}
-      }})();
-
       function updateToplist(map) {{
         const b = map.getBounds();
         const inView = window._tempPoints.filter(p => b.contains([p.lat, p.lon]));
@@ -1270,7 +1176,7 @@ function(cluster) {
               ${{p.name}}
               <div style="font-size:12px;color:#64748b;">${{p.sid}}</div>
             </td>
-            <td style="padding:6px 8px; text-align:right; font-weight:900;">${{p.value.toFixed(1)}} °C</td>
+            <td style="padding:6px 8px; text-align:right; font-weight:900;">${{p.value.toFixed(1).replace('.',',')}} °C</td>
           </tr>
         `).join("");
       }}
@@ -1323,23 +1229,40 @@ function(cluster) {
 
     label_zoom_js = """
     <style>
-      .temp-point-label.hidden-by-zoom { display: none !important; }
+      .wx-temp {position:relative;box-sizing:border-box;height:28px;display:flex;flex-direction:column;
+        align-items:center;justify-content:center;border:1px solid #163859;border-radius:15px;
+        box-shadow:0 1px 5px #102d4933;color:#081e35;font:700 14px/16px system-ui;
+        text-shadow:0 0 4px white,0 0 3px white;white-space:nowrap}
+      .wx-temp.grouped {height:40px;border:2px solid #163859;border-radius:17px}
+      .wx-temp small {font:650 9px/13px system-ui}
+      .wx-temp span {visibility:hidden;position:absolute;top:calc(100%% + 2px);left:50%%;
+        transform:translateX(-50%%);padding:2px 5px;background:#fffffff2;border-radius:5px;
+        box-shadow:0 1px 3px #183b5322;font:600 11px/14px system-ui;
+        max-width:145px;overflow:hidden;text-overflow:ellipsis;pointer-events:none}
+      .wx-temp:hover span,.wx-temp.named span {visibility:visible}
     </style>
     <script>
-      (function() {
-        var mapObj = window.%s;
-        if (!mapObj) return;
-        function syncTempLabels() {
-          var hide = mapObj.getZoom() < 9;
-          var labels = document.querySelectorAll('.temp-point-label');
-          labels.forEach(function(el){
-            if (hide) el.classList.add('hidden-by-zoom');
-            else el.classList.remove('hidden-by-zoom');
+      window.addEventListener('load',function(){
+        const map=window.%s;
+        let frame;
+        function arrange(){
+          const tags=Array.from(map.getContainer().querySelectorAll('.wx-temp'));
+          const occupied=tags.map(t=>t.getBoundingClientRect());
+          const bounds=map.getContainer().getBoundingClientRect();
+          const names=tags.map(t=>t.lastElementChild.getBoundingClientRect());
+          tags.forEach((tag,i)=>{
+            const r=names[i];
+            const fits=r.left>=bounds.left && r.right<=bounds.right && r.bottom<=bounds.bottom &&
+              !occupied.some((b,j)=>j!==i && r.left<b.right+2 && r.right>b.left-2 && r.top<b.bottom+1 && r.bottom>b.top-1);
+            tag.classList.toggle('named',fits);
+            if(fits)occupied.push(r);
           });
         }
-        mapObj.on('zoomend moveend layeradd', syncTempLabels);
-        setTimeout(syncTempLabels, 50);
-      })();
+        function schedule(){cancelAnimationFrame(frame);frame=requestAnimationFrame(arrange)}
+        map.on('moveend resize overlayadd',schedule);
+        new MutationObserver(schedule).observe(map.getPane('markerPane'),{childList:true,subtree:true});
+        schedule();
+      });
     </script>
     """ % map_var
     folium.Element(label_zoom_js).add_to(m.get_root().html)
@@ -1449,7 +1372,7 @@ def build_min_temp_map_html(
                     selected_top_n=top_n,
                     element_used=element_used_label,
                     cluster=True,
-                    heatmap_show=True,
+                    heatmap_show=False,
                     heat_radius=25,
                     heat_blur=18,
                     top_n=top_n,
@@ -1495,7 +1418,7 @@ def build_min_temp_map_html(
             selected_top_n=top_n,
             element_used="YR locationforecast",
             cluster=True,
-            heatmap_show=True,
+            heatmap_show=False,
             heat_radius=25,
             heat_blur=18,
             top_n=top_n,
@@ -1638,7 +1561,7 @@ def build_min_temp_map_html(
         selected_top_n=top_n,
         element_used=element_used or "(ukjent)",
         cluster=True,
-        heatmap_show=True,
+        heatmap_show=False,
         heat_radius=25,
         heat_blur=18,
         top_n=top_n,

@@ -5,6 +5,7 @@ awscli==1.43.10
 beautifulsoup4==4.14.2
 blinker==1.9.0
 branca==0.8.2
+brotli==1.1.0
 cachelib==0.13.0
 cachetools==6.2.2
 certifi==2025.11.12
@@ -29,6 +30,8 @@ google-api-core==2.28.1
 google-api-python-client==2.187.0
 google-auth==2.43.0
 google-auth-httplib2==0.2.1
+# WeatherNext 3 via Earth Engine. 1.7.x krever nyere httplib2/google-auth-httplib2 enn pinnet over.
+earthengine-api==1.6.15
 anthropic
 googleapis-common-protos==1.72.0
 grpcio==1.76.0
@@ -108,3 +111,8 @@ uvicorn==0.34.0
 fastapi
 psycopg-pool
 websocket-client>=1.8.0
+websockets>=15.0
+timezonefinder>=6.5
+
+# Signed requests to the local Pi meeting transcription service
+cryptography>=44,<49

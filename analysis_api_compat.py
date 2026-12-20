@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import copy
+import json
+import math
 import os
 import re
 import threading
@@ -10,7 +12,26 @@ from typing import Any
 
 from fastapi import APIRouter, Query
 
-from Fastapi_Backend import MAX_LIMIT, build_search_base_sql, clean_limit, fetch_all, fetch_one, resolve_naeringskode_prefix
+from psycopg.types.json import Json
+
+from Fastapi_Backend import (
+    MAX_LIMIT,
+    build_search_base_sql,
+    clean_limit,
+    fetch_all,
+    fetch_one,
+    get_conn,
+    resolve_naeringskode_prefix,
+)
+from fylke_registry import (
+    har_innbyggertall,
+    kommune_innbyggere,
+    kommune_navn,
+    list_fylker,
+    nace_seksjon,
+    nace_seksjon_intervall,
+    resolve_fylke,
+)
 
 
 router = APIRouter()
@@ -23,6 +44,12 @@ _SECTOR_BREAKDOWN_CACHE_STALE_SECONDS = max(
     int(os.getenv("SECTOR_BREAKDOWN_CACHE_STALE_SECONDS", str(37 * 24 * 60 * 60))),
 )
 _SECTOR_BREAKDOWN_CACHE_MAX_SIZE = 256
+# Tak på hvor lenge databasen får bruke på et kartuttrekk (0 = ingen grense).
+_KART_STATEMENT_TIMEOUT_MS = max(0, int(os.getenv("KART_STATEMENT_TIMEOUT_MS", "60000")))
+# Over dette antallet treff sendes klynger i stedet for enkeltselskaper. Ingen
+# selskaper faller utenfor – de aggregeres, og enkeltselskapene kommer fram når
+# man zoomer inn nok til at utsnittet har færre treff enn grensen.
+_KART_DETALJ_GRENSE = max(1, int(os.getenv("KART_DETALJ_GRENSE", "20000")))
 _sector_breakdown_cache: dict[tuple[Any, ...], tuple[float, float, dict[str, Any]]] = {}
 _sector_breakdown_refreshing: set[tuple[Any, ...]] = set()
 _sector_breakdown_cache_lock = threading.Lock()
@@ -1274,6 +1301,476 @@ def _prewarm_default_sector_cache() -> None:
 _prewarm_default_sector_cache()
 
 
+# ---------------------------------------------------------------------------
+# Fylkesaggregat
+#   Geografi lagres som kommunenummer; fylke utledes fra de to første sifrene.
+#   Se fylke_registry for reform-håndtering (f.eks. Vestland = 46/12/14).
+# ---------------------------------------------------------------------------
+
+# NACE-divisjon (to siffer) trukket ut av e.naeringskode. Tom/manglende kode → ''.
+_FYLKE_DIVISJON_EXPR = (
+    "NULLIF("
+    "LPAD(SUBSTRING(regexp_replace(COALESCE(e.naeringskode::text, ''), '\\D', '', 'g') FROM 1 FOR 2), 2, '0'),"
+    " '00')"
+)
+
+
+def _fylke_where_clause(prefikser: list[str]) -> tuple[str, list[Any]]:
+    """
+    Bygger `LEFT(kommunenummer, 2) IN (...)`-filter fra fylkesprefikser.
+
+    Merk: uttrykket er indeks-vennlig KUN med en funksjonell indeks som
+    matcher det, se scripts/sql/idx_entity_kommune_prefix.sql. Uten den
+    fører filteret til full scan av entity, som er hovedgrunnen til at
+    fylkes-uttrekk kan være tregt.
+    """
+    placeholders = ", ".join(["%s"] * len(prefikser))
+    clause = f"LEFT(COALESCE(e.kommunenummer::text, ''), 2) IN ({placeholders})"
+    return clause, list(prefikser)
+
+
+def get_fylke_list_payload() -> dict[str, Any]:
+    """Alle fylker – nyttig for nedtrekksmeny/validering i frontend."""
+    return {"fylker": list_fylker()}
+
+
+# Enkel TTL-cache for fylkesaggregat. Etter første (potensielt trege) uttrekk
+# svarer gjentatte kall momentant, og DB-lasten faller kraftig.
+_FYLKE_AGGREGAT_CACHE_TTL = max(60, int(os.getenv("FYLKE_AGGREGAT_CACHE_TTL_SECONDS", str(15 * 60))))
+_fylke_aggregat_cache: dict[tuple[Any, ...], tuple[float, dict[str, Any]]] = {}
+_fylke_aggregat_cache_lock = threading.Lock()
+
+
+# ── Forhåndsberegnet snapshot i databasen ─────────────────────────────────────
+# Delt på tvers av web-instanser og overlever omstart (til forskjell fra
+# in-memory-cachen). Oppdateres ukentlig av cron og på forespørsel via knapp.
+_SNAPSHOT_TABELL = "fylke_aggregat_snapshot"
+_SNAPSHOT_ORGFORMER: tuple[str | None, ...] = ("AS", None)  # None = alle former
+_snapshot_lock = threading.Lock()
+_snapshot_status: dict[str, Any] = {"kjorer": False, "startet": None}
+
+
+def _orgform_key(orgform: str | None) -> str:
+    key = (orgform or "").strip().upper()
+    return key or "ALLE"
+
+
+def _ensure_snapshot_tabell(cur) -> None:
+    cur.execute(
+        f"""
+        CREATE TABLE IF NOT EXISTS {_SNAPSHOT_TABELL} (
+            fylke_nummer text        NOT NULL,
+            orgform_key  text        NOT NULL,
+            payload      jsonb       NOT NULL,
+            oppdatert    timestamptz NOT NULL DEFAULT now(),
+            PRIMARY KEY (fylke_nummer, orgform_key)
+        )
+        """
+    )
+
+
+def _les_fylke_snapshot(fylke_nummer: str, orgform: str | None) -> dict[str, Any] | None:
+    """Henter et ferdigberegnet fylkesaggregat fra snapshot-tabellen, ellers None."""
+    try:
+        row = fetch_one(
+            f"SELECT payload, oppdatert FROM {_SNAPSHOT_TABELL} "
+            f"WHERE fylke_nummer = %s AND orgform_key = %s",
+            [fylke_nummer, _orgform_key(orgform)],
+        )
+    except Exception:
+        # Tabellen finnes kanskje ikke ennå (før første oppdatering) – fall
+        # tilbake til live-beregning.
+        return None
+    if not row or not row.get("payload"):
+        return None
+
+    payload = row["payload"]
+    if not isinstance(payload, dict):
+        try:
+            payload = json.loads(payload)
+        except (TypeError, ValueError):
+            return None
+
+    payload = copy.deepcopy(payload)
+    oppdatert = row.get("oppdatert")
+    payload["oppdatert"] = oppdatert.isoformat() if hasattr(oppdatert, "isoformat") else oppdatert
+    payload["kilde"] = "snapshot"
+    return payload
+
+
+def oppdater_fylke_snapshot(orgformer: tuple[str | None, ...] = _SNAPSHOT_ORGFORMER) -> dict[str, Any]:
+    """
+    Beregner fylkesaggregat for alle fylker (og de valgte selskapsformene) og
+    lagrer dem i snapshot-tabellen. Kjøres av cron og av «Oppdater»-knappen.
+    Én kjøring om gangen (lås).
+    """
+    with _snapshot_lock:
+        if _snapshot_status["kjorer"]:
+            return {"status": "pågår", "startet": _snapshot_status["startet"]}
+        _snapshot_status["kjorer"] = True
+        _snapshot_status["startet"] = time.time()
+
+    antall = 0
+    try:
+        with get_conn() as conn:
+            with conn.cursor() as cur:
+                _ensure_snapshot_tabell(cur)
+                for fylke in list_fylker():
+                    for orgform in orgformer:
+                        payload = _beregn_fylke_aggregat(fylke, orgform, None, 200)
+                        cur.execute(
+                            f"""
+                            INSERT INTO {_SNAPSHOT_TABELL} (fylke_nummer, orgform_key, payload, oppdatert)
+                            VALUES (%s, %s, %s, now())
+                            ON CONFLICT (fylke_nummer, orgform_key) DO UPDATE
+                                SET payload = EXCLUDED.payload, oppdatert = now()
+                            """,
+                            [fylke["nummer"], _orgform_key(orgform), Json(payload)],
+                        )
+                        antall += 1
+        # Tøm in-memory-cachen så evt. lokale kall også ser de nye tallene.
+        with _fylke_aggregat_cache_lock:
+            _fylke_aggregat_cache.clear()
+        return {"status": "ok", "oppdaterte_kombinasjoner": antall}
+    finally:
+        with _snapshot_lock:
+            _snapshot_status["kjorer"] = False
+
+
+def start_fylke_snapshot_oppdatering() -> dict[str, Any]:
+    """Starter en snapshot-oppdatering i bakgrunnen (returnerer umiddelbart)."""
+    with _snapshot_lock:
+        if _snapshot_status["kjorer"]:
+            return {"status": "pågår"}
+
+    threading.Thread(
+        target=oppdater_fylke_snapshot,
+        name="fylke-snapshot-oppdatering",
+        daemon=True,
+    ).start()
+    return {"status": "startet"}
+
+
+def fylke_snapshot_status() -> dict[str, Any]:
+    """Om en oppdatering kjører nå, og når tallene sist ble oppdatert."""
+    sist = None
+    try:
+        row = fetch_one(f"SELECT max(oppdatert) AS sist FROM {_SNAPSHOT_TABELL}", [])
+        if row and row.get("sist") is not None:
+            verdi = row["sist"]
+            sist = verdi.isoformat() if hasattr(verdi, "isoformat") else verdi
+    except Exception:
+        sist = None
+    return {"kjorer": bool(_snapshot_status["kjorer"]), "sist_oppdatert": sist}
+
+
+def get_fylke_aggregat_payload(
+    *,
+    fylke: str | None,
+    orgform: str | None = "AS",
+    regnskapsaar: int | None = None,
+    kommune_limit: int = 60,
+) -> dict[str, Any]:
+    """
+    Aggregerte regnskapstall for ett fylke:
+      - antall bedrifter (og hvor mange som har levert regnskap)
+      - samlet omsetning, drifts- og årsresultat
+      - fordeling på næringshovedområder (NACE-seksjoner A–U)
+      - fordeling per kommune i fylket
+
+    Returnerer {"error": ...} ved ukjent fylke i stedet for å kaste, slik at
+    kallere (Flask-proxy og FastAPI) kan gjøre om til en pen 400.
+    """
+    info = resolve_fylke(fylke)
+    if not info:
+        return {
+            "error": "ukjent_fylke",
+            "detail": (
+                f"Ukjent fylke: {fylke!r}. Oppgi fylkesnummer (f.eks. 46) "
+                "eller navn (f.eks. Vestland)."
+            ),
+            "fylker": list_fylker(),
+        }
+
+    safe_kommune_limit = max(1, min(int(kommune_limit), 200))
+
+    # 1) Forhåndsberegnet snapshot (kun standardtilfellet uten årsfilter). Gir
+    #    umiddelbart svar, delt på tvers av instanser, og overlever omstart.
+    if regnskapsaar is None:
+        snapshot = _les_fylke_snapshot(info["nummer"], orgform)
+        if snapshot is not None:
+            return snapshot
+
+    # 2) In-memory TTL-cache for øvrige tilfeller (f.eks. årsfiltrerte).
+    cache_key = (info["nummer"], (orgform or "").strip().upper(), regnskapsaar, safe_kommune_limit)
+    now = time.time()
+    with _fylke_aggregat_cache_lock:
+        cached = _fylke_aggregat_cache.get(cache_key)
+        if cached and cached[0] > now:
+            return copy.deepcopy(cached[1])
+
+    payload = _beregn_fylke_aggregat(info, orgform, regnskapsaar, safe_kommune_limit)
+
+    with _fylke_aggregat_cache_lock:
+        _fylke_aggregat_cache[cache_key] = (now + _FYLKE_AGGREGAT_CACHE_TTL, payload)
+    return copy.deepcopy(payload)
+
+
+def _beregn_fylke_aggregat(
+    info: dict[str, Any],
+    orgform: str | None,
+    regnskapsaar: int | None,
+    safe_kommune_limit: int,
+) -> dict[str, Any]:
+    """Kjører selve DB-spørringene og bygger aggregat-payloaden (uten cache)."""
+    fylke_clause, fylke_params = _fylke_where_clause(info["kommune_prefikser"])
+
+    def _base() -> tuple[str, list[Any]]:
+        base_sql, params, _ = build_search_base_sql(orgform=orgform, has_regnskap=False)
+        if regnskapsaar is not None:
+            base_sql += " AND r.accounting_year = %s"
+            params.append(regnskapsaar)
+        base_sql += f" AND {fylke_clause}"
+        params.extend(fylke_params)
+        return base_sql, params
+
+    # ── Sektorer + totaler i ÉN scan ──────────────────────────────────────────
+    # Grupperer på to-sifret NACE-divisjon. Totalene utledes i Python ved å
+    # summere divisjonsradene, så vi slipper en egen full scan for totaler.
+    sektor_sql_from, sektor_params = _base()
+    divisjon_rows = fetch_all(
+        f"""
+        SELECT
+            COALESCE({_FYLKE_DIVISJON_EXPR}, '') AS divisjon,
+            COUNT(*)::int AS antall_bedrifter,
+            COUNT(*) FILTER (WHERE r.accounting_year IS NOT NULL)::int AS antall_med_regnskap,
+            COUNT(*) FILTER (WHERE r.revenue IS NOT NULL)::int AS antall_med_omsetning,
+            COUNT(*) FILTER (WHERE r.net_profit > 0)::int AS antall_med_overskudd,
+            SUM(r.revenue) AS total_omsetning,
+            SUM(r.operating_profit) AS total_driftsresultat,
+            SUM(r.net_profit) AS total_aarsresultat
+        {sektor_sql_from}
+        GROUP BY 1
+        """,
+        sektor_params,
+    )
+    totals = _summer_fylke_totaler(divisjon_rows)
+    sektorer = _rull_opp_sektorer(divisjon_rows)
+
+    # ── Kommuner i fylket ─────────────────────────────────────────────────────
+    kommune_sql_from, kommune_params = _base()
+    municipality_name_expr = _coalesce_municipality_name_expr("e")
+    kommune_rows = fetch_all(
+        f"""
+        SELECT
+            COALESCE(NULLIF(TRIM(e.kommunenummer::text), ''), 'Ukjent') AS kommunenummer,
+            COALESCE({municipality_name_expr}, 'Ukjent') AS kommunenavn,
+            COUNT(*)::int AS antall_bedrifter,
+            COUNT(*) FILTER (WHERE r.revenue IS NOT NULL)::int AS antall_med_omsetning,
+            SUM(r.revenue) AS total_omsetning,
+            SUM(r.net_profit) AS total_aarsresultat
+        {kommune_sql_from}
+        GROUP BY 1, 2
+        ORDER BY total_omsetning DESC NULLS LAST, antall_bedrifter DESC, kommunenummer ASC
+        LIMIT %s
+        """,
+        [*kommune_params, safe_kommune_limit],
+    )
+    _berik_kommuner(kommune_rows)
+
+    return {
+        "fylke": info,
+        "filters": {"orgform": orgform, "regnskapsaar": regnskapsaar},
+        "har_innbyggertall": har_innbyggertall(),
+        "totaler": totals,
+        "sektorer": sektorer,
+        "kommuner": kommune_rows,
+    }
+
+
+def _summer_fylke_totaler(divisjon_rows: list[dict[str, Any]]) -> dict[str, Any]:
+    """Utleder fylkestotaler ved å summere divisjonsradene (sparer en scan)."""
+    totaler = {
+        "antall_bedrifter": 0,
+        "antall_med_regnskap": 0,
+        "antall_med_omsetning": 0,
+        "antall_med_overskudd": 0,
+        "antall_med_naeringskode": 0,
+        "total_omsetning": None,
+        "total_driftsresultat": None,
+        "total_aarsresultat": None,
+    }
+    for row in divisjon_rows:
+        antall = int(row.get("antall_bedrifter") or 0)
+        totaler["antall_bedrifter"] += antall
+        totaler["antall_med_regnskap"] += int(row.get("antall_med_regnskap") or 0)
+        totaler["antall_med_omsetning"] += int(row.get("antall_med_omsetning") or 0)
+        totaler["antall_med_overskudd"] += int(row.get("antall_med_overskudd") or 0)
+        # Divisjon '' = manglende næringskode; alt annet teller som "med næringskode".
+        if str(row.get("divisjon") or "") != "":
+            totaler["antall_med_naeringskode"] += antall
+        for felt in ("total_omsetning", "total_driftsresultat", "total_aarsresultat"):
+            verdi = row.get(felt)
+            if verdi is not None:
+                totaler[felt] = (totaler[felt] or 0.0) + float(verdi)
+    return totaler
+
+
+def _rull_opp_sektorer(divisjon_rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Ruller to-sifrede NACE-divisjoner opp til næringshovedområder (A–U)."""
+    buckets: dict[str, dict[str, Any]] = {}
+    for row in divisjon_rows:
+        seksjon, navn = nace_seksjon(row.get("divisjon"))
+        bucket = buckets.setdefault(
+            seksjon,
+            {
+                "seksjon": seksjon,
+                "navn": navn,
+                "antall_bedrifter": 0,
+                "antall_med_omsetning": 0,
+                "total_omsetning": None,
+                "total_aarsresultat": None,
+            },
+        )
+        bucket["antall_bedrifter"] += int(row.get("antall_bedrifter") or 0)
+        bucket["antall_med_omsetning"] += int(row.get("antall_med_omsetning") or 0)
+        for felt, kilde in (("total_omsetning", "total_omsetning"), ("total_aarsresultat", "total_aarsresultat")):
+            verdi = row.get(kilde)
+            if verdi is not None:
+                bucket[felt] = (bucket[felt] or 0.0) + float(verdi)
+
+    return sorted(
+        buckets.values(),
+        key=lambda b: (b["total_omsetning"] is not None, b["total_omsetning"] or 0.0),
+        reverse=True,
+    )
+
+
+def _berik_kommuner(rader: list[dict[str, Any]]) -> None:
+    """Fyller inn kommunenavn (fra registeret) og folketall der vi har dem."""
+    for rad in rader:
+        nr = str(rad.get("kommunenummer") or "").strip()
+        navn = kommune_navn(nr)
+        if navn:
+            # Overstyr bare når DB ikke ga et reelt navn.
+            if not rad.get("kommunenavn") or str(rad.get("kommunenavn")).strip().lower() in {"", "ukjent"}:
+                rad["kommunenavn"] = navn
+        rad["innbyggere"] = kommune_innbyggere(nr)
+
+
+def _fylke_sektor_filter(sektor: str | None) -> tuple[str, list[Any], dict[str, Any] | None]:
+    """
+    Bygger et SQL-filter for en sektor. Godtar:
+      - NACE-hovedområde (bokstav A–U) -> intervall på to-sifret divisjon
+      - siffer (f.eks. 68 eller 6820) -> prefiks-match på næringskode
+    Returnerer (sql_bit, params, meta) der meta beskriver tolkningen.
+    """
+    verdi = str(sektor or "").strip()
+    if not verdi:
+        return "", [], None
+
+    digits = re.sub(r"\D", "", verdi)
+    if not digits:
+        intervall = nace_seksjon_intervall(verdi)
+        if intervall:
+            navn, lav, hoy = intervall
+            sql_bit = (
+                " AND NULLIF(regexp_replace(COALESCE(e.naeringskode::text, ''), '\\D', '', 'g'), '') IS NOT NULL"
+                " AND SUBSTRING(regexp_replace(COALESCE(e.naeringskode::text, ''), '\\D', '', 'g') FROM 1 FOR 2)::int"
+                " BETWEEN %s AND %s"
+            )
+            return sql_bit, [lav, hoy], {"type": "seksjon", "navn": navn, "intervall": [lav, hoy]}
+        # ukjent bokstav/navn -> ingen match, men ikke krasj
+        return " AND FALSE", [], {"type": "ukjent", "verdi": verdi}
+
+    sql_bit = " AND regexp_replace(COALESCE(e.naeringskode::text, ''), '\\D', '', 'g') LIKE %s"
+    return sql_bit, [f"{digits}%"], {"type": "naeringskode", "prefiks": digits}
+
+
+def get_fylke_toppselskaper_payload(
+    *,
+    fylke: str | None,
+    sektor: str | None = None,
+    kommune: str | None = None,
+    orgform: str | None = "AS",
+    regnskapsaar: int | None = None,
+    limit: int = 25,
+) -> dict[str, Any]:
+    """
+    De største selskapene (på omsetning) i et fylke, valgfritt avgrenset til en
+    sektor og/eller én kommune. Tar med antall ansatte der vi har tallet.
+    """
+    info = resolve_fylke(fylke)
+    if not info:
+        return {
+            "error": "ukjent_fylke",
+            "detail": f"Ukjent fylke: {fylke!r}.",
+            "fylker": list_fylker(),
+        }
+
+    safe_limit = max(1, min(int(limit), 200))
+    fylke_clause, fylke_params = _fylke_where_clause(info["kommune_prefikser"])
+
+    base_sql, params, _ = build_search_base_sql(orgform=orgform, has_regnskap=False)
+    base_sql += " AND r.revenue IS NOT NULL"
+    if regnskapsaar is not None:
+        base_sql += " AND r.accounting_year = %s"
+        params.append(regnskapsaar)
+    base_sql += f" AND {fylke_clause}"
+    params.extend(fylke_params)
+
+    kommune_nr = re.sub(r"\D", "", str(kommune or ""))
+    if kommune_nr:
+        base_sql += " AND regexp_replace(COALESCE(e.kommunenummer::text, ''), '\\D', '', 'g') = %s"
+        params.append(kommune_nr)
+
+    sektor_sql, sektor_params, sektor_meta = _fylke_sektor_filter(sektor)
+    base_sql += sektor_sql
+    params.extend(sektor_params)
+
+    rows = fetch_all(
+        f"""
+        SELECT
+            e.orgnr,
+            e.navn,
+            e.orgform,
+            e.kommunenummer,
+            e.ansatte,
+            e.naeringskode,
+            r.revenue AS omsetning,
+            r.operating_profit AS driftsresultat,
+            r.net_profit AS aarsresultat,
+            r.accounting_year AS regnskapsaar,
+            CASE
+                WHEN e.ansatte IS NOT NULL AND e.ansatte > 0 AND r.revenue IS NOT NULL
+                THEN r.revenue / e.ansatte
+                ELSE NULL
+            END AS omsetning_per_ansatt
+        {base_sql}
+        ORDER BY r.revenue DESC NULLS LAST, e.navn ASC
+        LIMIT %s
+        """,
+        [*params, safe_limit],
+    )
+
+    for rad in rows:
+        rad["kommunenavn"] = kommune_navn(rad.get("kommunenummer"))
+        rad["innbyggere"] = kommune_innbyggere(rad.get("kommunenummer"))
+
+    return {
+        "fylke": info,
+        "filters": {
+            "sektor": sektor,
+            "sektor_tolkning": sektor_meta,
+            "kommune": kommune or None,
+            "orgform": orgform,
+            "regnskapsaar": regnskapsaar,
+            "limit": safe_limit,
+        },
+        "selskaper": rows,
+    }
+
+
 def get_companies_top_omsetning_payload(
     *,
     limit: int = 100,
@@ -1375,6 +1872,84 @@ def companies_filter(
         offset=offset,
         sort_by=sort_by,
         sort_dir=sort_dir,
+    )
+
+
+def get_top_companies_by_municipality_payload(
+    *,
+    kommunenummer: str,
+    regnskapsaar: int = 2025,
+    limit: int = 100,
+) -> dict[str, Any]:
+    """Rank companies by operating profit and attach their recorded coordinates.
+
+    Rankings cover all companies with valid accounts in the municipality.
+    Missing geocodes remain in the list, but cannot be drawn as map points.
+    """
+    municipality = str(kommunenummer).strip()
+    if not re.fullmatch(r"\\d{4}", municipality):
+        raise ValueError("kommunenummer must have four digits")
+
+    safe_limit = max(1, min(int(limit), 500))
+    ranked = get_companies_filter_payload(
+        kommune=municipality,
+        regnskapsaar=regnskapsaar,
+        has_regnskap=True,
+        limit=safe_limit,
+        sort_by="driftsresultat",
+        sort_dir="desc",
+    )
+    rows = ranked["results"]
+    orgnrs = [str(row["orgnr"]) for row in rows]
+    locations = {}
+    if orgnrs:
+        location_rows = fetch_all(
+            """SELECT orgnr::text AS orgnr, adresse, postnummer, lat, lon
+               FROM entity WHERE orgnr::text = ANY(%s)""",
+            [orgnrs],
+        )
+        locations = {str(row["orgnr"]): row for row in location_rows}
+
+    for row in rows:
+        loc = locations.get(str(row["orgnr"]), {})
+        row["adresse"] = loc.get("adresse")
+        row["postnummer"] = loc.get("postnummer")
+        row["lat"] = loc.get("lat")
+        row["lon"] = loc.get("lon")
+        revenue, profit = row.get("omsetning"), row.get("driftsresultat")
+        row["driftsmargin_prosent"] = (
+            round(float(profit) / float(revenue) * 100, 2)
+            if revenue is not None and float(revenue) > 0 and profit is not None
+            else None
+        )
+        margin = row["driftsmargin_prosent"]
+        row["farge"] = (
+            "gray" if margin is None else
+            "green" if margin >= 20 else
+            "red" if margin < 0 else "gray"
+        )
+        row["has_coordinates"] = loc.get("lat") is not None and loc.get("lon") is not None
+
+    return {
+        "kommunenummer": municipality,
+        "regnskapsaar": regnskapsaar,
+        "sort_by": "driftsresultat",
+        "sort_dir": "desc",
+        "total_returned": ranked["total_returned"],
+        "count": len(rows),
+        "with_coordinates": sum(1 for row in rows if row["has_coordinates"]),
+        "results": rows,
+    }
+
+
+@router.get("/analysis-api/companies/top-by-municipality")
+def companies_top_by_municipality(
+    kommunenummer: str = Query(pattern=r"^\\d{4}$"),
+    regnskapsaar: int = Query(default=2025, ge=2000, le=2100),
+    limit: int = Query(default=100, ge=1, le=500),
+) -> dict[str, Any]:
+    return get_top_companies_by_municipality_payload(
+        kommunenummer=kommunenummer, regnskapsaar=regnskapsaar, limit=limit
     )
 
 
@@ -1490,12 +2065,21 @@ def get_kart_payload(
     max_omsetning: float | None = None,
     has_regnskap: bool = False,
     regnskapsaar: int | None = None,
-    limit: int = 500,
+    limit: int | None = None,
+    zoom: float | None = None,
 ) -> dict[str, Any]:
-    """Henter selskaper innenfor bbox med GeoJSON-format for kartvisning."""
-    from Fastapi_Backend import LATEST_REGNSKAP_JOIN, latest_regnskap_join_for_year, normalize_decimal
+    """Henter selskaper innenfor bbox med GeoJSON-format for kartvisning.
 
-    limit = min(limit, 2000)
+    ``limit`` er valgfri: uten verdi (eller med 0/negativ verdi) returneres alle
+    selskaper som treffer filtrene, uten øvre tak på antall kartpunkter.
+
+    Er treffsettet større enn ``_KART_DETALJ_GRENSE`` returneres klynger i
+    stedet for enkeltselskaper: hvert treff er fortsatt med i tallene, men
+    aggregert per rutenettcelle for ``zoom``, slik at svaret holder seg lite
+    nok å sende og tegne. ``mode`` i svaret sier hva som ble returnert, og
+    ``total`` hvor mange selskaper klyngene dekker.
+    """
+    from Fastapi_Backend import LATEST_REGNSKAP_JOIN, latest_regnskap_join_for_year, normalize_decimal
 
     regnskap_join = (
         latest_regnskap_join_for_year(regnskapsaar)
@@ -1550,7 +2134,35 @@ def get_kart_payload(
     if has_regnskap:
         where.append("r.accounting_year IS NOT NULL")
 
-    params.append(limit)
+    where_sql = " AND ".join(where)
+    where_params = list(params)
+
+    # Tell først. En COUNT over samme filtre er langt billigere enn å hente alle
+    # radene, og avgjør om utsnittet kan tegnes som enkeltselskaper i det hele
+    # tatt. Uten dette ble et bredt utsnitt et uttrekk av hele datasettet.
+    total_row = fetch_one(
+        f"SELECT COUNT(*)::int AS n FROM entity e {regnskap_join} WHERE {where_sql}",
+        where_params,
+        statement_timeout_ms=_KART_STATEMENT_TIMEOUT_MS,
+    ) or {}
+    total = int(total_row.get("n") or 0)
+
+    explicit_limit = limit is not None and int(limit) > 0
+    if total > _KART_DETALJ_GRENSE and not explicit_limit:
+        return _kart_klynge_payload(
+            regnskap_join=regnskap_join,
+            where_sql=where_sql,
+            where_params=where_params,
+            total=total,
+            zoom=zoom,
+            north=north,
+            south=south,
+        )
+
+    limit_clause = ""
+    if explicit_limit:
+        limit_clause = "LIMIT %s"
+        params.append(int(limit))
 
     sql = f"""
         SELECT
@@ -1573,10 +2185,14 @@ def get_kart_payload(
         {regnskap_join}
         WHERE {" AND ".join(where)}
         ORDER BY r.revenue DESC NULLS LAST
-        LIMIT %s
+        {limit_clause}
     """
 
-    rows = fetch_all(sql, params)
+    # Kartsøket har ingen øvre grense på antall selskaper, så et bredt utsnitt
+    # uten filtre kan bli en svært tung spørring. Tidsavbruddet gjør at en slik
+    # spørring blir kansellert i stedet for å holde DB-tilkoblingen og en tråd i
+    # web-prosessen opptatt i minutter – ellers rammer den også andre kall.
+    rows = fetch_all(sql, params, statement_timeout_ms=_KART_STATEMENT_TIMEOUT_MS)
 
     def farge(row):
         rev = row.get("driftsinntekter")
@@ -1605,6 +2221,88 @@ def get_kart_payload(
 
     return {
         "type": "FeatureCollection",
+        "mode": "punkter",
         "features": features,
         "count": len(features),
+        "total": total,
+    }
+
+
+def _kart_cellestorrelse(zoom: float | None, *, north: float, south: float) -> tuple[float, float]:
+    """Rutenettets cellestørrelse i grader for gitt zoom-nivå.
+
+    Lengdegrader deles i fire celler per flis, så antall klynger på skjermen er
+    omtrent det samme uansett zoom. Breddegrad-cellen skaleres med cos(bredde),
+    fordi en breddegrad dekker flere skjermpiksler enn en lengdegrad i Norge –
+    uten det blir cellene dobbelt så høye som de er brede.
+    """
+    try:
+        z = float(zoom)
+    except (TypeError, ValueError):
+        z = 5.0
+    z = max(0.0, min(z, 20.0))
+
+    lon_cell = 360.0 / ((2.0 ** z) * 4.0)
+    senter_lat = max(-85.0, min(85.0, (float(north) + float(south)) / 2.0))
+    lat_cell = lon_cell * max(0.15, math.cos(math.radians(senter_lat)))
+    return lon_cell, lat_cell
+
+
+def _kart_klynge_payload(
+    *,
+    regnskap_join: str,
+    where_sql: str,
+    where_params: list[Any],
+    total: int,
+    zoom: float | None,
+    north: float,
+    south: float,
+) -> dict[str, Any]:
+    """Aggregerer treffsettet til klynger per rutenettcelle."""
+    lon_cell, lat_cell = _kart_cellestorrelse(zoom, north=north, south=south)
+
+    sql = f"""
+        SELECT
+            MIN(e.lat) AS lat_min,
+            MAX(e.lat) AS lat_max,
+            MIN(e.lon) AS lon_min,
+            MAX(e.lon) AS lon_max,
+            AVG(e.lat) AS lat,
+            AVG(e.lon) AS lon,
+            COUNT(*)::int AS antall,
+            COUNT(*) FILTER (WHERE r.accounting_year IS NOT NULL)::int AS antall_med_regnskap,
+            SUM(r.revenue)          AS driftsinntekter,
+            SUM(r.operating_profit) AS driftsresultat,
+            SUM(r.net_profit)       AS aarsresultat,
+            SUM(e.ansatte)::int     AS ansatte
+        FROM entity e
+        {regnskap_join}
+        WHERE {where_sql}
+        GROUP BY floor(e.lon / %s), floor(e.lat / %s)
+        ORDER BY antall DESC
+    """
+
+    rows = fetch_all(
+        sql,
+        [*where_params, lon_cell, lat_cell],
+        statement_timeout_ms=_KART_STATEMENT_TIMEOUT_MS,
+    )
+
+    features = [
+        {
+            "type": "Feature",
+            "geometry": {"type": "Point", "coordinates": [row["lon"], row["lat"]]},
+            "properties": {**row, "klynge": True},
+        }
+        for row in rows
+        if row.get("lat") is not None and row.get("lon") is not None
+    ]
+
+    return {
+        "type": "FeatureCollection",
+        "mode": "klynger",
+        "features": features,
+        "count": len(features),
+        "total": total,
+        "detalj_grense": _KART_DETALJ_GRENSE,
     }
