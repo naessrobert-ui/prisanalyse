@@ -13,36 +13,88 @@ def number(s):
     if re.fullmatch(r'-?\d+',v):return int(v)
 
 def parse(raw,field):
-    s=raw.decode('utf-8-sig')
-    if '<html' in s.lower() or not s.strip():raise ValueError('Ikke CSV')
-    delim=max(',;\t',key=s.splitlines()[0].count)
-    rows=csv.reader(io.StringIO(s),delimiter=delim)
-    head=next(rows)
-    print(field,'kolonner:',head[:8])
-    value=[i for i,x in enumerate(head) if field in norm(x) and '2024' not in x and 'endring' not in norm(x)]
-    name=[i for i,x in enumerate(head) if 'navn' in norm(x) or norm(x) in ('name','ansatt','professor')]
-    if len(head)==2:
-        if not name and len(value)==1:name=[1-value[0]]
-        if not value and len(name)==1:value=[1-name[0]]
-    if len(value)!=1 or len(name)!=1 or value==name:raise ValueError('Uklart kolonnevalg')
-    out=defaultdict(list)
-    for r in rows:
-        if len(r)!=len(head):continue
-        n=norm(r[name[0]])
-        if n:out[n].append(number(r[value[0]]))
-    if not out or not any(v[0] is not None for v in out.values()):raise ValueError('Ingen lesbare beløp')
-    print(field,'unike navn',len(out))
-    return out
+    s=raw.decode('utf-8-sig').strip('\r\n ')
+    if not s or '<html' in s.lower():raise ValueError('Ikke en datatabell')
+    for sep in ('\t',';',',','|'):
+        rows=csv.reader(io.StringIO(s),delimiter=sep)
+        head=next(rows)
+        if len(head)<2:continue
+        cols=[norm(x) for x in head]
+        value=[i for i,x in enumerate(cols) if field in x and not re.search('202[0-46]|endring|prosent|%',x)]
+        name=[i for i,x in enumerate(cols) if x in ('navn','name','ansatt','professor','person','foreleser')]
+        if len(value)>1:value=[i for i in value if '2025' in cols[i]]
+        if not value and '2025' in cols:value=[cols.index('2025')]
+        if len(value)==1 and not name and not cols[0]:name=[0]
+        if len(head)==2 and not name and len(value)==1:name=[1-value[0]]
+        if len(value)!=1 or len(name)!=1 or value==name:continue
+        out=defaultdict(list)
+        for r in rows:
+            if len(r)!=len(head):continue
+            n=norm(r[name[0]])
+            if n.count(',')==1:n=norm(' '.join(reversed(n.split(','))))
+            if n:out[n].append(number(r[value[0]]))
+        if any(v[0] is not None for v in out.values()):return out
+    raise ValueError('Fant ikke navn og '+field+' for 2025')
+
+def embedded(page,field):
+    import html,json
+    decoder=json.JSONDecoder()
+    found=[]
+    def visit(obj,depth=0):
+        if depth>12:return
+        if isinstance(obj,dict):
+            for v in obj.values():visit(v,depth+1)
+        elif isinstance(obj,list):
+            if obj and isinstance(obj[0],list) and all(isinstance(x,list) for x in obj):
+                buf=io.StringIO()
+                csv.writer(buf).writerows(obj)
+                visit(buf.getvalue(),depth+1)
+            else:
+                for v in obj:visit(v,depth+1)
+        elif isinstance(obj,str) and field in obj.casefold():
+            if obj.lstrip().startswith(('{','[')):
+                try:visit(json.loads(obj),depth+1)
+                except ValueError:pass
+            elif '\n' in obj:
+                try:found.append(parse(obj.encode(),field))
+                except ValueError:pass
+    for content in re.findall(r'<script\b[^>]*>(.*?)</script\s*>',page,re.I|re.S):
+        content=html.unescape(content.strip())
+        if field not in content.casefold():continue
+        if content.startswith(('{','[')):
+            try:visit(json.loads(content))
+            except ValueError:pass
+        for m in re.finditer(r"""JSON\.parse\(\s*|(?:["']?(?:data|csv|dataset|tsv)["']?)\s*[:=]\s*""",content):
+            i=m.end()
+            try:
+                if content[i:i+1]=="'":
+                    import ast
+                    token=re.compile(r"'(?:[^'\\]|\\.)*'").match(content,i)
+                    if token:visit(ast.literal_eval(token[0]))
+                else:
+                    visit(decoder.raw_decode(content,i)[0])
+            except ValueError:pass
+        for m in re.finditer(r"""(['"`])((?:[^'"\x60\\]|\\.){20,})\1""",content):
+            x=m[2]
+            if field not in x.casefold():continue
+            try:visit(json.loads('"'+x.replace("\\'","'")+'"'))
+            except ValueError:pass
+    if not found:raise ValueError('Diagrammet inneholdt ingen lesbar tabell')
+    if any(t!=found[0] for t in found):raise ValueError('Flere ulike tabeller')
+    return found[0]
 
 def source(field,key,path):
-    if path:return parse(Path(path).read_bytes(),field)
-    for url in ['https://datawrapper.dwcdn.net/'+key+'/dataset.csv','https://datawrapper.dwcdn.net/'+key+'/dataset.tsv']:
-        try:
-            with urllib.request.urlopen(url,timeout=15) as r:
-                return parse(r.read(1000000),field)
-        except Exception as exc:
-            print(field,type(exc).__name__,str(exc)[:80])
-    raise SystemExit('Last ned begge tabellene fra K7 og oppgi inntektsfil og formuesfil som argumenter.')
+    url='https://datawrapper.dwcdn.net/'+key+'/'
+    try:
+        if path:out=parse(Path(path).read_bytes(),field)
+        else:
+            with urllib.request.urlopen(url,timeout=25) as r:
+                page=r.read(6000000).decode('utf-8-sig')
+            out=embedded(page,field)
+    except (OSError,ValueError,csv.Error) as exc:
+        raise SystemExit(f'{field}: {exc}. Bruk «Last ned data» på begge diagrammene og kjør med de to filene.')
+    print(field,'unike navn',len(out))
+    return out
 
 def match(inc,wealth,tax,db):
     counts=Counter()
@@ -77,6 +129,7 @@ def main():
     paths=sys.argv[1:] or [None,None]
     inc=source('inntekt','ENad6/4',paths[0])
     wealth=source('formue','R7W3H/2',paths[1])
+    if not inc.keys() & wealth.keys():raise SystemExit("Ingen felles navn i diagrammene")
     import psycopg
     sys.path.insert(0,str(Path.cwd()))
     from eiertall import DB,WEB
