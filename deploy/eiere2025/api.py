@@ -5,6 +5,27 @@ import psycopg
 from psycopg.rows import dict_row
 import re
 
+from pathlib import Path
+import json
+from functools import lru_cache
+
+COUNTIES={'03':'Oslo','11':'Rogaland','15':'Møre og Romsdal','18':'Nordland','31':'Østfold',
+          '32':'Akershus','33':'Buskerud','34':'Innlandet','39':'Vestfold','40':'Telemark',
+          '42':'Agder','46':'Vestland','50':'Trøndelag','55':'Troms','56':'Finnmark'}
+
+@lru_cache(maxsize=1)
+def areas():
+    return json.loads(Path(__file__).with_name('norges_eiere_post.json').read_bytes())
+
+def postcodes(county,town):
+    if type(county)!=str or type(town)!=str:abort(400)
+    if not county and not town:return None
+    if county and county not in COUNTIES:abort(400)
+    if town and (town not in areas() or not town.startswith(county)):abort(400)
+    codes=[p for k,(_,posts) in areas().items() if k.startswith(town or county) for p in posts]
+    if not codes:abort(400)
+    return codes
+
 def register(bp):
     @bp.post('/api/norges-eiere-2025')
     def norges_eiere_2025():
@@ -19,6 +40,7 @@ def register(bp):
             or type(term)!=str or len(term)>100 or type(page)!=int or not 0<=page<=100000
             or type(minimum)!=int or minimum not in (0,5,20,50,100)
             or detail is not None and (type(detail)!=int or not 0<detail<10**9)):abort(400)
+        codes=postcodes(args.get('county',''),args.get('town',''))
         url=next(os.environ[k] for k in ('SKATT_DATABASE_URL','REGNSKAP_DATABASE_URL','DATABASE_URL_REGNSKAP') if os.environ.get(k))
         with psycopg.connect(url,connect_timeout=5,row_factory=dict_row) as c:
             c.read_only=True
@@ -35,6 +57,9 @@ def register(bp):
                     WHERE p.id=%s ORDER BY val DESC NULLS LAST,p.org LIMIT 51 OFFSET %s""",(detail,page*50)).fetchall()
             else:
                 where=[]; params=[]
+                if codes:
+                    where.append("country='NO' AND left(place,4)=ANY(%s::text[]) AND substring(place,5,1) IN ('',' ')")
+                    params.append(codes)
                 for word in term.lower().split()[:8]:
                     where.append("strpos(n||' '||lower(place)||' '||ident,%s)>0")
                     params.append(word)
@@ -51,6 +76,9 @@ def register(bp):
                 cond=' AND '.join(where) or 'TRUE'
                 rows=c.execute(f"""SELECT * FROM eierskap.person_arsdata_2025 WHERE {cond}
                 ORDER BY {key} DESC NULLS LAST,id LIMIT 51 OFFSET %s""",(*params,page*50)).fetchall()
-        res=jsonify(stats=stats,version=str(stats['updated']),rows=rows[:50],more=len(rows)>50)
+        geo=None
+        if args.get('areas') is True:
+            geo={'counties':COUNTIES,'towns':{k:v[0] for k,v in areas().items()}}
+        res=jsonify(areas=geo,stats=stats,version=str(stats['updated']),rows=rows[:50],more=len(rows)>50)
         res.headers['Cache-Control']='private, no-store'
         return res

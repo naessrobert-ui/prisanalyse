@@ -127,6 +127,38 @@ def build(rebuild=False):
     print('Registeret er oppdatert')
     for label,key in [('Personkandidater','persons'),('Minst 50 prosent','majority'),('Heleide selskaper, antall eiere','sole'),('Eier selskap med andre aksjeposter','via'),('Selskaper med verdi','covered'),('Selskaper totalt','companies'),('Full verdidekning','complete'),('Delvis verdidekning','partial'),('Mulige skattetreff','skatt')]:
         print(label,stats[key])
+def geography(site):
+    import urllib.request
+    source=site/'data/skatt'
+    towns=json.loads((source/'kommune_aggregater.json').read_bytes())['kommuner']
+    codes={k:v['kommune'] for k,v in json.loads((source/'postnr_aggregater.json').read_bytes())['postnr'].items()
+           if v.get('kommune') in towns}
+    # Små kommuner uten postnummer i skattekartet.
+    for post,k in [('8064','1856'),('8976','1816')]:
+        if k in towns:codes.setdefault(post,k)
+    # Supplement the tax map with the postal register, including small locations.
+    url=('https://www.bring.no/tjenester/adressetjenester/postnummer/_/attachment/download/'
+         '7f0186f6-cf90-4657-8b5b-70707abeb789%3Aed8459a73f8910dec4850d7529cf8ac3d122c5ad/Postnummerregister-ansi.txt')
+    try:
+        with urllib.request.urlopen(url,timeout=12) as response:
+            lines=response.read(2000000).decode('latin1').splitlines()
+        extra={v[0]:v[2] for v in (line.split('\t') for line in lines)
+               if len(v)>=4 and len(v[0])==4 and v[0].isascii() and v[0].isdigit() and v[2] in towns}
+        if len(extra)<3000 or extra.get('5019')!='4601':raise ValueError('Ukjent postnummerformat')
+        codes.update(extra)
+    except (OSError,ValueError) as err:
+        print('Bring utilgjengelig, bruker skattekart og eventuell lokal kopi',type(err).__name__)
+        cache=site/'norges_eiere_post.json'
+        if cache.exists():
+            for k,v in json.loads(cache.read_bytes()).items():
+                if k in towns:codes.update(dict.fromkeys(v[1],k))
+    areas={}
+    for post,k in sorted(codes.items()):
+        areas.setdefault(k,[towns[k]['navn'],[]])[1].append(post)
+    if not areas:raise RuntimeError('Mangler postnummer')
+    print('Geografi:',len(codes),'postnumre,',len(areas),'kommuner. Mangler:',[towns[k]['navn'] for k in towns.keys()-areas.keys()])
+    return json.dumps(areas,ensure_ascii=False).encode()
+
 def activate():
     from jinja2 import Environment
     site=Path.cwd()
@@ -135,17 +167,29 @@ def activate():
     tpl=site/'templates/skatt.html'
     code=route.read_text()
     html=tpl.read_text()
-    if 'register_norges_eiere_2025' in code:
-        if not mod.exists() or 'Norges eiere 2025' not in html:raise RuntimeError('Ufullstendig installasjon')
-        return
+    js=(ROOT/'eiere.js').read_text()
     anchor='  let sokNr = 0;'
-    if mod.exists() or html.count(anchor)!=1 or 'register_eiertall' not in code or 'function esc(' not in html:
-        raise RuntimeError('Annen skatteversjon. Registeret er klart, selve nettet er uendret.')
-    code+='\nfrom norges_eiere_2025 import register as register_norges_eiere_2025\nregister_norges_eiere_2025(skatt_bp)\n'
-    html=html.replace(anchor,anchor+'\n'+(ROOT/'eiere.js').read_text())
+    existing='register_norges_eiere_2025' in code
+    if existing:
+        import hashlib
+        first=';(()=>{\nconst start=document.createElement("button");\nstart.type="button";start.textContent="Norges eiere 2025";'
+        if not mod.exists() or html.count(first)!=1:raise RuntimeError('Ukjent installasjon')
+        i=html.index(first)
+        end='\n};\n})();\n'
+        j=html.index(end,i)+len(end)
+        if (html[i:j]!=js and hashlib.sha256(html[i:j].encode()).hexdigest()!='450eeeb84a100d155664cd643bb2544355ed97866e7b1c317bf5e1ade4e9a916'
+            or mod.read_bytes()!=(ROOT/'api.py').read_bytes() and hashlib.sha256(mod.read_bytes()).hexdigest()!='1ce171a9ee0a409998c97369c0816151a422bfe1a11e609c10654de2d422bbb8'):
+            raise RuntimeError('Lokale endringer i Norges eiere. Avbryter.')
+        html=html[:i]+js+html[j:]
+    else:
+        if mod.exists() or html.count(anchor)!=1 or 'register_eiertall' not in code or 'function esc(' not in html:
+            raise RuntimeError('Annen skatteversjon. Registeret er klart, selve nettet er uendret.')
+        code+='\nfrom norges_eiere_2025 import register as register_norges_eiere_2025\nregister_norges_eiere_2025(skatt_bp)\n'
+        html=html.replace(anchor,anchor+'\n'+js)
     Environment().parse(html)
     compile(code,str(route),'exec')
-    files={mod:(ROOT/'api.py').read_bytes(),route:code.encode(),tpl:html.encode()}
+    files={site/'norges_eiere_post.json':geography(site),mod:(ROOT/'api.py').read_bytes(),tpl:html.encode()}
+    if not existing:files[route]=code.encode()
     backup=Path(tempfile.mkdtemp(prefix='backup-',dir=STATE))
     old={p:p.read_bytes() if p.exists() else None for p in files}
     for p,v in old.items():
@@ -221,5 +265,6 @@ if __name__=='__main__':
             ctl('enable','--now','norges-eiere-2025.timer')
             put(STATE/'aktivert',b'2025')
         print('Klar. Nattlig oppdatering kl. 05.45.')
+    elif sys.argv[1:]==['web']:activate()
     elif sys.argv[1:]==['full']:build(True)
-    else:raise SystemExit('Velg install, run eller full')
+    else:raise SystemExit('Velg install, run, web eller full')
