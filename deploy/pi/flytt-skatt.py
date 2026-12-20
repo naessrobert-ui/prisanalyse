@@ -38,11 +38,62 @@ def check(ok, message):
     if not ok:
         raise SystemExit(message)
 
+def diagnose(e):
+    msg=str(e).lower()
+    for words,reason in [
+        (('could not translate','getaddrinfo','name or service','name resolution','nodename'),'DNS-oppslag feilet'),
+        (('timeout','timed out'),'Tidsavbrudd ved tilkobling'),
+        (('refused',),'Tilkoblingen ble avvist'),
+        (('unreachable','no route'),'Ingen nettverksrute'),
+        (('no password','password authentication','authentication failed','password failed'),'Innlogging feilet eller passord mangler'),
+        (('pg_hba','permission denied'),'Tilgang nektet'),
+        (('certificate','ssl','tls'),'Feil i kryptert forbindelse'),
+        (('does not exist',),'Ukjent database eller rolle'),
+        (('starting up','shutting down','recovery mode'),'Databasen er under oppstart eller stans'),
+        (('closed','reset by peer'),'Serveren lukket forbindelsen')]:
+        if any(w in msg for w in words):
+            return reason
+    return 'Uklassifisert feil'
+
+def status(host):
+    import shutil,json
+    if not shutil.which('aws'):
+        print('AWS CLI mangler. RDS-status er ukjent.')
+        return
+    region=host.split('.')[-4]
+    if not re.fullmatch(r'[a-z]{2}-[a-z]+-\d+',region):
+        return
+    try:
+        raw=sp.check_output(['aws','rds','describe-db-instances','--region',region,'--output','json'],
+              timeout=15,stderr=sp.DEVNULL,stdin=sp.DEVNULL)
+        for entry in json.loads(raw)['DBInstances']:
+            if entry.get('Endpoint',{}).get('Address')==host:
+                state=entry['DBInstanceStatus']
+                if re.fullmatch('[a-z-]+',state):
+                    print('RDS-status:',state)
+                return
+        print('Fant ikke adressen i RDS-oversikten for denne AWS-kontoen.')
+    except Exception:
+        print('Kunne ikke lese RDS-status med AWS CLI.')
+
+def backups(home):
+    import os
+    found=0
+    for root,dirs,files in os.walk(home):
+        dirs[:]=[d for d in dirs if d not in ('.git','.venv','.cache','node_modules','venv','__pycache__') and not os.path.ismount(Path(root)/d)]
+        for name in files:
+            if re.search(r'^(skatt_personer|skatt_dekomp)\.sqlite(\.gz)?$|(?:skatt|regnskap).*\.(dump|backup|pgdump|sql)(\.gz)?$',name,re.I):
+                found+=1
+                if found<=10:
+                    print('Mulig lokal kopi',repr(str((Path(root)/name).relative_to(home))))
+    print('Antall mulige lokale kopier:',found)
+
 def source():
     home = Path.home()
     files = list((home/'regnskap-web-backup-g3CfMeaP').rglob('*'))
     files += list((home/'.local/state/prisanalyse-pi-test').glob('*.env*'))
     seen = set()
+    hosts = set()
     for f in files:
         if f.is_symlink() or not f.is_file() or f.stat().st_size > 2000000:
             continue
@@ -59,20 +110,33 @@ def source():
                 continue
             seen.add(url)
             try:
+                db = None
                 cfg = conninfo_to_dict(url)
                 if not re.fullmatch(r'[A-Za-z0-9.-]+\.rds\.amazonaws\.com',cfg.get('host','')):
                     continue
+                hosts.add(cfg["host"])
+                print("Prøver AWS via",f.name,flush=True)
                 db = psycopg.connect(**{k:v for k,v in cfg.items() if k in
                     ('host','port','dbname','user','password')}, sslmode='require',
-                    connect_timeout=8, client_encoding='UTF8')
-                db.execute('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY')
+                    connect_timeout=15, client_encoding='UTF8')
+                db.isolation_level = psycopg.IsolationLevel.REPEATABLE_READ
+                db.read_only = True
+                print('AWS-tilkobling OK')
                 for schema in ['skatt','public']:
                     if all(db.execute('SELECT to_regclass(%s)',(schema+'.skatt_'+t,)).fetchone()[0]
                            for t in TABLES):
+                        for t in TABLES:
+                            db.execute(f"SELECT 1 FROM {schema}.skatt_{t} LIMIT 1")
                         return db, schema
+                print("Fant ikke alle tre tabellene i skatt eller public.")
                 db.close()
             except psycopg.Error as e:
-                print('AWS:',type(e).__name__)
+                if db is not None:
+                    db.close()
+                print('AWS:',type(e).__name__,diagnose(e),e.sqlstate or '')
+    for host in hosts:
+        status(host)
+    backups(home)
     raise SystemExit('Fant ingen tilgjengelig AWS-kilde med alle tre tabellene. Ingen import.')
 
 def transfer(db, schema, cmd, role, oid):
