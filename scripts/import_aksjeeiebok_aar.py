@@ -171,7 +171,13 @@ def main() -> None:
 
         has_aar = "aar" in cols
         uniques = unique_indexes(conn, schema)
-        bad_uniques = [(n, c) for n, c in uniques if "aar" not in c and "snapshot_date" not in c]
+        # En unik nøkkel er bare et problem hvis den består av kolonner vi fyller fra filen.
+        # Løpenummer som id (med standardverdi/sekvens) får nye verdier og blokkerer ikke.
+        bad_uniques = [
+            (n, c) for n, c in uniques
+            if "aar" not in c and "snapshot_date" not in c
+            and not all(cols.get(col, {}).get("has_default") for col in c)
+        ]
 
         counts = conn.execute(
             sql.SQL("SELECT {g}, COUNT(*) FROM {t} GROUP BY 1 ORDER BY 1").format(
