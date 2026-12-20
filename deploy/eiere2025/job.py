@@ -94,6 +94,13 @@ def build(rebuild=False):
         print('Rader i aksjonærregisteret',k['nrows'],flush=True)
         print('Beregner selskapsverdier og kobler skatt',flush=True)
         script('financial.sql')
+        quality=one('''SELECT count(*) FILTER(WHERE wrong_year) AS periodemiks,
+            count(*) FILTER(WHERE scale_balance OR scale_source OR large_jump) AS sjekk_skala,
+            count(*) FILTER(WHERE enhetsjustert) AS justerte FROM eierskap.ny_avvik''')
+        print('Kildekontroll',quality,flush=True)
+        print('PAAHOLDING',one("SELECT profit,equity,val,enhetsjustert FROM eierskap.ny_verdi WHERE org='931198920'"),flush=True)
+        if exists('avvik_2025'):c.execute('DROP TABLE eierskap.avvik_2025')
+        c.execute('ALTER TABLE eierskap.ny_avvik RENAME TO avvik_2025')
         c.execute('SET LOCAL enable_nestloop=off')
         script('totals.sql')
         c.execute('SET LOCAL enable_nestloop=on')

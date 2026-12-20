@@ -29,7 +29,7 @@ create table taxmatch(n,ident,income,wealth,wage,post);
 insert into taxmatch values('a','1970',500000,3000000,700000,'1000'),('e','1970',3,4,5,NULL),('d','1973',3,4,5,'3000');
 """)
 sql='CREATE TEMP TABLE issues'+(ROOT/'base.sql').read_text().split('CREATE TEMP TABLE issues')[1].split('CREATE TABLE eierskap.kilde')[0]
-sql+='CREATE TABLE eierskap.ny_verdi'+(ROOT/'financial.sql').read_text().split('CREATE TABLE eierskap.ny_verdi')[1].split('CREATE TEMP TABLE taxmatch')[0]
+sql+='CREATE TEMP TABLE checked'+(ROOT/'financial.sql').read_text().split('CREATE TEMP TABLE checked')[1].split('CREATE TEMP TABLE taxmatch')[0]
 sql+=(ROOT/'totals.sql').read_text().replace('METRICS',metrics())
 sql=re.sub(r'(?m)^(?:CREATE (?:UNIQUE )?INDEX|ALTER TABLE|ANALYZE).*?$','',sql)
 sql=sql.replace(' ON COMMIT DROP','').replace(' ~ ',' REGEXP ').replace('::numeric','*1.0').replace('now()','CURRENT_TIMESTAMP')
@@ -45,3 +45,20 @@ assert all(r[n]['known']==0 for n in 'fgh')
 assert r['i']['indirect'] and 'hold' not in r
 assert db.execute('select persons from eierskap.ny_status').fetchone()[0]==10
 print('OK: 10 personkandidater, verdier, dekning, indirekte eierskap og skattetreff.')
+# Skaler bare ved kjent avvik i 2025. En senere riktig leveranse skal gå uendret gjennom.
+part=sql[sql.index('CREATE TEMP TABLE checked'):sql.index('CREATE TABLE eierskap.ny_personsum')]
+for org,profit,eq,expected in [
+ ('931198920',12771767000,43205037000,127717670),
+ ('931198920',12771767,43205037,127717670),
+ ('931198920',12771767,43205037000,127717670),
+ ('931198920',12771767000,43205037,127717670),
+ ('931198920',12771768,43205037,127717680),
+ ('999999999',12771767000,43205037000,127717670000)]:
+    db.executescript("DROP TABLE checked; DROP TABLE eierskap.ny_verdi; DELETE FROM fin;")
+    db.execute("insert into fin values(?,?,?,NULL,-97153000,NULL,NULL)",(org,profit,eq))
+    db.executescript(part)
+    v=db.execute('select * from eierskap.ny_verdi').fetchone()
+    assert v['val']==expected and v['val3'] is None
+    if expected==127717670:
+        assert v['equity']==43205037 and v['profit']==12771767
+print('OK: skala, blandede kilder, senere leveranser, annet organisasjonsnummer.')

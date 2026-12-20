@@ -30,10 +30,22 @@ FROM merged m LEFT JOIN (SELECT org,sum(profit) past FROM unique_years WHERE y I
 AND cnt=1 GROUP BY org HAVING count(profit)=2) h USING(org);
 CREATE UNIQUE INDEX ON fin(org);
 ANALYZE fin;
+CREATE TEMP TABLE checked ON COMMIT DROP AS
+SELECT f.*,
+ CASE WHEN org='931198920' AND profit=12771767000 AND equity IN (43205037000,43205037) THEN 1000 ELSE 1 END pf,
+ CASE WHEN org='931198920' AND equity=43205037000 AND profit IN (12771767000,12771767) THEN 1000 ELSE 1 END ef
+FROM fin f;
 CREATE TABLE eierskap.ny_verdi AS
+WITH adjusted AS (
+ SELECT org,profit/pf AS profit,equity/ef AS equity,sales,
+ CASE WHEN org='931198920' AND ebit=-97153000 AND (pf=1000 OR ef=1000) THEN NULL ELSE ebit END ebit,
+ divs,CASE WHEN pf=1 THEN avg3 ELSE (avg3*3-profit+profit/pf)/3 END avg3,
+ (pf=1000 OR ef=1000) AS enhetsjustert
+ FROM checked
+)
 SELECT *,CASE WHEN equity IS NOT NULL AND profit IS NOT NULL THEN greatest(0,equity,10*profit) END val,
 CASE WHEN equity IS NOT NULL AND avg3 IS NOT NULL THEN greatest(0,equity,10*avg3) END val3
-FROM fin;
+FROM adjusted;
 ALTER TABLE eierskap.ny_verdi ADD PRIMARY KEY(org);
 ANALYZE eierskap.ny_verdi;
 CREATE TEMP TABLE taxmatch ON COMMIT DROP AS
@@ -47,3 +59,22 @@ WITH combined AS (
 SELECT n,ident,max(income) income,max(wealth) wealth,max(wage) wage,max(post) post FROM combined
 GROUP BY n,ident HAVING count(distinct (income,wealth,tax))=1 AND count(distinct post)<=1 AND count(distinct wage)<=1;
 ANALYZE taxmatch;
+CREATE TABLE eierskap.ny_avvik AS
+WITH quality AS (
+ SELECT r.orgnr::text org,r.regnskapsperiode_til period_end,
+ r.aarsresultat::numeric result_last,r.sum_egenkapital::numeric equity_last,
+ r.sum_eiendeler::numeric assets,r.sum_egenkapital_gjeld::numeric balance,
+ r.regnskapsperiode_til IS NOT NULL AND extract(year FROM r.regnskapsperiode_til)<>2025 AS wrong_year,
+ abs(r.sum_eiendeler::numeric) BETWEEN 900*abs(r.sum_egenkapital_gjeld::numeric) AND 1100*abs(r.sum_egenkapital_gjeld::numeric)
+ AND abs(r.sum_egenkapital_gjeld::numeric)>=1000 AS scale_balance
+ FROM public.regnskap_siste r WHERE r.regnskapsaar::text='2025'
+), flags AS (
+ SELECT q.*,f.profit result_used,f.equity equity_used,v.val,v.enhetsjustert,
+ (abs(q.result_last)>=1000000 AND abs(f.profit)>=1000 AND abs(q.result_last-1000*f.profit)<=500000
+ AND abs(q.result_last-1000*f.profit)<=0.01*abs(q.result_last))
+ OR (abs(q.equity_last)>=1000000 AND abs(f.equity)>=1000 AND abs(q.equity_last-1000*f.equity)<=500000
+ AND abs(q.equity_last-1000*f.equity)<=0.01*abs(q.equity_last)) AS scale_source,
+ (abs(f.equity)>=1000000000 AND abs(q.balance)>0 AND abs(f.equity)>100*abs(q.balance)) AS large_jump
+ FROM quality q LEFT JOIN fin f USING(org) LEFT JOIN eierskap.ny_verdi v USING(org)
+)
+SELECT * FROM flags WHERE wrong_year OR scale_balance OR scale_source OR large_jump OR enhetsjustert;
