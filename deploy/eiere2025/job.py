@@ -107,6 +107,8 @@ def build(rebuild=False):
         script('totals.sql')
         c.execute('SET LOCAL enable_nestloop=on')
         script('fleks.sql')
+        import utenaar
+        utenaar.build(c)
         report=one("""SELECT count(*) FILTER(WHERE tier=1) AS sannsynlige,
             count(*) FILTER(WHERE tier=2) AS mulige,
             count(wageplus) FILTER(WHERE tier=1) AS ekstra_begge_sannsynlige,
@@ -140,7 +142,7 @@ def build(rebuild=False):
             print('Indekserer',key,flush=True)
             c.execute(f'CREATE INDEX ON eierskap.ny_personsum ({key} DESC NULLS LAST,id)')
         c.execute('ANALYZE eierskap.ny_personsum')
-        for a,b in [('ny_verdi','selskapsverdi_2025'),('ny_personsum','person_arsdata_2025'),('ny_status','status_2025'),('ny_fleks','fleks_2025')]:
+        for a,b in [('ny_verdi','selskapsverdi_2025'),('ny_personsum','person_arsdata_2025'),('ny_status','status_2025'),('ny_fleks','fleks_2025'),('ny_utenaar','utenaar_2025')]:
             if exists(b):c.execute('DROP TABLE eierskap.'+b)
             c.execute(f'ALTER TABLE eierskap.{a} RENAME TO {b}')
             c.execute(f'GRANT SELECT ON eierskap.{b} TO prisanalyse_web')

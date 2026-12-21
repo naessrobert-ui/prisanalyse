@@ -2,7 +2,7 @@
 from pathlib import Path
 import os,sys,subprocess as sp,tempfile,time
 
-def enrich25(rows,query,*,occupation=False,level=0):
+def enrich25(rows,query,*,occupation=False,level=0,missing_job=None):
     if type(level)!=int or level not in (0,1,2):
         from flask import abort
         abort(400)
@@ -18,6 +18,7 @@ def enrich25(rows,query,*,occupation=False,level=0):
         n=' '.join((r.get('navn') or '').casefold().split())
         b=str(r.get('fodselsaar') or '')
         if n and len(b)==4 and b.isdigit():by_key.setdefault((n,b),[]).append(r)
+    if occupation and missing_job:_missing(rows,query,level,missing_job)
     if not by_key:return
     names=sorted({n for n,b in by_key})
     sql="""SELECT n,tax_name,ident,place,profit,n_profit,posts,wage,wageplus,taxmatch,income,wealth
@@ -162,6 +163,40 @@ def levels(py,html):
           try{await visPerson(row.navn,row.fodselsaar)}finally{nivaa25.value=savedLevel}""")
     return py,html
 
+def _missing(rows,query,level,yrke):
+    def norm(v):return ' '.join(str(v or '').casefold().split())
+    pending=[r for r in rows if not r.get('fodselsaar') and not r.get('avvik') and str(r.get('aar'))=='2025']
+    if not pending:return
+    found=query('SELECT * FROM eierskap.utenaar_2025 WHERE yrke=? AND level25<=?',(yrke,level))
+    if found is None:raise RuntimeError('Koblinger uten fødselsår utilgjengelige')
+    matches={x['rid']:x for x in found}
+    for r in pending:
+        x=matches.get(str(r['id']))
+        if not x or norm(r['navn'])!=x['n'] or norm(r.get('kommune'))!=x['town']:continue
+        if (r['inntekt'],r['formue'],r['skatt'])!=(x['income'],x['wealth'],x['tax']):continue
+        wage,profit=x['wage'],x['profit']
+        r.update(coverage='Uten fødselsår i kilden · '+x['method'],aar_est=x['year25'],
+                 lonn25=wage,andel25=profit,sum25=wage+profit if None not in (wage,profit) else None)
+
+def without_year(py,html):
+    if 'data-utenaar25' in html and 'missing_job=' in py:return py,html
+    py=once(py,"occupation=True,level=q.get('level',0))",
+            "occupation=True,level=q.get('level',0),missing_job=q.get('yrke') if q.get('withoutYear') is True else None)")
+    html=once(html,'    const only=extra.querySelector("input");','''    const only=extra.querySelector("input");
+    const noYearLabel=document.createElement('label');
+    noYearLabel.innerHTML='<input type="checkbox" data-utenaar25> Ta med treff uten fødselsår';
+    only.parentElement.after(noYearLabel);
+    const noYear=noYearLabel.querySelector('input');''')
+    html=once(html,'      only.nextSibling.textContent=',"""      noYearLabel.hidden=mode!=='sum25';
+      only.nextSibling.textContent=""")
+    html=once(html,"    extra.querySelector('[data-yrkenivaa]').onchange=only.onchange;",
+              "    noYear.onchange=extra.querySelector('[data-yrkenivaa]').onchange=only.onchange;")
+    html=once(html,"mode,level:Number(extra.querySelector","mode,withoutYear:noYear.checked,level:Number(extra.querySelector")
+    html=once(html,'esc(r.fodselsaar||"–")','esc(r.fodselsaar||(r.aar_est?"Anslått "+r.aar_est:"–"))')
+    html=once(html,"if(mode===\"sum25\")return '<p class=\"note\"><strong>'",
+              """if(mode==="sum25")return (noYear.checked?'<p class="note">Uten fødselsår i kilden (2025) krever standardvalget navn og samsvarende skattebeløp. Sannsynlige inkluderer fullt navn og kommune. Mulige inkluderer unikt fullt navn. Slå av «Bare med begge tall» for å se resultatandel alene.</p>':'')+'<p class="note"><strong>'""")
+    return py,html
+
 def install():
     from jinja2 import Environment
     from job import put,ctl,WEB,STATE
@@ -172,12 +207,13 @@ def install():
     old={p:p.read_bytes() if p.exists() else None for p in (route,tpl,module)}
     py,html=patch(old[route].decode(),old[tpl].decode())
     py,html=levels(py,mark_links(html))
+    py,html=without_year(py,html)
     Environment().parse(html)
     compile(py,str(route),'exec')
     files={module:Path(__file__).read_bytes(),route:py.encode(),tpl:html.encode()}
     import hashlib
     if (old[module] is not None and old[module]!=files[module] and
-            hashlib.sha256(old[module]).hexdigest() not in ('ae84698c90da4eab767182ab9f582f96d8ac737bcc6d75ba4782c4d5043f9516','82f12440c510ff76978fc52c38f21d5a533b707e0f332f752176e66a73938aa6')):
+            hashlib.sha256(old[module]).hexdigest() not in ('e06241e4e92321b2211ead8e052c2bea2b3b119cec82132c4b593be164f1c55d','ae84698c90da4eab767182ab9f582f96d8ac737bcc6d75ba4782c4d5043f9516','82f12440c510ff76978fc52c38f21d5a533b707e0f332f752176e66a73938aa6')):
         raise RuntimeError('Lokal skattesum.py har andre endringer')
     if files==old:return print('Allerede installert')
     def denied():

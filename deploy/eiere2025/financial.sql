@@ -76,7 +76,7 @@ WITH combined AS (
  SELECT navn_sok,fodselsaar::text,inntekt,formue,skatt,personinntekt_est,lpad(postnummer::text,4,'0'),NULL::text
  FROM skatt.skatt_ba WHERE aar=2025
 )
-SELECT n,ident,max(income) income,max(wealth) wealth,max(wage) wage,max(post) post,
+SELECT n,ident,max(income) income,max(wealth) wealth,max(tax) tax,max(wage) wage,max(post) post,
  max(municipality) municipality,count(distinct municipality)<=1 valid_geo,
  (count(distinct (income,wealth,tax))=1 AND count(distinct post)<=1 AND count(distinct wage)<=1) valid_old
  FROM combined GROUP BY n,ident;
