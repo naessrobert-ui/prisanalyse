@@ -29,6 +29,26 @@ def test_match():
     assert run([tax('test per nord',municipality=None)],[p])[0][-1]=='Navn og år'
     assert run([tax(post='5019')],[p,person('test hans nord',2,place='5003 BERGEN')])[0][0]==1
 
+def test_levels():
+    def check(t,p):
+        more=[]
+        assert match(t,p,areas,more)==match(t,p,areas)
+        return [(x[0],x[-1]) for x in more]
+    a=person(place='0150 OSLO')
+    assert check([tax(a['n'])],[a])==[(1,1)]
+    assert check([tax()],[a])==[(1,2)]
+    assert check([tax(post='5003')],[person('test nord')])==[(1,1)]
+    assert not check([tax()],[person()])
+    assert not check([tax()],[a,person('test jon nord',2,place='0150 OSLO')])
+    assert not check([tax(),tax(a['n'],valid_old=False)],[a])
+    assert not check([tax('test kari nord')],[a])
+    assert not check([tax()],[person(locations=2,place='0150 OSLO')])
+    assert not check([tax()],[person(country='SE')])
+    assert not check([tax('test kari nord'),tax('test jon nord')],[person('test nord',place='0150 OSLO')])
+    assert not check([tax(ident='1960')],[a])
+    assert not check([tax(valid_geo=False)],[a])
+
 if __name__=='__main__':
+    test_levels()
     test_match()
     print('OK: navn, år, geografi, kildekonflikter og toveis entydighet')

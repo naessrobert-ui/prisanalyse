@@ -106,6 +106,21 @@ def build(rebuild=False):
         c.execute('SET LOCAL enable_nestloop=off')
         script('totals.sql')
         c.execute('SET LOCAL enable_nestloop=on')
+        script('fleks.sql')
+        report=one("""SELECT count(*) FILTER(WHERE tier=1) AS sannsynlige,
+            count(*) FILTER(WHERE tier=2) AS mulige,
+            count(wageplus) FILTER(WHERE tier=1) AS ekstra_begge_sannsynlige,
+            count(wageplus) FILTER(WHERE tier=2) AS ekstra_begge_mulige,
+            count(*) AS rader,count(taxmatch) AS treff,
+            (SELECT count(*) FROM alternatives) AS forventet FROM eierskap.ny_fleks""")
+        print('Utvidet kobling',report,flush=True)
+        if report['rader']!=report['forventet'] or report['treff']!=report['rader']:
+            raise RuntimeError('Feil i alternative koblinger')
+        print('Mangler i standardutvalget',one("""SELECT
+            count(*) FILTER(WHERE wage IS NULL AND n_profit=posts) AS kun_lonn_mangler,
+            count(*) FILTER(WHERE wage IS NOT NULL AND n_profit<posts) AS kun_resultat_mangler,
+            count(*) FILTER(WHERE wage IS NULL AND n_profit<posts) AS begge_mangler
+            FROM eierskap.ny_personsum WHERE taxmatch IS NOT NULL"""),flush=True)
         stats=one('SELECT * FROM eierskap.ny_status')
         if stats['skatt']!=expected_links:raise RuntimeError('Avvik i koblinger')
         print('Inntjeningsdekning',one('''SELECT count(wageplus) AS begge_tall,
@@ -125,7 +140,7 @@ def build(rebuild=False):
             print('Indekserer',key,flush=True)
             c.execute(f'CREATE INDEX ON eierskap.ny_personsum ({key} DESC NULLS LAST,id)')
         c.execute('ANALYZE eierskap.ny_personsum')
-        for a,b in [('ny_verdi','selskapsverdi_2025'),('ny_personsum','person_arsdata_2025'),('ny_status','status_2025')]:
+        for a,b in [('ny_verdi','selskapsverdi_2025'),('ny_personsum','person_arsdata_2025'),('ny_status','status_2025'),('ny_fleks','fleks_2025')]:
             if exists(b):c.execute('DROP TABLE eierskap.'+b)
             c.execute(f'ALTER TABLE eierskap.{a} RENAME TO {b}')
             c.execute(f'GRANT SELECT ON eierskap.{b} TO prisanalyse_web')
@@ -183,8 +198,8 @@ def activate():
         i=html.index(first)
         end='\n};\n})();\n'
         j=html.index(end,i)+len(end)
-        if (html[i:j]!=js and hashlib.sha256(html[i:j].encode()).hexdigest() not in ('450eeeb84a100d155664cd643bb2544355ed97866e7b1c317bf5e1ade4e9a916','d6609e2e3bba817194b489c04f494285fa3bc0dc2a1396ee8a8c075c9646cf5f')
-            or mod.read_bytes()!=(ROOT/'api.py').read_bytes() and hashlib.sha256(mod.read_bytes()).hexdigest() not in ('1ce171a9ee0a409998c97369c0816151a422bfe1a11e609c10654de2d422bbb8','52a5403db74ec09fa70f0cb03f0736f0166becbec26b42bed9d46ba872d164e3')):
+        if (html[i:j]!=js and hashlib.sha256(html[i:j].encode()).hexdigest() not in ('e4273a6dfc899e692936ca051f26c346c52aa2a2a125ca6a96ed7c3ea07b44a9','450eeeb84a100d155664cd643bb2544355ed97866e7b1c317bf5e1ade4e9a916','d6609e2e3bba817194b489c04f494285fa3bc0dc2a1396ee8a8c075c9646cf5f')
+            or mod.read_bytes()!=(ROOT/'api.py').read_bytes() and hashlib.sha256(mod.read_bytes()).hexdigest() not in ('2479fd101b35d22449918ec44797fca4c1ffd132c755148b5ff2788c7b7944fe','1ce171a9ee0a409998c97369c0816151a422bfe1a11e609c10654de2d422bbb8','52a5403db74ec09fa70f0cb03f0736f0166becbec26b42bed9d46ba872d164e3')):
             raise RuntimeError('Lokale endringer i Norges eiere. Avbryter.')
         html=html[:i]+js+html[j:]
     else:

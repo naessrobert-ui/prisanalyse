@@ -54,13 +54,14 @@ start.onclick=()=>{
  <select aria-label="Minste eierandel i ett selskap" data-min>${[0,5,20,50,100].map(x=>'<option value="'+x+'">'+(x?'Minst '+x+' % i ett selskap':'Alle eierandeler')+'</option>').join('')}</select>
  <label><input type="checkbox" data-part> Vis også delsummer</label>
  <label><input type="checkbox" data-no> Landkode NO</label>
- <label><input type="checkbox" data-tax> Med skattetreff</label></div>
+ <label><input type="checkbox" data-tax> Med skattetreff</label>
+ <label>Skattekobling <select data-level><option value="0">Standard</option><option value="1">+ Sannsynlige</option><option value="2">+ Sannsynlige og mulige</option></select></label></div>
  <p>Geografi følger eierens registrerte norske postnummer. Et postnummer kan dekke flere kommuner. Uten geografisk filter vises også eiere uten kjent kommune.</p>
  <p data-message aria-live="polite"></p>
  <p data-guide hidden>Regnskap 2025 i kroner. Øverst ser du hele selskapet. <span style="color:#9bdfd2">Under ser du eierens andel av beløpene.</span> Driftsmarginen gjelder hele selskapet. Selskapene er sortert etter eierens ettårige modellverdi.</p><section></section>
  <div class="n25bar"><button data-back hidden>Tilbake til listen</button><button data-prev>Forrige</button><button data-next>Neste</button></div>
  <p>Beløp i kroner. Gult viser delsummer. Strek betyr manglende grunnlag. Rangeringen gjelder registrerte direkte aksjeposter. Den viser ikke samlet privat formue.</p>
- <details><summary>Metode, dekning og usikkerhet</summary><p>Personkandidater er gruppert på navn, fødselsår, poststed og land. Navnelike personer kan bli slått sammen. Ulike adresser kan dele én person. Skattetreff er mulige koblinger mot VG og BA ved entydig navn og fødselsår, med postnummerkontroll når tilgjengelig. Skattebeløp endrer aldri eierpostene.</p>
+ <details><summary>Metode, dekning og usikkerhet</summary><p>Personkandidater er gruppert på navn, fødselsår, poststed og land. Navnelike personer kan bli slått sammen. Ulike adresser kan dele én person. Standard bruker dagens navne- og geografikontroll. Sannsynlige treff har fullt navn og fødselsår. Mulige treff tillater også utelatte mellomnavn. For begge tilleggene avviker eller mangler geografien. Koblingene kan være feil. Skattebeløp endrer aldri eierpostene.</p>
  <p>Hvert selskap verdsettes til høyeste av null, bokført egenkapital og ti ganger årsresultatet. Alternativet bruker snittet av tre hele år 2023–2025. 2025-andeler brukes for alle år. Merverdi måles over positiv bokført egenkapital per selskap. Justert formue er et scenario fordi aksjenes skatteverdi er ukjent. Lønn er et estimat. Resultat og utbytteandel er ikke dokumentert personlig utbetaling.</p>
  <p>Aksjeantall brukes ved felles nevner, uten korreksjon for særrettigheter. Tvetydige og dupliserte poster holdes utenfor beløpene. Selskap som selv eier aksjer er markert uten å legge til datterselskapenes resultater. Regnskap fra 2025 suppleres fra siste regnskap med samme år. Første kolonne med beløp styrer rangeringen. Dekning vises for hvert mål.</p><p data-details></p></details>`;
  const get=q=>d.querySelector(q),out=get('section'),msg=get('[data-message]'),back=get('[data-back]'),next=get('[data-next]'),prev=get('[data-prev]'),bar=get('.n25bar');
@@ -82,7 +83,7 @@ start.onclick=()=>{
    get("[data-guide]").hidden=!person;
    msg.textContent="Henter data …";next.disabled=prev.disabled=true;out.replaceChildren();
    try{
-    const r=await fetch('/skatt/api/norges-eiere-2025',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({areas:!geo,county:county.value,town:town.value,page,sort:key,term:get('input').value,minimum:Number(get('[data-min]').value),partial:get('[data-part]').checked,no:get('[data-no]').checked,tax:get('[data-tax]').checked,id:person?.id,version})});
+    const r=await fetch('/skatt/api/norges-eiere-2025',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({areas:!geo,level:Number(get('[data-level]').value),county:county.value,town:town.value,page,sort:key,term:get('input').value,minimum:Number(get('[data-min]').value),partial:get('[data-part]').checked,no:get('[data-no]').checked,tax:get('[data-tax]').checked,id:person?.id,version})});
     if(!r.ok)throw Error(r.status===409?'Registeret ble oppdatert. Gå tilbake til listen.':'Kunne ikke lese registeret. Prøv igjen.');
     const a=await r.json();if(nr!==seq)return;version=a.version;const s=a.stats;
     if(!geo&&a.areas){geo=a.areas;fill(county,Object.entries(geo.counties));towns()}
@@ -97,10 +98,11 @@ start.onclick=()=>{
       out.innerHTML='<table><thead><tr><th>Eierkandidat</th><th>Største andel</th>'+keys.map(k=>'<th>'+label[k]+'</th>').join('')+
         '<th>Nettoinntekt</th><th>Est. lønn</th><th>Nettoformue</th><th>Skattetreff</th></tr></thead><tbody>'+
         a.rows.map((x,i)=>'<tr><td><button data-row="'+i+'">'+esc(x.n)+'</button><small>'+esc(x.ident)+' · '+esc(x.place)+' '+esc(x.country)+
+        (x.tier?'<br><span class="n25part">'+(x.tier===1?'Sannsynlig treff':'Mulig treff')+' · usikker geografi</span>':'')+
         (x.locations>1?' · Flere steder':'')+'</small></td><td>'+pct(x.biggest)+'</td>'+keys.map(k=>cells(x,k)).join('')+
         '<td>'+kr(x.income)+'</td><td>'+kr(x.wage)+'</td><td>'+kr(x.wealth)+'</td><td>'+esc(x.taxmatch||'–')+'</td></tr>').join('')+'</tbody></table>';
     }
-    msg.textContent=(person?person.n+' · '+person.posts+' selskaper':label[key]+' · høyest først'+(town.value?' · '+geo.towns[town.value]:county.value?' · '+geo.counties[county.value]:''))+' · Side '+(page+1)+(a.rows.length?'':' · Ingen treff');
+    msg.textContent=(person?person.n+' · '+person.posts+' selskaper'+(person.tier?' · '+person.taxmatch:''):label[key]+' · høyest først'+(town.value?' · '+geo.towns[town.value]:county.value?' · '+geo.counties[county.value]:''))+' · Side '+(page+1)+(a.rows.length?'':' · Ingen treff');
     prev.disabled=!page;next.disabled=!a.more;out.scrollTop=out.scrollLeft=0;
     out.querySelectorAll('[data-row]').forEach(b=>b.onclick=()=>{saved=page;page=0;person=a.rows[+b.dataset.row];bar.style.display='none';back.hidden=false;draw()});
    }catch(err){if(nr===seq)msg.textContent=err.message}

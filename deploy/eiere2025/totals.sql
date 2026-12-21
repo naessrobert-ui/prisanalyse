@@ -8,7 +8,7 @@ WITH sums AS (
 )
 SELECT s.*,p.n,p.ident,p.place,p.country,p.locations,
  t.income,t.wealth,t.wage,
- t.method taxmatch,t.n tax_name,
+ t.method taxmatch,t.n tax_name,0 AS tier,
  CASE WHEN s.n_gain=s.posts THEN t.wealth+s.gain END scenario,
  CASE WHEN s.n_profit=s.posts THEN t.wage+s.profit END wageplus
 FROM sums s JOIN eierskap.person_2025 p USING(id)

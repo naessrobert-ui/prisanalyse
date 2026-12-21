@@ -26,11 +26,20 @@ def postcodes(county,town):
     if not codes:abort(400)
     return codes
 
+def source25(level):
+    if type(level)!=int or level not in (0,1,2):abort(400)
+    if not level:return 'eierskap.person_arsdata_2025'
+    return f"""(SELECT * FROM eierskap.person_arsdata_2025
+         WHERE id NOT IN (SELECT id FROM eierskap.fleks_2025 WHERE tier<={level})
+         UNION ALL SELECT * FROM eierskap.fleks_2025 WHERE tier<={level}) selected25"""
+
 def register(bp):
     @bp.post('/api/norges-eiere-2025')
     def norges_eiere_2025():
         args=request.get_json()
         if not isinstance(args,dict):abort(400)
+        level=args.get('level',0)
+        source=source25(level)
         key=args.get('sort','val')
         term=args.get('term','')
         page=args.get('page',0)
@@ -47,6 +56,8 @@ def register(bp):
             c.isolation_level=psycopg.IsolationLevel.REPEATABLE_READ
             c.execute("SET LOCAL statement_timeout='12s'")
             stats=c.execute('SELECT * FROM eierskap.status_2025').fetchone()
+            if level:
+                stats['skatt']+=c.execute('SELECT count(*) extra FROM eierskap.fleks_2025 WHERE tier<=%s',(level,)).fetchone()['extra']
             if detail:
                 if args.get('version')!=str(stats['updated']):abort(409)
                 rows=c.execute("""SELECT p.title,p.org,p.share,p.classes,p.lines,p.owns_other,
@@ -80,7 +91,7 @@ def register(bp):
                 if args.get('no') is True:where.append("country='NO'")
                 if args.get('tax') is True:where.append('taxmatch IS NOT NULL')
                 cond=' AND '.join(where) or 'TRUE'
-                rows=c.execute(f"""SELECT * FROM eierskap.person_arsdata_2025 WHERE {cond}
+                rows=c.execute(f"""SELECT * FROM {source} WHERE {cond}
                 ORDER BY {key} DESC NULLS LAST,id LIMIT 51 OFFSET %s""",(*params,page*50)).fetchall()
         geo=None
         if args.get('areas') is True:

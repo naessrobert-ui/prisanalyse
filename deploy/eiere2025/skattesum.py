@@ -2,7 +2,10 @@
 from pathlib import Path
 import os,sys,subprocess as sp,tempfile,time
 
-def enrich25(rows,query,*,occupation=False):
+def enrich25(rows,query,*,occupation=False,level=0):
+    if type(level)!=int or level not in (0,1,2):
+        from flask import abort
+        abort(400)
     by_key={}
     for r in rows:
         if not occupation and str(r.get('aar',2025))!='2025':continue
@@ -19,6 +22,9 @@ def enrich25(rows,query,*,occupation=False):
     names=sorted({n for n,b in by_key})
     sql="""SELECT n,tax_name,ident,place,profit,n_profit,posts,wage,wageplus,taxmatch,income,wealth
            FROM eierskap.person_arsdata_2025 WHERE locations=1 AND (n=ANY(?::text[]) OR tax_name=ANY(?::text[]))"""
+    if level:
+        from norges_eiere_2025 import source25
+        sql=sql.replace('SELECT n,tax_name','SELECT tier,n,tax_name').replace('eierskap.person_arsdata_2025',source25(level))
     matches={}
     try:
         found=query(sql,(names,names))
@@ -41,12 +47,13 @@ def enrich25(rows,query,*,occupation=False):
         if not owner:continue
         for r in group:
             if not occupation and not owner['taxmatch']:continue
-            if r.get('postnummer') and str(r['postnummer']).zfill(4)!=owner['place'][:4]:continue
+            if not owner.get('tier') and r.get('postnummer') and str(r['postnummer']).zfill(4)!=owner['place'][:4]:continue
             if str(r.get('aar',2025))=='2025' and any(
                 r.get(a) is not None and owner[b] is not None and r[a]!=owner[b]
                 for a,b in [('inntekt','income'),('formue','wealth'),('personinntekt_est','wage')]):
                 if occupation:r['coverage']='Avvik mot skattetall'
                 continue
+            if owner.get('tier'):r['nivaa25']=owner['tier']
             if (owner['taxmatch'] or '').startswith('Mulig treff'):
                 r['mulig25']=True
             if owner['n_profit']==owner['posts']:r['andel25']=owner['profit']
@@ -127,6 +134,34 @@ def mark_links(html):
     return Number(year)===2025?'<td>'+kr(r.sum25)+'</td><td>'+kr(r.andel25)+(r.andel25==null?'':mark)+'</td>':'';""")
     return html
 
+def levels(py,html):
+    if 'data-yrkenivaa' in html and 'level=q.get(' in py:return py,html
+    py=once(py,'enrich25(rows,_sporring,occupation=True)',"enrich25(rows,_sporring,occupation=True,level=q.get('level',0))")
+    for arg in ('[r for group in lister.values() for r in group]+svar.get("utvidet",[])','rader','vg_rader+ba_rader'):
+        py=once(py,'enrich25('+arg+',_sporring)',"enrich25("+arg+",_sporring,level=request.args.get('nivaa25',0,type=int))")
+    opts='<option value="0">Standard</option><option value="1">+ Sannsynlige</option><option value="2">+ Sannsynlige og mulige</option>'
+    html=once(html,'<button data-mode="sum25">','<label>Skattekobling <select data-yrkenivaa>'+opts+'</select></label><button data-mode="sum25">')
+    html=once(html,'      only.nextSibling.textContent=',"""      extra.querySelector('[data-yrkenivaa]').parentElement.style.display=mode==='sum25'?'inline':'none';
+      only.nextSibling.textContent=""")
+    html=once(html,'    only.onchange=()=>{page=0;draw();};',"""    only.onchange=()=>{page=0;draw();};
+    extra.querySelector('[data-yrkenivaa]').onchange=only.onchange;""")
+    html=once(html,'mode,only:only.checked',"mode,level:Number(extra.querySelector('[data-yrkenivaa]').value),only:only.checked")
+    html=once(html,'    const mark=r.mulig25?',"""    const mark=r.nivaa25?'<small> ('+(r.nivaa25===1?'sannsynlig':'mulig')+', geografi avviker eller mangler)</small>':r.mulig25?""")
+    html=once(html,'  function sumHode25(year) {',"""  const valg25=document.createElement('label');
+  valg25.innerHTML='Skattekobling <select>"""+opts+"""</select>';
+  document.getElementById('sok').parentElement.before(valg25);
+  const nivaa25=valg25.querySelector('select');
+  nivaa25.onchange=()=>{if(listeKode && S.listeModus==='aar')hentListe(listeKode)};
+  function sumHode25(year) {""")
+    html=once(html,'        const j = await hentJson(url);',"""        const valgtNivaa=nivaa25.value;
+        const j = await hentJson(url+'&nivaa25='+valgtNivaa);
+        if(valgtNivaa!==nivaa25.value)return;""")
+    html=once(html,'hentJson("/skatt/api/person?navn_sok="','hentJson("/skatt/api/person?nivaa25="+nivaa25.value+"&navn_sok="')
+    html=once(html,'          await visPerson(row.navn,row.fodselsaar);',"""          const savedLevel=nivaa25.value;
+          if(mode==='sum25')nivaa25.value=extra.querySelector('[data-yrkenivaa]').value;
+          try{await visPerson(row.navn,row.fodselsaar)}finally{nivaa25.value=savedLevel}""")
+    return py,html
+
 def install():
     from jinja2 import Environment
     from job import put,ctl,WEB,STATE
@@ -136,13 +171,13 @@ def install():
     module=site/'skattesum.py'
     old={p:p.read_bytes() if p.exists() else None for p in (route,tpl,module)}
     py,html=patch(old[route].decode(),old[tpl].decode())
-    html=mark_links(html)
+    py,html=levels(py,mark_links(html))
     Environment().parse(html)
     compile(py,str(route),'exec')
     files={module:Path(__file__).read_bytes(),route:py.encode(),tpl:html.encode()}
     import hashlib
     if (old[module] is not None and old[module]!=files[module] and
-            hashlib.sha256(old[module]).hexdigest()!='82f12440c510ff76978fc52c38f21d5a533b707e0f332f752176e66a73938aa6'):
+            hashlib.sha256(old[module]).hexdigest() not in ('ae84698c90da4eab767182ab9f582f96d8ac737bcc6d75ba4782c4d5043f9516','82f12440c510ff76978fc52c38f21d5a533b707e0f332f752176e66a73938aa6')):
         raise RuntimeError('Lokal skattesum.py har andre endringer')
     if files==old:return print('Allerede installert')
     def denied():
