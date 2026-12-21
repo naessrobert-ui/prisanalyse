@@ -70,14 +70,16 @@ ALTER TABLE eierskap.ny_verdi ADD PRIMARY KEY(org);
 ANALYZE eierskap.ny_verdi;
 CREATE TEMP TABLE taxmatch ON COMMIT DROP AS
 WITH combined AS (
- SELECT navn_sok n,fodselsaar::text ident,inntekt income,formue wealth,skatt tax,personinntekt_est wage,NULL::text post
+ SELECT navn_sok n,fodselsaar::text ident,inntekt income,formue wealth,skatt tax,personinntekt_est wage,NULL::text post,lpad(nullif(trim(kommune::text),''),4,'0') municipality
  FROM skatt.skatt_vg WHERE aar=2025
  UNION ALL
- SELECT navn_sok,fodselsaar::text,inntekt,formue,skatt,personinntekt_est,lpad(postnummer::text,4,'0')
+ SELECT navn_sok,fodselsaar::text,inntekt,formue,skatt,personinntekt_est,lpad(postnummer::text,4,'0'),NULL::text
  FROM skatt.skatt_ba WHERE aar=2025
 )
-SELECT n,ident,max(income) income,max(wealth) wealth,max(wage) wage,max(post) post FROM combined
-GROUP BY n,ident HAVING count(distinct (income,wealth,tax))=1 AND count(distinct post)<=1 AND count(distinct wage)<=1;
+SELECT n,ident,max(income) income,max(wealth) wealth,max(wage) wage,max(post) post,
+ max(municipality) municipality,count(distinct municipality)<=1 valid_geo,
+ (count(distinct (income,wealth,tax))=1 AND count(distinct post)<=1 AND count(distinct wage)<=1) valid_old
+ FROM combined GROUP BY n,ident;
 ANALYZE taxmatch;
 CREATE TABLE eierskap.ny_avvik AS
 WITH quality AS (

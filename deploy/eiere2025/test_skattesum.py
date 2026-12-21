@@ -7,11 +7,15 @@ def test_sum():
     def result(changes=None,values=None,multi=False,occupation=True):
         person={**base,**(changes or {})}
         def query(sql,args):
-            assert args==(['test eier'],)
+            assert args==(['test eier'],['test eier'])
             return [{**owner,**(values or {})}]*(2 if multi else 1)
         enrich25([person],query,occupation=occupation)
         return person.get('sum25')
     assert result()==600
+    alias=dict(n='test annen eier',tax_name='test eier',taxmatch='Mulig treff: fornavn, etternavn, år og kommune')
+    assert result(values=alias,occupation=False)==600
+    assert result(values=alias)==600
+    assert result(values=dict(taxmatch=None),occupation=False) is None
     for values in [dict(avvik=True),dict(fodselsaar=None),dict(postnummer='0123'),dict(inntekt=400)]:
         assert result(values) is None
     for values in [dict(n_profit=1),dict(taxmatch=None),dict(wage=None),dict(profit=None)]:

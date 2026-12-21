@@ -34,7 +34,15 @@ sql+=(ROOT/'totals.sql').read_text().replace('METRICS',metrics())
 sql=re.sub(r'(?m)^(?:CREATE (?:UNIQUE )?INDEX|ALTER TABLE|ANALYZE).*?$','',sql)
 sql=sql.replace(' ON COMMIT DROP','').replace(' ~ ',' REGEXP ').replace('::numeric','*1.0').replace('now()','CURRENT_TIMESTAMP')
 sql=sql.replace("bool_or(","max(")
-db.executescript(sql)
+from kobling import match
+before,after=sql.split("CREATE TABLE eierskap.ny_personsum AS")
+db.executescript(before)
+taxes=[dict(t,valid_old=True,valid_geo=True,municipality=None) for t in db.execute('select * from taxmatch')]
+links,_=match(taxes,db.execute("SELECT * FROM eierskap.person_2025"),{})
+db.execute("CREATE TABLE links25(id,n,ident,method)")
+db.executemany("INSERT INTO links25 VALUES(?,?,?,?)",links)
+db.execute("CREATE TABLE taxlinks AS SELECT l.id,l.method,t.n,t.income,t.wealth,t.wage FROM links25 l JOIN taxmatch t USING(n,ident)")
+db.executescript("CREATE TABLE eierskap.ny_personsum AS"+after)
 r={x['n']:dict(x) for x in db.execute('select * from eierskap.ny_personsum')}
 assert r['a']['val']==5000000 and r['a']['val3']==1000000 and r['a']['profit']==500000
 assert r['a']['equity']==1000000 and r['a']['scenario']==7000000 and r['a']['wageplus']==1200000

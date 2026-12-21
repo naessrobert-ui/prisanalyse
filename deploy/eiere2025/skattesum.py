@@ -17,29 +17,38 @@ def enrich25(rows,query,*,occupation=False):
         if n and len(b)==4 and b.isdigit():by_key.setdefault((n,b),[]).append(r)
     if not by_key:return
     names=sorted({n for n,b in by_key})
-    sql="""SELECT n,ident,place,profit,n_profit,posts,wage,wageplus,taxmatch,income,wealth
-           FROM eierskap.person_arsdata_2025 WHERE locations=1 AND n=ANY(?::text[])"""
+    sql="""SELECT n,tax_name,ident,place,profit,n_profit,posts,wage,wageplus,taxmatch,income,wealth
+           FROM eierskap.person_arsdata_2025 WHERE locations=1 AND (n=ANY(?::text[]) OR tax_name=ANY(?::text[]))"""
     matches={}
     try:
-        found=query(sql,(names,))
+        found=query(sql,(names,names))
     except Exception:
         if occupation:raise
         import logging
         logging.getLogger(__name__).warning('Eiertall 2025 utilgjengelige')
         return
     for row in found or []:
-        key=row['n'],row['ident']
+        tax_name=row.get('tax_name')
+        owner_name=row['n']
+        # Bruk skattenavnet på skattelistene. Unngå dobbeltføring i samme yrkesliste.
+        if tax_name and (not occupation or (tax_name,row['ident']) in by_key):
+            key=tax_name,row['ident']
+        else:
+            key=owner_name,row['ident']
         matches[key]=None if key in matches else row
     for key,group in by_key.items():
         owner=matches.get(key)
         if not owner:continue
         for r in group:
+            if not occupation and not owner['taxmatch']:continue
             if r.get('postnummer') and str(r['postnummer']).zfill(4)!=owner['place'][:4]:continue
             if str(r.get('aar',2025))=='2025' and any(
                 r.get(a) is not None and owner[b] is not None and r[a]!=owner[b]
                 for a,b in [('inntekt','income'),('formue','wealth'),('personinntekt_est','wage')]):
                 if occupation:r['coverage']='Avvik mot skattetall'
                 continue
+            if (owner['taxmatch'] or '').startswith('Mulig treff'):
+                r['mulig25']=True
             if owner['n_profit']==owner['posts']:r['andel25']=owner['profit']
             if owner['taxmatch']:
                 r['lonn25']=owner['wage']
@@ -111,6 +120,13 @@ def patch(py,html):
     html=once(html,"nf1.format(x.r.effektiv_skatt) + \" %\" : \"–\") + '</td></tr>'","nf1.format(x.r.effektiv_skatt) + \" %\" : \"–\") + '</td>' + sumRad25(x.r,perAar[2025]?2025:0) + '</tr>'")
     return py,html
 
+def mark_links(html):
+    if 'function sumRad25' in html and 'r.mulig25' not in html:
+        html=once(html,"return Number(year)===2025?'<td>'+kr(r.sum25)+'</td><td>'+kr(r.andel25)+'</td>':'';",
+            """const mark=r.mulig25?'<small title="Mulig treff basert på første fornavn, etternavn, fødselsår og geografi"> (mulig treff)</small>':'';
+    return Number(year)===2025?'<td>'+kr(r.sum25)+'</td><td>'+kr(r.andel25)+(r.andel25==null?'':mark)+'</td>':'';""")
+    return html
+
 def install():
     from jinja2 import Environment
     from job import put,ctl,WEB,STATE
@@ -120,10 +136,13 @@ def install():
     module=site/'skattesum.py'
     old={p:p.read_bytes() if p.exists() else None for p in (route,tpl,module)}
     py,html=patch(old[route].decode(),old[tpl].decode())
+    html=mark_links(html)
     Environment().parse(html)
     compile(py,str(route),'exec')
     files={module:Path(__file__).read_bytes(),route:py.encode(),tpl:html.encode()}
-    if old[module] is not None and old[module]!=files[module]:
+    import hashlib
+    if (old[module] is not None and old[module]!=files[module] and
+            hashlib.sha256(old[module]).hexdigest()!='82f12440c510ff76978fc52c38f21d5a533b707e0f332f752176e66a73938aa6'):
         raise RuntimeError('Lokal skattesum.py har andre endringer')
     if files==old:return print('Allerede installert')
     def denied():

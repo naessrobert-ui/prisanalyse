@@ -8,12 +8,12 @@ WITH sums AS (
 )
 SELECT s.*,p.n,p.ident,p.place,p.country,p.locations,
  t.income,t.wealth,t.wage,
- CASE WHEN t.n IS NULL THEN NULL WHEN t.post IS NOT NULL THEN 'Navn, år og postnummer' ELSE 'Navn og år' END taxmatch,
+ t.method taxmatch,t.n tax_name,
  CASE WHEN s.n_gain=s.posts THEN t.wealth+s.gain END scenario,
  CASE WHEN s.n_profit=s.posts THEN t.wage+s.profit END wageplus
 FROM sums s JOIN eierskap.person_2025 p USING(id)
-LEFT JOIN taxmatch t ON t.n=p.n AND t.ident=p.ident AND p.locations=1
- AND (t.post IS NULL OR substring(p.place,1,4)=t.post);
+LEFT JOIN taxlinks t ON t.id=p.id;
+CREATE INDEX ON eierskap.ny_personsum(tax_name text_pattern_ops);
 ALTER TABLE eierskap.ny_personsum ADD PRIMARY KEY(id);
 CREATE INDEX ON eierskap.ny_personsum(n text_pattern_ops);
 CREATE TABLE eierskap.ny_status AS

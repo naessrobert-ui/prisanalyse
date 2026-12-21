@@ -94,6 +94,8 @@ def build(rebuild=False):
         print('Rader i aksjonærregisteret',k['nrows'],flush=True)
         print('Beregner selskapsverdier og kobler skatt',flush=True)
         script('financial.sql')
+        from kobling import build_links
+        expected_links=build_links(c)
         quality=one('''SELECT count(*) FILTER(WHERE wrong_year) AS periodemiks,
             count(*) FILTER(WHERE scale_balance OR scale_source OR large_jump) AS sjekk_skala,
             count(*) FILTER(WHERE enhetsjustert) AS justerte FROM eierskap.ny_avvik''')
@@ -105,6 +107,10 @@ def build(rebuild=False):
         script('totals.sql')
         c.execute('SET LOCAL enable_nestloop=on')
         stats=one('SELECT * FROM eierskap.ny_status')
+        if stats['skatt']!=expected_links:raise RuntimeError('Avvik i koblinger')
+        print('Inntjeningsdekning',one('''SELECT count(wageplus) AS begge_tall,
+            count(wageplus) FILTER(WHERE taxmatch LIKE 'Mulig treff%') AS nye_med_begge
+            FROM eierskap.ny_personsum'''),flush=True)
         print('Kontroll',json.dumps(stats,default=str),flush=True)
         if min(stats[x] for x in ['persons','companies','complete','earnings','majority'])<1:raise RuntimeError('Ufullstendig grunnlag')
         if prev and any(5*stats[x] < 4*prev[x] for x in ['persons','complete','earnings','companies']):
