@@ -1,4 +1,4 @@
-"""NewsWeb dashboard fed by SANITIZED GitHub Actions JSON, never legacy demo data."""
+"""NewsWeb headlines on Pi, with the last published snapshot as startup fallback."""
 from __future__ import annotations
 
 import json
@@ -91,7 +91,14 @@ def expect_fresh_report(seconds: float = 900) -> None:
         _cache["fresh_until"]=time.monotonic()+seconds
 
 def read_report() -> tuple[dict, bool]:
-    """Fetch at most every 30 s (API) / 120 s (raw) per worker; keep last good report if GitHub is briefly down."""
+    from scripts.trigg_newsweb_monitor import state_dir
+    try:
+        local = json.loads((state_dir() / "latest.json").read_bytes())
+        if local.get("local_headlines") and isinstance(local.get("items"), list):
+            return local, False
+    except (OSError, ValueError):
+        pass
+    # Startup fallback until the first local poll succeeds.
     token=os.getenv("NEWSWEB_GITHUB_TOKEN","").strip()
     now = time.monotonic()
     with _cache_lock:
@@ -128,8 +135,7 @@ def read_report() -> tuple[dict, bool]:
                 result["error"]="Viser sist tilgjengelige rapport. Klarte ikke å hente ferske data."
         if result is None:
             result=_empty_report(
-                "GitHub-jobben er aktiv, men den første publiserte rapporten er ennå ikke tilgjengelig. "
-                "Se GitHub Actions for kjørestatus.")
+                "Venter på første vellykkede henting fra NewsWeb.")
     with _cache_lock:
         # Do not replace last valid cache with an error/empty response.
         if result.get("mode")=="live":
@@ -282,54 +288,22 @@ def _private_consensus_headline(item:dict)->None:
                   "børsmeldingen. Valuta og definisjoner må verifiseres.").strip()
     item["consensus_headline"]=True
 
-_dispatch_lock=threading.Lock()
-_last_dispatch=[0.0]
 
 @newsweb_bp.post("/kjor-na/")
 def run_now():
-    """Explicit, authenticated, CSRF-protected GitHub workflow dispatch."""
+    """Authenticated local refresh, no AI."""
     if not _can_view_consensus():
         abort(403)
     expected=session.get("newsweb_refresh_csrf")
     supplied=request.form.get("csrf","")
     if not expected or not secrets.compare_digest(str(expected),str(supplied)):
         abort(400)
-    token=os.getenv("NEWSWEB_GITHUB_TOKEN","").strip()
-    if not token:
-        return redirect(url_for("newsweb.dashboard",run_status="not_configured"))
-    with _dispatch_lock:
-        now=time.monotonic()
-        if _last_dispatch[0] and now-_last_dispatch[0]<600:
-            return redirect(url_for("newsweb.dashboard",run_status="cooldown"))
-        _last_dispatch[0]=now
-    url=("https://api.github.com/repos/naessrobert-ui/prisanalyse/"
-         "actions/workflows/newsweb-monitor.yml/dispatches")
-    payload=json.dumps({"ref":"main","inputs":{
-        "mode":"newsweb","dry_run":"true","history_backfill":"true"}}).encode()
+    from scripts.trigg_newsweb_monitor import refresh
     try:
-        req=Request(url,data=payload,method="POST",headers={
-            "Authorization":"Bearer "+token,
-            "Accept":"application/vnd.github+json",
-            "X-GitHub-Api-Version":"2022-11-28",
-            "Content-Type":"application/json",
-            "User-Agent":"Prisanalyse-NewsWeb/1.0"})
-        # GitHub concurrency serializes runs; avoid queuing another expensive analysis.
-        active_request=Request(url.rsplit("/dispatches",1)[0]+"/runs?per_page=20",
-                               headers=dict(req.headers))
-        with urlopen(active_request,timeout=12) as response:
-            runs=json.loads(response.read()).get("workflow_runs",[])
-        if any(run.get("status") in {"queued","in_progress","waiting","pending","requested"}
-               for run in runs):
-            return redirect(url_for("newsweb.dashboard",run_status="running"))
-        with urlopen(req,timeout=12) as response:
-            if response.status!=204:
-                raise ValueError("Unexpected workflow dispatch status")
+        status = refresh(manual=True)
     except Exception:
-        with _dispatch_lock:
-            _last_dispatch[0]=0.0
-        return redirect(url_for("newsweb.dashboard",run_status="failed"))
-    expect_fresh_report()
-    return redirect(url_for("newsweb.dashboard",run_status="queued"))
+        status = "failed"
+    return redirect(url_for("newsweb.dashboard",run_status=status))
 
 _TRADES_CACHE_SECONDS = 1800
 _trades_lock = threading.Lock()
@@ -639,7 +613,7 @@ def dashboard():
     if _can_view_consensus() and not session.get("newsweb_refresh_csrf"):
         session["newsweb_refresh_csrf"]=secrets.token_urlsafe(32)
     run_status=request.args.get("run_status","")
-    if run_status not in ("queued","cooldown","failed","not_configured"):
+    if run_status not in ("updated","cooldown","failed","running"):
         run_status=""
     profiles,profile_error=_profiles_safe() if _can_view_consensus() else ({"profiles":{}},"")
     import newsweb_profiles as np_
