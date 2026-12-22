@@ -18,6 +18,13 @@ Aksjeverdi for et selskap:
 * Bokført EK er gulv. Det overvurderer selskaper som taper penger, men gir en
   forsiktig rangering.
 
+Konservariant (bruk_konsern=True): har et selskap konsernregnskap, verdsettes
+det på konserntallene, og gjennomlyset stopper der, fordi datterselskapene
+allerede er med. Medeieres andel av datterselskaper eid over 50 % og under
+100 % trekkes fra (minoritet), og tilknyttede selskaper (eid 50 % eller
+mindre, ikke konsolidert) legges til med eierandel. Bare direkte eide
+selskaper i det norske aksjonærregisteret er med i disse justeringene.
+
 Modulen har ingen databasekall og kan testes alene.
 """
 from __future__ import annotations
@@ -150,6 +157,8 @@ class Verdsetter:
     eide: dict[str, list[tuple[str, float]]] = field(default_factory=dict)
     naering: dict[str, str] = field(default_factory=dict)
     aar: int = 2025
+    konsern: dict[str, dict[int, Regnskap]] = field(default_factory=dict)
+    bruk_konsern: bool = False
     _cache: dict = field(default_factory=dict, repr=False)
 
     def verdi(self, org: str) -> Verdi | None:
@@ -160,6 +169,12 @@ class Verdsetter:
             return self._cache[org]
         if org in sti or len(sti) >= MAKS_DYBDE:
             return None
+        konsern = (self.konsern.get(org) or {}) if self.bruk_konsern else {}
+        rk = konsern.get(self.aar)
+        if rk is not None and rk.egenkapital is not None:
+            res = self._beregn_konsern(org, rk, konsern, sti + (org,))
+            self._cache[org] = res
+            return res
         historikk = self.regnskap.get(org) or {}
         r = historikk.get(self.aar)
         if r is None or r.egenkapital is None:
@@ -197,6 +212,36 @@ class Verdsetter:
         metode = "gjennomlys" if eide > max(driftsverdi, 0) else "drift"
         return Verdi(verdi=modell, ek=ek, metode=metode, driftsverdi=driftsverdi,
                      netto_gjeld=ng, eide=eide, eide_mangler=mangler)
+
+
+    def _beregn_konsern(self, org, rk, historikk, sti) -> Verdi:
+        m = multippel(self.naering.get(org))
+        min_verdi = min_ek = tilknyttet = 0.0
+        mangler = 0
+        for eid_org, andel in self.eide.get(org, ()):
+            if andel >= 1 or (andel <= 0.5 and m is None):
+                continue
+            v = self._verdi(eid_org, sti)
+            if v is None:
+                mangler += 1
+            elif andel > 0.5:
+                min_verdi += (1 - andel) * v.verdi
+                min_ek += (1 - andel) * v.ek
+            else:
+                tilknyttet += andel * v.verdi
+        ek = max(0.0, rk.egenkapital - min_ek)
+        if m is None:
+            return Verdi(verdi=ek, ek=ek, metode="konsern", eide_mangler=mangler)
+        ebit = normalisert_driftsresultat(historikk, self.aar)
+        ng = rk.netto_gjeld
+        driftsverdi = max(0.0, m * ebit) if ebit is not None else None
+        if driftsverdi is None or ng is None:
+            modell = None
+        else:
+            modell = driftsverdi - ng - min_verdi + tilknyttet
+        verdi = ek if modell is None or modell <= ek else modell
+        return Verdi(verdi=verdi, ek=ek, metode="konsern", driftsverdi=driftsverdi,
+                     netto_gjeld=ng, eide=tilknyttet - min_verdi, eide_mangler=mangler)
 
 
 def eierandel(poster: list[tuple]) -> float | None:

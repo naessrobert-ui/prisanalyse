@@ -163,6 +163,8 @@ def test_eiertall_build_med_gjennomlys(tmp_path, monkeypatch):
     ola = rows["Ola Uten"]
     assert ola[1] == round(0.1 * 7e6) and ola[5] is None and ola[3] == "1/2 resultat · 1/2 verdi · 1/2 tre år"
     assert c.execute("select metode from selskap where org='111111111'").fetchone()[0] == "gjennomlys"
+    assert c.execute("select konsern_metode from selskap where org='111111111'").fetchone()[0] == "gjennomlys"
+    assert c.execute("select value_k from resultat where name='Kari Holding'").fetchone()[0] == kari[1]
 
 
 def test_yrkeaar_bruker_modellverdi():
@@ -172,3 +174,23 @@ def test_yrkeaar_bruker_modellverdi():
     out = yrkeaar.compute(posts, data, {"111111111": (84e6, 1e6)})
     assert out["value"] == round(0.5 * 84e6 + 0.1 * 2e6)          # modell + EK for 2024-posten
     assert out["gain"] == round(0.5 * (84e6 - 0.8e6) + 0.1 * 0.2 * 2e6)
+
+
+def test_konsern_stopper_gjennomlys_og_trekker_minoritet():
+    # Mor eier 60 % av D. Konsernet: EBIT 25 mill (inkl. 100 % av D), netto gjeld 10 mill.
+    regnskap = {"M": {2025: R(ebit=0, ek=2e6)}, "D": {2025: R(ebit=20e6, ek=15e6)}}
+    konsern = {"M": {2025: R(ebit=25e6, ek=30e6, lg=10e6)}}
+    eide = {"M": [("D", 0.6)]}
+    vanlig = Verdsetter(regnskap, eide=eide, konsern=konsern).verdi("M")
+    k = Verdsetter(regnskap, eide=eide, konsern=konsern, bruk_konsern=True).verdi("M")
+    assert vanlig.verdi == pytest.approx(0.6 * 140e6)                 # konsern brukes ikke
+    assert k.metode == "konsern"
+    assert k.verdi == pytest.approx(7 * 25e6 - 10e6 - 0.4 * 140e6)   # minoritet trukket fra
+
+
+def test_konsern_legger_til_tilknyttet_og_faller_tilbake():
+    regnskap = {"T": {2025: R(ebit=10e6, ek=5e6)}, "U": {2025: R(ebit=1e6, ek=1e6)}}
+    konsern = {"M": {2025: R(ebit=5e6, ek=10e6)}}
+    vs = Verdsetter(regnskap, eide={"M": [("T", 0.3)]}, konsern=konsern, bruk_konsern=True)
+    assert vs.verdi("M").verdi == pytest.approx(35e6 + 0.3 * 70e6)
+    assert vs.verdi("U").metode == "drift"                          # uten konsern: som før
