@@ -1124,6 +1124,16 @@
 
   // ---------------------------------------------------------------- personer
   function normNavn(s) { return String(s || "").toLocaleLowerCase("nb-NO").split(/\s+/).filter(Boolean).join(" "); }
+async function eierModell(d){
+  try{
+    const orgs=[...new Set((d.years||[]).flatMap(a=>(a.companies||[]).map(c=>c.org)).filter(o=>/^[0-9]{9}$/.test(o||"")))].slice(0,500);
+    if(!orgs.length)return;
+    const r=await fetch("/skatt/api/eierverdi",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({orgs})});
+    if(!r.ok)return;
+    const m=await r.json();
+    for(const a of d.years||[])for(const c of a.companies||[])if(m.selskap[c.org]&&a.year===m.aar)c.modell=m.selskap[c.org];
+  }catch{}
+}
 function personPanel(m,p){
   const nav=document.createElement("div"), pane=document.createElement("section");
   nav.style.cssText="display:flex;gap:5px;flex-wrap:wrap;margin:16px 0";
@@ -1187,15 +1197,19 @@ function personPanel(m,p){
       html+='<h3>Skattemessig nettoformue · '+money(a.tax?.formue)+' kr</h3>';
       const verdier=list.map(c=>{
         const r=c.account||{};
-        if(!(c.share>0 && c.share<=1) || !Number.isFinite(r.equity) || !Number.isFinite(r.profit)
-            || (r.y!=null && Number(r.y)!==a.year))return null;
-        const verdi=c.share*Math.max(0,r.equity,10*r.profit);
-        return {verdi,tillegg:verdi-c.share*Math.max(0,r.equity)};
+        if(!(c.share>0 && c.share<=1))return null;
+        if(c.modell&&Number.isFinite(c.modell.verdi)){
+          const verdi=c.share*c.modell.verdi;
+          return {verdi,tillegg:verdi-0.8*c.share*Math.max(0,c.modell.ek||0)};
+        }
+        if(!Number.isFinite(r.equity) || (r.y!=null && Number(r.y)!==a.year))return null;
+        const verdi=c.share*Math.max(0,r.equity);
+        return {verdi,tillegg:verdi-0.8*c.share*Math.max(0,r.equity)};
       });
       const dekning=verdier.filter(Boolean);
       const sumVerdi=dekning.reduce((v,x)=>v+x.verdi,0);
       const merverdi=dekning.reduce((v,x)=>v+x.tillegg,0);
-      html+=table(["Selskap","Eierandel","Aksjeverdi","Merverdi over EK"],
+      html+=table(["Selskap","Eierandel","Aksjeverdi","Merverdi over skatteverdi"],
         list.map((c,i)=>[label(c),pct(c.share),money(verdier[i]?.verdi),money(verdier[i]?.tillegg)]));
       if(dekning.length===list.length){
         html+='<h3>Valgte aksjeposter · '+money(sumVerdi)+' kr</h3>';
@@ -1203,7 +1217,7 @@ function personPanel(m,p){
           html+='<h3 style="color:#96d6fb">Formue + merverdi · '+money(a.tax.formue+merverdi)+' kr</h3>';
         }else html+=note("Ingen positiv skatteformue å beregne scenario fra.");
       }else html+=note("Grunnlag for "+dekning.length+" av "+list.length+" valgte selskaper. Samlet scenario krever eierandel, egenkapital og årsresultat for alle i "+a.year+".");
-      html+=note("Modell for valgte poster i "+a.year+" · Eierandel × høyeste av 0, bokført egenkapital og 10 × årsresultat. Kun merverdi over positiv bokført egenkapital legges til. Faktisk skatteverdi er ukjent. Endringer her påvirker ikke den nattlige rangeringen.");
+      html+=note("Modell for valgte poster i "+a.year+" · Verdimodell: høyeste av bokført egenkapital og 7 × snittlig driftsresultat − netto gjeld + eide selskaper. Uten modellverdi brukes bokført egenkapital. Merverdi er verdien minus 80 % av andel bokført egenkapital. Faktisk skatteverdi er ukjent. Endringer her påvirker ikke den nattlige rangeringen.");
       html+='<details><summary style="cursor:pointer">Alternativ beregning med egne verdier</summary>';
       html+=table(["Selskap","Eierandel","Andel bokført EK","Anslått verdi av posten (kr)","Inkludert i skatteformuen (kr)"],list.map(c=>[label(c),pct(c.share),money(c.share!=null&&c.account.equity!=null?c.share*c.account.equity:null),...["Markedsverdi","Skatteverdi"].map(k=>'<input type="number" min="0" step="any" aria-label="'+k+' '+esc(c.title)+'" placeholder="Beløp" style="width:120px">')]));
       html+='<h3><output></output></h3>'+note("Legg inn verdien av din valgte eierpost i begge kolonner. Scenarioet erstatter postens skatteverdi med markedsverdien. Bokført egenkapital brukes ikke som skatteverdi. Privat gjeld, bolig og øvrige verdier justeres ikke. Tallene lagres ikke.")+"</details>";
@@ -1228,7 +1242,7 @@ function personPanel(m,p){
       try{
         const r=await fetch(p.owner?"/skatt/api/aksjonaersok":"/skatt/api/personanalyse",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(p.owner||{name:p.navn,birth:p.fodselsaar})});
         if(!r.ok)throw Error();
-        data=await r.json();show();
+        data=await r.json();await eierModell(data);show();
       }catch{pane.textContent="Kunne ikke hente data. Prøv igjen.";}
       finally{loading=false;}
     };nav.append(b);
@@ -1361,7 +1375,7 @@ function personPanel(m,p){
     noYearLabel.innerHTML='<input type="checkbox" data-utenaar25> Ta med treff uten fødselsår';
     only.parentElement.after(noYearLabel);
     const noYear=noYearLabel.querySelector('input');
-    const heads={sum25:[["sum25","Lønn + resultat 2025"],["lonn25","Est. lønn 2025"],["andel25","Resultatandel 2025"]],skatt:[["inntekt","Inntekt"],["formue","Formue"],["skatt","Skatt"]],resultat:[["inntekt","Inntekt"],["profit","Resultatandel"],["combined","Scenario, inntekt + resultat"],["avg3","Snitt resultat 2023–25"],["sales","Omsetningsandel"],["ebit","Driftsresultatandel"]],verdi:[["formue","Skatteformue"],["value","Aksjeverdi"],["scenario","Formue + merverdi"],["gain","Merverdi"],["value3","Aksjeverdi med snitt"],["gain3","Merverdi med snitt"],["scenario3","Formue + merverdi med snitt"]]};
+    const heads={sum25:[["sum25","Lønn + resultat 2025"],["lonn25","Est. lønn 2025"],["andel25","Resultatandel 2025"]],skatt:[["inntekt","Inntekt"],["formue","Formue"],["skatt","Skatt"]],resultat:[["inntekt","Inntekt"],["profit","Resultatandel"],["combined","Scenario, inntekt + resultat"],["avg3","Snitt resultat 2023–25"],["sales","Omsetningsandel"],["ebit","Driftsresultatandel"]],verdi:[["formue","Skatteformue"],["value","Aksjeverdi (modell)"],["scenario","Formue + merverdi"],["gain","Merverdi"],["value3","Gammel verdi (10 × snitt)"],["gain3","Gammel merverdi"],["scenario3","Formue + gammel merverdi"]]};
     let mode="skatt";
     function view(){
       extra.querySelector('[data-yrkenivaa]').parentElement.style.display=mode==='sum25'?'inline':'none';
@@ -1386,8 +1400,8 @@ function personPanel(m,p){
       if(mode==="skatt")return "";
       if(mode==="sum25")return (noYear.checked?'<p class="note">Uten fødselsår i kilden (2025) krever standardvalget navn og samsvarende skattebeløp. Sannsynlige inkluderer fullt navn og kommune. Mulige inkluderer unikt fullt navn. Slå av «Bare med begge tall» for å se resultatandel alene.</p>':'')+'<p class="note"><strong>'+j.counts.sum25+' av '+j.before+' med begge tall</strong>. Yrkeslisten gjelder '+year+'. Alle beløp her gjelder 2025. Estimert lønn pluss eierens andel av årsresultatet i direkte eide selskaper. Dette er beregnet inntjening, ikke utbetalt lønn. Strek betyr at grunnlaget mangler. Navnelikhet kan gi feil treff.</p>';
       const metric=mode==="resultat"?"profit":"value";
-      const help=mode==="resultat"?"Nettoinntekt pluss andel av årsresultat etter selskapsskatt er et scenario. Dette er ikke lønn. Utbytte kan telles dobbelt. Resultatet kan inkludere engangsgevinster.":"Aksjeverdi per post er eierandel × høyeste av 0, bokført egenkapital og 10 × årsresultat. Til skatteformuen legger vi bare merverdien over positiv bokført egenkapital. Skatteverdien av aksjene er ukjent, så totalen er et scenario.";
-      return '<p class="note"><strong>Skatt '+year+' · Direkte eierskap 2025 · Regnskap 2025, ellers 2024</strong><br>År under navnet viser regnskapsår med antall selskaper i parentes. Mulige navnetreff. Summene kan blande år.<br>'+j.counts[metric]+' av '+j.before+' med beregningsgrunnlag'+(j.stamp?' · Oppdatert '+esc(j.stamp):'')+'</p><details class="note"><summary>Hvordan leser jeg eiertallene?</summary>'+help+' Alle selskapstall er vektet med direkte eierandel ved utgangen av 2025. Strek betyr at ett eller flere tall mangler, eller at vi mangler et entydig treff. Snitt krever årsresultat i 2023, 2024 og 2025 for alle poster. Verdien med snitt bruker 2025-egenkapital og 10 × snittresultatet i samme modell. * betyr at postnummer ikke er kontrollert. Navn og fødselsår kan gi feil treff.</details>';
+      const help=mode==="resultat"?"Nettoinntekt pluss andel av årsresultat etter selskapsskatt er et scenario. Dette er ikke lønn. Utbytte kan telles dobbelt. Resultatet kan inkludere engangsgevinster.":"Aksjeverdi per selskap er det høyeste av bokført egenkapital og 7 × snittlig driftsresultat − netto gjeld + verdien av eide selskaper. Til skatteformuen legger vi merverdien over 80 % av bokført egenkapital. Skatteverdien av aksjene er ukjent, så totalen er et scenario.";
+      return '<p class="note"><strong>Skatt '+year+' · Direkte eierskap 2025 · Regnskap 2025, ellers 2024</strong><br>År under navnet viser regnskapsår med antall selskaper i parentes. Mulige navnetreff. Summene kan blande år.<br>'+j.counts[metric]+' av '+j.before+' med beregningsgrunnlag'+(j.stamp?' · Oppdatert '+esc(j.stamp):'')+'</p><details class="note"><summary>Hvordan leser jeg eiertallene?</summary>'+help+' Alle selskapstall er vektet med direkte eierandel ved utgangen av 2025. Strek betyr at ett eller flere tall mangler, eller at vi mangler et entydig treff. Snitt krever årsresultat i 2023, 2024 og 2025 for alle poster. Gammel verdi bruker 2025-egenkapital og 10 × snittresultatet, til sammenligning med verdimodellen. * betyr at postnummer ikke er kontrollert. Navn og fødselsår kan gi feil treff.</details>';
     }
     const fmt=n=>n==null?"–":nf0.format(n);
     async function draw(){
@@ -1548,7 +1562,7 @@ start.onclick=()=>{
 };
 })();
 
-  const ownerFields={income:"Nettoinntekt",p23:"Resultat 2023",p24:"Resultat 2024",profit:"Resultat 2025",avg3:"Snitt 2023–25",value3:"Aksjeverdi 3 år",gain3:"Merverdi 3 år",scenario3:"Formue + merverdi 3 år",combined:"Inntekt + resultat",sales:"Omsetningsandel",ebit:"Andel driftsresultat",wealth:"Nettoformue",value:"Aksjeverdi 1 år",gain:"Merverdi over EK",scenario:"Formue + merverdi"};
+  const ownerFields={income:"Nettoinntekt",p23:"Resultat 2023",p24:"Resultat 2024",profit:"Resultat 2025",avg3:"Snitt 2023–25",value3:"Gammel verdi (10 × snittresultat)",gain3:"Gammel merverdi",scenario3:"Formue + gammel merverdi",combined:"Inntekt + resultat",sales:"Omsetningsandel",ebit:"Andel driftsresultat",wealth:"Nettoformue",value:"Aksjeverdi (modell)",gain:"Merverdi over skatteverdi",scenario:"Formue + merverdi"};
   const ownerMoney=x=>x==null?"–":nf0.format(x);
   async function ownerData(payload){
     const r=await fetch("/skatt/api/eiertall",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(payload)});
@@ -1575,7 +1589,7 @@ start.onclick=()=>{
     if(persongraf){persongraf.destroy();persongraf=null;}
     const m=document.getElementById("modal");
     document.getElementById("modalBak").style.display="flex";
-    m.innerHTML='<button class="lukk" id="lukk">Lukk</button><h2>Inntekt og eierskap · 2025</h2><div style="display:flex;gap:8px;flex-wrap:wrap"><input type="search" placeholder="Navn, yrke eller fødselsår" aria-label="Søk i eiertall"><select aria-label="Ranger etter">'+Object.entries(ownerFields).map(([k,v])=>'<option value="'+k+'">'+v+'</option>').join("")+'</select><input type="number" step="1" placeholder="Minst (kr)" aria-label="Minste beløp"></div><p></p><section style="overflow:auto;max-height:48vh"></section><button>Forrige</button> <button>Neste</button><details style="font-size:13px;line-height:1.6;margin-top:12px"><summary>Metode og begrensninger</summary>Kun direkte eierskap ved årsslutt. Alle selskapstall vektes med eierandelen ved utgangen av 2025, også for tidligere år. Treårsverdien bruker 10 × snittresultatet for 2023–2025 med 2025-egenkapital og null som gulv per selskap. Alle tre år må finnes. Inntekt + resultat er et scenario, ikke lønn. Utbytte kan telles dobbelt og gevinster kan være engangsbeløp. Aksjeverdi per post er eierandel × høyeste av 0, bokført egenkapital og 10 × årsresultat. Merverdi er aksjeverdien minus eierens andel av positiv bokført egenkapital. Faktisk skatteverdi er ukjent. Formue + merverdi er et scenario. Navn og fødselsår kan gi feil treff. * betyr uten postnummerkontroll. Strek betyr manglende grunnlag, også ved flere aksjeklasser. Kun rader med kjent sorteringsverdi vises.</details>';
+    m.innerHTML='<button class="lukk" id="lukk">Lukk</button><h2>Inntekt og eierskap · 2025</h2><div style="display:flex;gap:8px;flex-wrap:wrap"><input type="search" placeholder="Navn, yrke eller fødselsår" aria-label="Søk i eiertall"><select aria-label="Ranger etter">'+Object.entries(ownerFields).map(([k,v])=>'<option value="'+k+'">'+v+'</option>').join("")+'</select><input type="number" step="1" placeholder="Minst (kr)" aria-label="Minste beløp"></div><p></p><section style="overflow:auto;max-height:48vh"></section><button>Forrige</button> <button>Neste</button><details style="font-size:13px;line-height:1.6;margin-top:12px"><summary>Metode og begrensninger</summary>Kun direkte eierskap ved årsslutt. Alle selskapstall vektes med eierandelen ved utgangen av 2025, også for tidligere år. Aksjeverdi per selskap er det høyeste av bokført egenkapital og 7 × snittlig driftsresultat 2023–2025 − netto rentebærende gjeld + verdien av selskaper det eier (gjennomlys av holdingselskaper). Eiendom bruker 14 ×, banker og forsikring bokført egenkapital. Netto gjeld er anslått som langsiktig gjeld − bankinnskudd − kortsiktige investeringer. Aksjeverdi vises også når bare noen poster har grunnlag; se Dekning. Gammel verdi er den tidligere metoden, 10 × snittresultat, til sammenligning. Inntekt + resultat er et scenario, ikke lønn. Utbytte kan telles dobbelt og gevinster kan være engangsbeløp. Merverdi er aksjeverdien minus 80 % av eierens andel av bokført egenkapital, som anslag på det skatteformuen allerede inneholder. Faktisk skatteverdi er ukjent. Formue + merverdi er et scenario. Navn og fødselsår kan gi feil treff. * betyr uten postnummer- eller kommunekontroll. Strek betyr manglende grunnlag, også ved flere aksjeklasser. Kun rader med kjent sorteringsverdi vises.</details>';
     const [term,min]=m.querySelectorAll("input"),sel=m.querySelector("select"),out=m.querySelector("section"),info=m.querySelector("p"),[,prev,next]=m.querySelectorAll("button");
     sel.value="combined";
     let page=0,seq=0,timer;
