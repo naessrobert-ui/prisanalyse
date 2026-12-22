@@ -1,5 +1,10 @@
-"""Privat, forhåndsberegnet eieranalyse 2025."""
-import os,sys,pwd,sqlite3,subprocess as sp,tempfile,re,time
+"""Privat, forhåndsberegnet eieranalyse 2025.
+
+Aksjeverdi (value/gain) kommer fra verdimodell.py: høyeste av bokført EK og
+7 x snittlig driftsresultat - netto gjeld + verdien av eide selskaper, med
+gjennomlys av holdingselskaper. Balansetall hentes fra Brreg med balanse.py.
+"""
+import os,sys,pwd,sqlite3,subprocess as sp,tempfile,re,time,json
 from pathlib import Path
 from collections import defaultdict
 from contextlib import closing
@@ -8,23 +13,35 @@ HOME=Path(pwd.getpwuid(os.getuid()).pw_dir)
 STATE=HOME/'.local/state/eiertall'
 DB=STATE/'2025.sqlite'
 WEB='prisanalyse-pi-test.service'
+AAR=2025
+# Største antall selskaper som hentes fra Brreg per nattlige kjøring. Første
+# fulle henting: `python eiertall.py balanse` (kan ta noen timer).
+MAKS_BALANSE_PER_KJORING=int(os.environ.get('EIERTALL_MAKS_BALANSE','12000'))
+
+def postnr_kommuner():
+    for sti in (Path(__file__).resolve().parent/'data/skatt/postnr_kommune.json',Path.cwd()/'data/skatt/postnr_kommune.json'):
+        if sti.exists():
+            return json.loads(sti.read_text())['data']
+    print('Mangler postnr_kommune.json. VG-treff får ingen kommunekontroll.')
+    return {}
 def norm(s):
     return ' '.join(str(s or '').casefold().split())
 
 def sources(conn):
     rows=[]
     for table in ('vg','ba'):
-        addr='postnummer::text' if table=='ba' else 'NULL'
+        addr='postnummer::text,NULL' if table=='ba' else 'NULL,kommune::text'
         rel=next((r for r in ('skatt.skatt_'+table,'skatt.'+table,'public.skatt_'+table)
                   if conn.execute('select to_regclass(%s)',(r,)).fetchone()[0]),None)
         if not rel:
             raise RuntimeError('Mangler skattetabell '+table)
         rows.extend(conn.execute(f"SELECT navn,fodselsaar,inntekt,formue,skatt,{addr},NULL FROM {rel} WHERE aar=2025").fetchall())
     if conn.execute("select to_regclass('skatt.yrkesoek_2025')").fetchone()[0]:
-        rows.extend(conn.execute("SELECT navn,fodselsaar,inntekt,formue,skatt,NULL,yrke FROM skatt.yrkesoek_2025 WHERE NOT avvik").fetchall())
+        rows.extend(conn.execute("SELECT navn,fodselsaar,inntekt,formue,skatt,NULL,NULL,yrke FROM skatt.yrkesoek_2025 WHERE NOT avvik").fetchall())
     return rows
 
-def owners():
+def owners(selskaper=False):
+    """Eierposter i 2025 med personer (fødselsår) eller selskaper (orgnr) som eiere."""
     from aksjonaer_routes import connect_db,_load_table_columns,SHAREHOLDER_TABLE,_qualified_table
     from psycopg import sql
     with connect_db() as conn:
@@ -34,11 +51,12 @@ def owners():
             return sql.Identifier(next(k for k in opts if k in cols))
         year=sql.SQL('aar::int') if 'aar' in cols else sql.SQL('extract(year from snapshot_date::date)')
         q=sql.SQL("""SELECT shareholder_name,{b}::text,{p}::text,orgnr::text,{n},{t}
-           FROM {table} WHERE {y}=2025 AND {b}::text ~ '^(18|19|20)[0-9]{{2}}$' """).format(
+           FROM {table} WHERE {y}=2025 AND {b}::text ~ {m} """).format(
+            m=sql.Literal('^[0-9]{9}$' if selskaper else '^(18|19|20)[0-9]{2}$'),
             b=col('shareholder_identifier','fodselsaar_orgnr','shareholder_birth_year_or_orgnr'),
             p=col('postal_place','postnr_sted','postcode_place'),n=col('shares_count','shares_owned'),
             t=col('company_shares_count','company_total_shares'),table=_qualified_table(schema,SHAREHOLDER_TABLE),y=year)
-        with conn.cursor(name='eierlesing') as cur:
+        with conn.cursor(name='eierlesing_s' if selskaper else 'eierlesing') as cur:
             cur.itersize=10000
             cur.execute(q)
             yield from cur
@@ -115,17 +133,27 @@ def accounts(conn,orgs):
                     merge(org,[r.get(k) for k in ('profit','equity','sales','ebit')])
     return finish()
 
-def calculate(posts,financial):
+def calculate(posts,financial,values=None):
+    """Summer for én person over direkte eierposter.
+
+    Kolonner: profit, sales, ebit, value, gain, p23, p24, avg, value3, gain3.
+    value/gain kommer fra verdimodell.py (values: org -> Verdi) og vises som
+    delsum når minst én post har grunnlag; dekningen står i coverage. De andre
+    kolonnene krever grunnlag for alle poster, som før. value3/gain3 er den
+    gamle metoden (10 x snitt årsresultat), beholdt til sammenligning.
+    """
+    from verdimodell import Verdi,merverdi
+    values=values or {}
     sums=[D(0)]*10
     counts=[0]*10
     for org,rows in posts.items():
-        if len(rows)!=1 or org not in financial:
+        if len(rows)!=1:
             continue
         n,t=rows[0]
         if not n or not t or not 0<D(str(n))<=D(str(t)):
             continue
         share=D(str(n))/D(str(t))
-        raw=list(financial[org])
+        raw=list(financial.get(org) or [])
         profit,equity,sales,ebit,p23,p24=[D(str(x)) if x is not None else None for x in raw+[None]*(6-len(raw))]
         avg=value3=gain3=None
         if None not in (p23,p24,profit):
@@ -133,23 +161,69 @@ def calculate(posts,financial):
             if equity is not None:
                 value3=max(0,equity,10*avg)
                 gain3=value3-max(0,equity)
+        v=values.get(org)
+        if v is None and equity is not None:
+            ek=max(0.0,float(equity))
+            v=Verdi(verdi=ek,ek=ek,metode='EK')
         value=gain=None
-        if profit is not None and equity is not None:
-            value=max(0,equity,10*profit)
-            gain=value-max(0,equity)
-        for j,v in enumerate((profit,sales,ebit,value,gain,p23,p24,avg,value3,gain3)):
-            if v is not None:
-                sums[j]+=share*v
+        if v is not None:
+            value=D(str(v.verdi))
+            gain=D(str(merverdi(1.0,v,AAR)))
+        for j,x in enumerate((profit,sales,ebit,value,gain,p23,p24,avg,value3,gain3)):
+            if x is not None:
+                sums[j]+=share*x
                 counts[j]+=1
-    return [round(v) if n and n==len(posts) else None for v,n in zip(sums,counts)],counts
+    delvis={3,4}
+    return [round(s) if m and (j in delvis or m==len(posts)) else None
+            for j,(s,m) in enumerate(zip(sums,counts))],counts
 
-def build(c,taxes,stream,lookup):
+def company_graph(stream):
+    """eier-orgnr -> [(eid orgnr, eierandel)] fra aksjonærregisteret."""
+    from verdimodell import eierandel
+    raw=defaultdict(lambda:defaultdict(list))
+    for _name,owner,_p,org,n,t in stream:
+        owner,org=str(owner).strip(),str(org or '').strip()
+        if re.fullmatch('[0-9]{9}',org) and owner!=org:
+            raw[owner][org].append((n,t))
+    graph={}
+    for owner,posts in raw.items():
+        edges=[(org,a) for org,rows in posts.items() if (a:=eierandel(rows)) is not None]
+        if edges: graph[owner]=edges
+    return graph
+
+def reachable(start,graph,depth=8):
+    seen=set(start)
+    front=set(start)
+    for _ in range(depth):
+        front={o for f in front for o,_ in graph.get(f,())}-seen
+        if not front: break
+        seen|=front
+    return seen
+
+def industries(conn,orgs):
+    try:
+        if not conn.execute("select to_regclass('public.entity')").fetchone()[0]:
+            return {}
+        out={}
+        orgs=sorted(orgs)
+        with conn.transaction():
+            for i in range(0,len(orgs),5000):
+                out.update({o:k for o,k in conn.execute(
+                    "SELECT orgnr::text,naeringskode::text FROM public.entity WHERE orgnr::text=ANY(%s)",(orgs[i:i+5000],)) if k})
+        return out
+    except Exception as e:
+        print('Fant ikke næringskoder:',type(e).__name__)
+        return {}
+
+def build(c,taxes,stream,lookup,company_stream=(),industry=lambda orgs:{},balance=None):
+    from verdimodell import Verdsetter
+    pk=postnr_kommuner()
     people=defaultdict(list)
     keys=defaultdict(set)
-    for name,b,i,w,s,p,job in taxes:
+    for name,b,i,w,s,p,kom,job in taxes:
         if not name or not re.fullmatch(r"(18|19|20)\d{2}",str(b)): continue
         k=norm(name),int(b)
-        people[k].append((name,i,w,s,p,job))
+        people[k].append((name,i,w,s,p,job,kom))
         parts=k[0].split()
         for alias in (k[0],' '.join(parts[-1:]+parts[:-1])):
             keys[alias,k[1]].add(k)
@@ -167,29 +241,48 @@ def build(c,taxes,stream,lookup):
         identities[k].add((alias[0],norm(p)))
         holdings[k][str(o or '').strip()].append((n,t))
     orgs={o for posts in holdings.values() for o in posts if re.fullmatch('[0-9]{9}',o)}
-    print('Personer, mulige treff, selskaper',len(people),len(holdings),len(orgs),flush=True)
+    graph=company_graph(company_stream)
+    alle=reachable(orgs,graph)
+    print('Personer, mulige treff, selskaper direkte, med gjennomlys',len(people),len(holdings),len(orgs),len(alle),flush=True)
     financial=lookup(orgs)
+    vs=Verdsetter(regnskap=balance(alle) if balance else {},eide=graph,naering=industry(alle),aar=AAR)
+    values={o:vs.verdi(o) for o in orgs}
+    c.execute("""CREATE TABLE selskap(org TEXT PRIMARY KEY,verdi INTEGER,ek INTEGER,metode TEXT,
+      driftsverdi INTEGER,netto_gjeld INTEGER,eide INTEGER,eide_mangler INTEGER)""")
+    rnd=lambda x:None if x is None else round(x)
+    c.executemany('INSERT INTO selskap VALUES (?,?,?,?,?,?,?,?)',
+        [(o,rnd(v.verdi),rnd(v.ek),v.metode,rnd(v.driftsverdi),rnd(v.netto_gjeld),rnd(v.eide),v.eide_mangler)
+         for o,v in values.items() if v is not None])
+    metoder=defaultdict(int)
+    for v in values.values(): metoder[v.metode if v else 'mangler']+=1
+    print('Verdimetode per selskap',dict(metoder),flush=True)
     c.execute('''CREATE TABLE resultat(n TEXT,b INTEGER,name TEXT,job TEXT,income INTEGER,wealth INTEGER,
       profit INTEGER,sales INTEGER,ebit INTEGER,value INTEGER,gain INTEGER,combined INTEGER,scenario INTEGER,
       p23 INTEGER,p24 INTEGER,avg3 INTEGER,value3 INTEGER,gain3 INTEGER,scenario3 INTEGER,coverage TEXT,PRIMARY KEY(n,b))''')
     for k,rows in people.items():
-        name,i,w,s,_,_=rows[0]
+        name,i,w,s,_,_,_=rows[0]
         if len({r[1:4] for r in rows})!=1: continue
         jobs=', '.join(sorted({r[5] for r in rows if r[5]}))
         posts=holdings.get(k,{})
         post={str(r[4]).zfill(4) for r in rows if r[4]}
         ids=identities.get(k,set())
         codes={p[:4] for _,p in ids if re.match(r'^\d{4}\b',p)}
-        if k in bad or len(ids)>1 or len(post)>1 or (post and codes and post!=codes):
+        # VG har bare kommune: sjekk den mot kommunen postnummeret i aksjonærregisteret ligger i.
+        kommuner={str(r[6]).zfill(4) for r in rows if r[6]}
+        kodekom={km for kode in codes for km in pk.get(kode,())}
+        kontroll=bool((post and codes) or (kommuner and kodekom))
+        if (k in bad or len(ids)>1 or len(post)>1 or (post and codes and post!=codes)
+                or (kommuner and kodekom and not kommuner&kodekom)):
             posts={}
             label='Uklart treff'
         else:
             label='Ingen treff'
-        vals,counts=calculate(posts,financial)
+        vals,counts=calculate(posts,financial,values)
         if posts:
             label=f'{counts[0]}/{len(posts)} resultat'
+            label+=f' · {counts[3]}/{len(posts)} verdi'
             label+=f' · {counts[7]}/{len(posts)} tre år'
-            if not (post and codes): label+=' *'
+            if not kontroll: label+=' *'
         i,w=[int(x) if x is not None else None for x in (i,w)]
         combined=i+vals[0] if i is not None and vals[0] is not None else None
         scenario=w+vals[4] if w is not None and vals[4] is not None else None
@@ -222,7 +315,12 @@ def refresh():
         new=Path(d)/'ny'
         with psycopg.connect(url,connect_timeout=8) as conn,closing(sqlite3.connect(new)) as c:
             conn.read_only=True
-            stats=build(c,sources(conn),owners(),lambda orgs:accounts(conn,orgs))
+            import balanse
+            def balance(orgs):
+                balanse.hent(sorted(orgs),AAR,maks=MAKS_BALANSE_PER_KJORING)
+                return balanse.les(orgs)
+            stats=build(c,sources(conn),owners(),lambda orgs:accounts(conn,orgs),
+                        company_stream=owners(selskaper=True),industry=lambda orgs:industries(conn,orgs),balance=balance)
             if DB.exists():
                 with closing(sqlite3.connect(DB.as_uri()+'?mode=ro',uri=True)) as old:
                     before=old.execute('select count(*),count(profit),count(value),count(sales) from resultat').fetchone()
@@ -235,6 +333,22 @@ def refresh():
 
 def register(bp):
     from flask import request,jsonify,abort
+    @bp.post('/api/eierverdi')
+    def eierverdi():
+        q=request.get_json(silent=True)
+        orgs=q.get('orgs') if isinstance(q,dict) else None
+        if not isinstance(orgs,list) or len(orgs)>500 or not all(isinstance(o,str) and re.fullmatch('[0-9]{9}',o) for o in orgs):
+            abort(400)
+        if not DB.exists(): abort(503)
+        with closing(sqlite3.connect(DB.as_uri()+'?mode=ro',uri=True)) as c:
+            c.row_factory=sqlite3.Row
+            try:
+                rows=c.execute(f"select * from selskap where org in ({','.join('?'*len(orgs))})",orgs).fetchall() if orgs else []
+            except sqlite3.OperationalError:
+                abort(503)
+        answer=jsonify(aar=AAR,selskap={r['org']:dict(r) for r in rows})
+        answer.headers['Cache-Control']='private, no-store'
+        return answer
     @bp.post('/api/eiertall')
     def eiertall_sok():
         q=request.get_json()
@@ -267,7 +381,7 @@ def register(bp):
         return answer
 
 JS=r"""
-  const ownerFields={income:"Nettoinntekt",p23:"Resultat 2023",p24:"Resultat 2024",profit:"Resultat 2025",avg3:"Snitt 2023–25",value3:"Aksjeverdi 3 år",gain3:"Merverdi 3 år",scenario3:"Formue + merverdi 3 år",combined:"Inntekt + resultat",sales:"Omsetningsandel",ebit:"Andel driftsresultat",wealth:"Nettoformue",value:"Aksjeverdi 1 år",gain:"Merverdi over EK",scenario:"Formue + merverdi"};
+  const ownerFields={income:"Nettoinntekt",p23:"Resultat 2023",p24:"Resultat 2024",profit:"Resultat 2025",avg3:"Snitt 2023–25",value3:"Gammel verdi (10 × snittresultat)",gain3:"Gammel merverdi",scenario3:"Formue + gammel merverdi",combined:"Inntekt + resultat",sales:"Omsetningsandel",ebit:"Andel driftsresultat",wealth:"Nettoformue",value:"Aksjeverdi (modell)",gain:"Merverdi over skatteverdi",scenario:"Formue + merverdi"};
   const ownerMoney=x=>x==null?"–":nf0.format(x);
   async function ownerData(payload){
     const r=await fetch("/skatt/api/eiertall",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(payload)});
@@ -294,7 +408,7 @@ JS=r"""
     if(persongraf){persongraf.destroy();persongraf=null;}
     const m=document.getElementById("modal");
     document.getElementById("modalBak").style.display="flex";
-    m.innerHTML='<button class="lukk" id="lukk">Lukk</button><h2>Inntekt og eierskap · 2025</h2><div style="display:flex;gap:8px;flex-wrap:wrap"><input type="search" placeholder="Navn, yrke eller fødselsår" aria-label="Søk i eiertall"><select aria-label="Ranger etter">'+Object.entries(ownerFields).map(([k,v])=>'<option value="'+k+'">'+v+'</option>').join("")+'</select><input type="number" step="1" placeholder="Minst (kr)" aria-label="Minste beløp"></div><p></p><section style="overflow:auto;max-height:48vh"></section><button>Forrige</button> <button>Neste</button><details style="font-size:13px;line-height:1.6;margin-top:12px"><summary>Metode og begrensninger</summary>Kun direkte eierskap ved årsslutt. Alle selskapstall vektes med eierandelen ved utgangen av 2025, også for tidligere år. Treårsverdien bruker 10 × snittresultatet for 2023–2025 med 2025-egenkapital og null som gulv per selskap. Alle tre år må finnes. Inntekt + resultat er et scenario, ikke lønn. Utbytte kan telles dobbelt og gevinster kan være engangsbeløp. Aksjeverdi per post er eierandel × høyeste av 0, bokført egenkapital og 10 × årsresultat. Merverdi er aksjeverdien minus eierens andel av positiv bokført egenkapital. Faktisk skatteverdi er ukjent. Formue + merverdi er et scenario. Navn og fødselsår kan gi feil treff. * betyr uten postnummerkontroll. Strek betyr manglende grunnlag, også ved flere aksjeklasser. Kun rader med kjent sorteringsverdi vises.</details>';
+    m.innerHTML='<button class="lukk" id="lukk">Lukk</button><h2>Inntekt og eierskap · 2025</h2><div style="display:flex;gap:8px;flex-wrap:wrap"><input type="search" placeholder="Navn, yrke eller fødselsår" aria-label="Søk i eiertall"><select aria-label="Ranger etter">'+Object.entries(ownerFields).map(([k,v])=>'<option value="'+k+'">'+v+'</option>').join("")+'</select><input type="number" step="1" placeholder="Minst (kr)" aria-label="Minste beløp"></div><p></p><section style="overflow:auto;max-height:48vh"></section><button>Forrige</button> <button>Neste</button><details style="font-size:13px;line-height:1.6;margin-top:12px"><summary>Metode og begrensninger</summary>Kun direkte eierskap ved årsslutt. Alle selskapstall vektes med eierandelen ved utgangen av 2025, også for tidligere år. Aksjeverdi per selskap er det høyeste av bokført egenkapital og 7 × snittlig driftsresultat 2023–2025 − netto rentebærende gjeld + verdien av selskaper det eier (gjennomlys av holdingselskaper). Eiendom bruker 14 ×, banker og forsikring bokført egenkapital. Netto gjeld er anslått som langsiktig gjeld − bankinnskudd − kortsiktige investeringer. Aksjeverdi vises også når bare noen poster har grunnlag; se Dekning. Gammel verdi er den tidligere metoden, 10 × snittresultat, til sammenligning. Inntekt + resultat er et scenario, ikke lønn. Utbytte kan telles dobbelt og gevinster kan være engangsbeløp. Merverdi er aksjeverdien minus 80 % av eierens andel av bokført egenkapital, som anslag på det skatteformuen allerede inneholder. Faktisk skatteverdi er ukjent. Formue + merverdi er et scenario. Navn og fødselsår kan gi feil treff. * betyr uten postnummer- eller kommunekontroll. Strek betyr manglende grunnlag, også ved flere aksjeklasser. Kun rader med kjent sorteringsverdi vises.</details>';
     const [term,min]=m.querySelectorAll("input"),sel=m.querySelector("select"),out=m.querySelector("section"),info=m.querySelector("p"),[,prev,next]=m.querySelectorAll("button");
     sel.value="combined";
     let page=0,seq=0,timer;
@@ -416,4 +530,8 @@ WantedBy=timers.target
     print('Eiertall 2025 er klare. Nattlig oppdatering kl. 04.35.')
 if __name__=='__main__':
     if sys.argv[1:]==['refresh']: refresh()
+    elif sys.argv[1:]==['balanse']:
+        # Første fulle henting fra Brreg uten tak.
+        MAKS_BALANSE_PER_KJORING=None
+        refresh()
     elif sys.argv[1:]==['install']: install()

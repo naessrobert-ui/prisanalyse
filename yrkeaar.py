@@ -59,7 +59,18 @@ def accounts(c,orgs):
             print('Reserveoppslag utilgjengelig',type(exc).__name__)
     return data
 
-def compute(posts,data):
+def modellverdier():
+    """org -> (verdi, ek) fra verdimodellen i eiertall (tabellen selskap)."""
+    try:
+        from eiertall import DB as EDB
+        with closing(sqlite3.connect(EDB.as_uri()+'?mode=ro',uri=True)) as c:
+            return {o:(v,e) for o,v,e in c.execute('SELECT org,verdi,ek FROM selskap')}
+    except Exception as exc:
+        print('Modellverdier utilgjengelig, bruker bokført EK',type(exc).__name__)
+        return {}
+
+def compute(posts,data,model=None):
+    model=model or {}
     total=[D(0)]*8
     counts=[0]*8
     used=Counter()
@@ -78,15 +89,25 @@ def compute(posts,data):
         if y==2025 and all(data.get((org,t)) and data[org,t][0] is not None for t in range(2023,2026)):
             avg=sum(D(str(data[org,t][0])) for t in range(2023,2026))/3
         def price(v):
+            # Gammel metode, beholdt for treårskolonnene (value3/gain3).
             if v is None or ek is None:return None,None
             val=max(0,ek,10*v)
             return val,val-max(0,ek)
-        for j,v in enumerate([prof,sales,ebit,*price(prof),avg,*price(avg)]):
+        def modell():
+            # Verdimodellen fra eiertall; uten den bokført EK. Merverdi over 80 % av EK.
+            if y==2025 and org in model and model[org][0] is not None:
+                val,e=D(str(model[org][0])),D(str(model[org][1] or 0))
+            elif ek is not None:
+                val=e=max(D(0),ek)
+            else:
+                return None,None
+            return val,val-D('0.8')*max(D(0),e)
+        for j,v in enumerate([prof,sales,ebit,*modell(),avg,*price(avg)]):
             if v is not None:
                 total[j]+=share*v
                 counts[j]+=1
     n=len(posts)
-    out={k:round(v) if n and m==n else None for k,v,m in zip(FIELDS,total,counts)}
+    out={k:round(v) if m and (k in ('value','gain') or m==n) else None for k,v,m in zip(FIELDS,total,counts)}
     out['period']=' + '.join(str(y)+' ('+str(used[y])+')' for y in (2025,2024) if used[y]) or '–'
     out['coverage']=f'{counts[0]}/{n} resultat · {counts[3]}/{n} verdi · {counts[6]}/{n} tre år'
     return out
@@ -141,11 +162,12 @@ def refresh():
                   HAVING count(distinct inntekt)>1 OR count(distinct formue)>1'''):
                 bad.add((norm(n),int(b)))
             data=accounts(c,{o for k in posts for o in posts[k] if k not in bad})
+        model=modellverdier()
         tmp=Path(temp)/'new'
         with closing(sqlite3.connect(tmp)) as db:
             db.execute('CREATE TABLE owner(n TEXT,b INTEGER,j TEXT,PRIMARY KEY(n,b))')
             for k,p in posts.items():
-                row={'coverage':'Tvetydig treff'} if k in bad else compute(p,data)
+                row={'coverage':'Tvetydig treff'} if k in bad else compute(p,data,model)
                 if k not in bad and not codes.get(k):row['coverage']+=' *'
                 db.execute('INSERT INTO owner VALUES(?,?,?)',(*k,json.dumps(row)))
             db.commit()
