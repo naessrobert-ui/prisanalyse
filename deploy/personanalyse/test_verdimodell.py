@@ -1,0 +1,156 @@
+"""Tester for verdimodellen og eiertall-koblingen. Kjør: pytest -q test_verdimodell.py"""
+import sqlite3
+import sys
+import types
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from verdimodell import (Regnskap, Verdsetter, eierandel, fra_brreg, merverdi, multippel,  # noqa: E402
+                         normalisert_driftsresultat)
+
+
+def R(aar=2025, ebit=None, ek=None, lg=0.0, bank=0.0, inv=None, profit=None):
+    return Regnskap(aar=aar, driftsresultat=ebit, egenkapital=ek, langsiktig_gjeld=lg, bank=bank,
+                    investeringer=inv, aarsresultat=profit)
+
+
+def test_multippel():
+    assert multippel(None) == 7.0
+    assert multippel("62.010") == 7.0
+    assert multippel("68.209") == 14.0
+    assert multippel("64.190") is None
+    assert multippel("64.200") == 7.0   # holding: ikke bank
+    assert multippel("65.120") is None
+
+
+def test_driftsselskap_ebit_minus_netto_gjeld():
+    vs = Verdsetter({"1": {2025: R(ebit=10e6, ek=20e6, lg=30e6, bank=5e6)}})
+    v = vs.verdi("1")
+    assert v.metode == "drift"
+    assert v.verdi == pytest.approx(7 * 10e6 - 25e6)
+
+
+def test_netto_kontanter_legges_til():
+    vs = Verdsetter({"1": {2025: R(ebit=10e6, ek=20e6, lg=0, bank=40e6, inv=10e6)}})
+    assert vs.verdi("1").verdi == pytest.approx(70e6 + 50e6)
+
+
+def test_ek_er_gulv_og_negativ_ek_blir_null():
+    vs = Verdsetter({"1": {2025: R(ebit=-5e6, ek=30e6)}, "2": {2025: R(ebit=-1e6, ek=-4e6)}})
+    assert vs.verdi("1").verdi == 30e6 and vs.verdi("1").metode == "EK"
+    assert vs.verdi("2").verdi == 0
+
+
+def test_normalisering_tre_aar_og_krav_om_siste_aar():
+    h = {2023: R(2023, ebit=0), 2024: R(2024, ebit=3e6), 2025: R(2025, ebit=12e6)}
+    assert normalisert_driftsresultat(h, 2025) == pytest.approx(5e6)
+    assert normalisert_driftsresultat({2024: R(2024, ebit=3e6)}, 2025) is None
+
+
+def test_holding_far_verdien_av_datter():
+    # Holding: EK 1 mill (aksjer til kost), lån 2 mill. Datter 60 %: EBIT 20 mill, ingen gjeld.
+    regnskap = {"H": {2025: R(ebit=-0.1e6, ek=1e6, lg=2e6, bank=0.5e6)},
+                "D": {2025: R(ebit=20e6, ek=15e6)}}
+    vs = Verdsetter(regnskap, eide={"H": [("D", 0.6)]})
+    v = vs.verdi("H")
+    assert v.metode == "gjennomlys"
+    assert v.verdi == pytest.approx(0.6 * 140e6 - 1.5e6)
+
+
+def test_to_nivaa_og_sirkel():
+    regnskap = {"A": {2025: R(ebit=0, ek=1e6)}, "B": {2025: R(ebit=0, ek=1e6)},
+                "C": {2025: R(ebit=10e6, ek=5e6)}}
+    vs = Verdsetter(regnskap, eide={"A": [("B", 1.0)], "B": [("C", 0.5), ("A", 0.1)]})
+    assert vs.verdi("A").verdi == pytest.approx(35e6)   # 0.5 x 70 mill, sirkelen bidrar 0
+
+
+def test_eide_uten_grunnlag_telles():
+    vs = Verdsetter({"H": {2025: R(ebit=0, ek=3e6)}}, eide={"H": [("X", 1.0)]})
+    v = vs.verdi("H")
+    assert v.verdi == 3e6 and v.eide_mangler == 1
+
+
+def test_bank_bare_ek():
+    vs = Verdsetter({"B": {2025: R(ebit=500e6, ek=1000e6, lg=9000e6)}}, naering={"B": "64.190"})
+    assert vs.verdi("B").verdi == 1000e6
+
+
+def test_eierandel():
+    assert eierandel([(50, 200)]) == 0.25
+    assert eierandel([(50, 200), (10, 200)]) is None
+    assert eierandel([(300, 200)]) is None
+    assert eierandel([(0, 200)]) is None
+
+
+def test_merverdi_trekker_fra_skatteverdi():
+    vs = Verdsetter({"1": {2025: R(ebit=10e6, ek=20e6)}})
+    assert merverdi(0.5, vs.verdi("1"), 2025) == pytest.approx(0.5 * (70e6 - 0.8 * 20e6))
+
+
+BRREG = {
+    "regnskapstype": "SELSKAP", "valuta": "NOK",
+    "regnskapsperiode": {"fraDato": "2025-01-01", "tilDato": "2025-12-31"},
+    "eiendeler": {"sumBankinnskuddOgKontanter": 4.0, "sumInvesteringer": 1.0, "sumEiendeler": 50.0},
+    "egenkapitalGjeld": {"egenkapital": {"sumEgenkapital": 20.0},
+                         "gjeldOversikt": {"sumGjeld": 30.0, "kortsiktigGjeld": {"sumKortsiktigGjeld": 12.0}}},
+    "resultatregnskapResultat": {"aarsresultat": 3.0,
+                                 "driftsresultat": {"driftsresultat": 5.0, "driftsinntekter": {"sumDriftsinntekter": 80.0}}},
+}
+
+
+def test_fra_brreg_og_utledet_langsiktig_gjeld():
+    typ, r = fra_brreg(BRREG)
+    assert typ == "SELSKAP" and r.aar == 2025 and r.driftsresultat == 5.0 and r.egenkapital == 20.0
+    assert r.langsiktig_gjeld == 18.0 and r.netto_gjeld == 13.0
+
+
+def test_fra_brreg_avviser_avvikende_aar_og_valuta():
+    assert fra_brreg({**BRREG, "valuta": "USD"}) is None
+    assert fra_brreg({**BRREG, "regnskapsperiode": {"fraDato": "2024-07-01", "tilDato": "2025-06-30"}}) is None
+
+
+def test_balanse_lagring(tmp_path):
+    import balanse
+    db = tmp_path / "b.sqlite"
+    c = balanse.aapne(db)
+    _, r = fra_brreg(BRREG)
+    c.execute(f"INSERT INTO regnskap VALUES (?,?,?,{','.join('?' * len(balanse.FELT))})",
+              ("123456789", 2025, "SELSKAP", *(getattr(r, k) for k in balanse.FELT)))
+    c.execute("INSERT INTO hentet VALUES (?,?,?,?)", ("123456789", 0, 200, 2025))
+    c.commit()
+    assert balanse.trenger_henting(c, ["123456789", "987654321"], 2025, naa=1) == ["987654321"]
+    c.close()
+    les = balanse.les(["123456789"], db)
+    assert les["123456789"][2025].netto_gjeld == 13.0
+
+
+def test_eiertall_build_med_gjennomlys(tmp_path, monkeypatch):
+    sys.modules.setdefault("pwd", types.SimpleNamespace(getpwuid=lambda _: types.SimpleNamespace(pw_dir=str(tmp_path))))
+    import eiertall
+    monkeypatch.setattr(eiertall, "postnr_kommuner", lambda: {"5003": ["4601"], "0150": ["0301"]})
+    taxes = [
+        # navn, fødselsår, inntekt, formue, skatt, postnr, kommune, yrke
+        ("Kari Holding", 1960, 2_000_000, 10_000_000, 900_000, None, "4601", None),
+        ("Per Feil", 1970, 1_500_000, 5_000_000, 600_000, None, "4601", None),
+    ]
+    personer = [
+        ("HOLDING KARI", 1960, "5003 BERGEN", "111111111", 100, 100),
+        ("FEIL PER", 1970, "0150 OSLO", "222222222", 50, 100),
+    ]
+    selskaper = [("KARI HOLDING AS", "111111111", "5003 BERGEN", "333333333", 60, 100)]
+    regnskap = {"111111111": {2025: R(ebit=-0.1e6, ek=1e6, lg=0, bank=0)},
+                "222222222": {2025: R(ebit=1e6, ek=1e6)},
+                "333333333": {2025: R(ebit=20e6, ek=15e6)}}
+    financial = {"111111111": [5e6, 1e6, 0, -0.1e6], "222222222": [1e6, 1e6, 10e6, 1e6]}
+    c = sqlite3.connect(tmp_path / "e.sqlite")
+    eiertall.build(c, taxes, iter(personer), lambda orgs: financial, company_stream=iter(selskaper),
+                   balance=lambda orgs: {o: regnskap[o] for o in orgs if o in regnskap})
+    rows = {r[0]: r for r in c.execute("select name,value,gain,coverage from resultat")}
+    assert rows["Kari Holding"][1] == round(0.6 * 140e6)
+    assert rows["Kari Holding"][3] == "1/1 verdi"
+    assert rows["Kari Holding"][2] == round(0.6 * 140e6 - 0.8 * 1e6)
+    # Oslo-postnummer mot Bergen-kommune i VG: stoppes som uklart treff.
+    assert rows["Per Feil"][3] == "Uklart treff" and rows["Per Feil"][1] is None
+    assert c.execute("select metode from selskap where org='111111111'").fetchone()[0] == "gjennomlys"
