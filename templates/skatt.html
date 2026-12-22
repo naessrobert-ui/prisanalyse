@@ -1562,7 +1562,7 @@ start.onclick=()=>{
 };
 })();
 
-  const ownerFields={income:"Nettoinntekt",p23:"Resultat 2023",p24:"Resultat 2024",profit:"Resultat 2025",avg3:"Snitt 2023–25",value3:"Gammel verdi (10 × snittresultat)",gain3:"Gammel merverdi",scenario3:"Formue + gammel merverdi",combined:"Inntekt + resultat",sales:"Omsetningsandel",ebit:"Andel driftsresultat",wealth:"Nettoformue",value:"Aksjeverdi (modell)",gain:"Merverdi over skatteverdi",scenario:"Formue + merverdi"};
+  const ownerFields={income:"Nettoinntekt",p23:"Resultat 2023",p24:"Resultat 2024",profit:"Resultat 2025",avg3:"Snitt 2023–25",value3:"Gammel verdi (10 × snittresultat)",gain3:"Gammel merverdi",scenario3:"Formue + gammel merverdi",combined:"Inntekt + resultat",sales:"Omsetningsandel",ebit:"Andel driftsresultat",wealth:"Nettoformue",value:"Aksjeverdi (modell)",value_k:"Aksjeverdi (konsern)",gain:"Merverdi over skatteverdi",scenario:"Formue + merverdi"};
   const ownerMoney=x=>x==null?"–":nf0.format(x);
   async function ownerData(payload){
     const r=await fetch("/skatt/api/eiertall",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(payload)});

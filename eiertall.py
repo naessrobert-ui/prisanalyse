@@ -215,7 +215,7 @@ def industries(conn,orgs):
         print('Fant ikke næringskoder:',type(e).__name__)
         return {}
 
-def build(c,taxes,stream,lookup,company_stream=(),industry=lambda orgs:{},balance=None):
+def build(c,taxes,stream,lookup,company_stream=(),industry=lambda orgs:{},balance=None,konsern=None):
     from verdimodell import Verdsetter
     pk=postnr_kommuner()
     people=defaultdict(list)
@@ -245,20 +245,29 @@ def build(c,taxes,stream,lookup,company_stream=(),industry=lambda orgs:{},balanc
     alle=reachable(orgs,graph)
     print('Personer, mulige treff, selskaper direkte, med gjennomlys',len(people),len(holdings),len(orgs),len(alle),flush=True)
     financial=lookup(orgs)
-    vs=Verdsetter(regnskap=balance(alle) if balance else {},eide=graph,naering=industry(alle),aar=AAR)
+    regnskap=balance(alle) if balance else {}
+    naering=industry(alle)
+    vs=Verdsetter(regnskap=regnskap,eide=graph,naering=naering,aar=AAR)
     values={o:vs.verdi(o) for o in orgs}
+    # Konservariant side om side: konserntall der de finnes, ellers som over.
+    ks=Verdsetter(regnskap=regnskap,eide=graph,naering=naering,aar=AAR,
+                  konsern=konsern(alle) if konsern else {},bruk_konsern=True)
+    values_k={o:ks.verdi(o) for o in orgs}
     c.execute("""CREATE TABLE selskap(org TEXT PRIMARY KEY,verdi INTEGER,ek INTEGER,metode TEXT,
-      driftsverdi INTEGER,netto_gjeld INTEGER,eide INTEGER,eide_mangler INTEGER)""")
+      driftsverdi INTEGER,netto_gjeld INTEGER,eide INTEGER,eide_mangler INTEGER,
+      konsernverdi INTEGER,konsern_metode TEXT)""")
     rnd=lambda x:None if x is None else round(x)
-    c.executemany('INSERT INTO selskap VALUES (?,?,?,?,?,?,?,?)',
-        [(o,rnd(v.verdi),rnd(v.ek),v.metode,rnd(v.driftsverdi),rnd(v.netto_gjeld),rnd(v.eide),v.eide_mangler)
+    c.executemany('INSERT INTO selskap VALUES (?,?,?,?,?,?,?,?,?,?)',
+        [(o,rnd(v.verdi),rnd(v.ek),v.metode,rnd(v.driftsverdi),rnd(v.netto_gjeld),rnd(v.eide),v.eide_mangler,
+          rnd(values_k[o].verdi) if values_k.get(o) else None,values_k[o].metode if values_k.get(o) else None)
          for o,v in values.items() if v is not None])
-    metoder=defaultdict(int)
-    for v in values.values(): metoder[v.metode if v else 'mangler']+=1
-    print('Verdimetode per selskap',dict(metoder),flush=True)
+    for navn,vals_ in (('Verdimetode per selskap',values),('Konservariant per selskap',values_k)):
+        metoder=defaultdict(int)
+        for v in vals_.values(): metoder[v.metode if v else 'mangler']+=1
+        print(navn,dict(metoder),flush=True)
     c.execute('''CREATE TABLE resultat(n TEXT,b INTEGER,name TEXT,job TEXT,income INTEGER,wealth INTEGER,
       profit INTEGER,sales INTEGER,ebit INTEGER,value INTEGER,gain INTEGER,combined INTEGER,scenario INTEGER,
-      p23 INTEGER,p24 INTEGER,avg3 INTEGER,value3 INTEGER,gain3 INTEGER,scenario3 INTEGER,coverage TEXT,PRIMARY KEY(n,b))''')
+      p23 INTEGER,p24 INTEGER,avg3 INTEGER,value3 INTEGER,gain3 INTEGER,scenario3 INTEGER,value_k INTEGER,coverage TEXT,PRIMARY KEY(n,b))''')
     for k,rows in people.items():
         name,i,w,s,_,_,_=rows[0]
         if len({r[1:4] for r in rows})!=1: continue
@@ -278,6 +287,7 @@ def build(c,taxes,stream,lookup,company_stream=(),industry=lambda orgs:{},balanc
         else:
             label='Ingen treff'
         vals,counts=calculate(posts,financial,values)
+        vals_k,_=calculate(posts,financial,{o:values_k.get(o) or values.get(o) for o in posts})
         if posts:
             label=f'{counts[0]}/{len(posts)} resultat'
             label+=f' · {counts[3]}/{len(posts)} verdi'
@@ -287,7 +297,7 @@ def build(c,taxes,stream,lookup,company_stream=(),industry=lambda orgs:{},balanc
         combined=i+vals[0] if i is not None and vals[0] is not None else None
         scenario=w+vals[4] if w is not None and vals[4] is not None else None
         scenario3=w+vals[9] if w is not None and vals[9] is not None else None
-        row=(*k,name,jobs,i,w,*vals[:5],combined,scenario,*vals[5:],scenario3,label)
+        row=(*k,name,jobs,i,w,*vals[:5],combined,scenario,*vals[5:],scenario3,vals_k[3],label)
         c.execute('INSERT INTO resultat VALUES ('+','.join('?'*len(row))+')',row)
     for key in metrics:
         c.execute(f'CREATE INDEX idx_{key} ON resultat({key} DESC,n,b)')
@@ -299,7 +309,7 @@ def build(c,taxes,stream,lookup,company_stream=(),industry=lambda orgs:{},balanc
     c.commit()
     return stats
 
-metrics=('income','wealth','profit','sales','ebit','value','gain','combined','scenario','p23','p24','avg3','value3','gain3','scenario3')
+metrics=('income','wealth','profit','sales','ebit','value','gain','combined','scenario','p23','p24','avg3','value3','gain3','scenario3','value_k')
 def refresh():
     import psycopg,fcntl
     os.umask(0o077)
@@ -320,7 +330,8 @@ def refresh():
                 balanse.hent(sorted(orgs),AAR,maks=MAKS_BALANSE_PER_KJORING)
                 return balanse.les(orgs)
             stats=build(c,sources(conn),owners(),lambda orgs:accounts(conn,orgs),
-                        company_stream=owners(selskaper=True),industry=lambda orgs:industries(conn,orgs),balance=balance)
+                        company_stream=owners(selskaper=True),industry=lambda orgs:industries(conn,orgs),balance=balance,
+                        konsern=lambda orgs:balanse.les(orgs,typ='KONSERN'))
             if DB.exists():
                 with closing(sqlite3.connect(DB.as_uri()+'?mode=ro',uri=True)) as old:
                     before=old.execute('select count(*),count(profit),count(value),count(sales) from resultat').fetchone()
@@ -375,13 +386,16 @@ def register(bp):
                 if type(q['person'])!=int: abort(400)
                 rows=c.execute('select * from resultat where n=? and b=?',(norm(term),q['person'])).fetchall()
             else:
-                rows=c.execute('select * from resultat where '+' AND '.join(where)+f' order by {key} desc,n,b limit 51 offset ?',(*args,page*50)).fetchall()
+                try:
+                    rows=c.execute('select * from resultat where '+' AND '.join(where)+f' order by {key} desc,n,b limit 51 offset ?',(*args,page*50)).fetchall()
+                except sqlite3.OperationalError:
+                    abort(503)   # kolonnen finnes først etter neste nattlige kjøring
         answer=jsonify(rows=[dict(r) for r in rows[:50]],more=len(rows)>50,stamp=time.strftime('%d.%m.%Y %H:%M',time.localtime(DB.stat().st_mtime)))
         answer.headers['Cache-Control']='private, no-store'
         return answer
 
 JS=r"""
-  const ownerFields={income:"Nettoinntekt",p23:"Resultat 2023",p24:"Resultat 2024",profit:"Resultat 2025",avg3:"Snitt 2023–25",value3:"Gammel verdi (10 × snittresultat)",gain3:"Gammel merverdi",scenario3:"Formue + gammel merverdi",combined:"Inntekt + resultat",sales:"Omsetningsandel",ebit:"Andel driftsresultat",wealth:"Nettoformue",value:"Aksjeverdi (modell)",gain:"Merverdi over skatteverdi",scenario:"Formue + merverdi"};
+  const ownerFields={income:"Nettoinntekt",p23:"Resultat 2023",p24:"Resultat 2024",profit:"Resultat 2025",avg3:"Snitt 2023–25",value3:"Gammel verdi (10 × snittresultat)",gain3:"Gammel merverdi",scenario3:"Formue + gammel merverdi",combined:"Inntekt + resultat",sales:"Omsetningsandel",ebit:"Andel driftsresultat",wealth:"Nettoformue",value:"Aksjeverdi (modell)",value_k:"Aksjeverdi (konsern)",gain:"Merverdi over skatteverdi",scenario:"Formue + merverdi"};
   const ownerMoney=x=>x==null?"–":nf0.format(x);
   async function ownerData(payload){
     const r=await fetch("/skatt/api/eiertall",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(payload)});
