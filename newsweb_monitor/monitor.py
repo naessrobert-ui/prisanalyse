@@ -301,6 +301,8 @@ def published_ids(path:Path) -> set[str]:
 
 def main() -> int:
     mode = os.getenv("SOURCE_MODE","demo").lower()
+    if mode in ("newsweb", "live"):
+        raise RuntimeError("NewsWeb AI er satt på pause. Bruk lokal meldingsliste.")
     now = dt.datetime.now(UTC)
     state_path = ROOT/".cache"/"state.json"
     state_path.parent.mkdir(exist_ok=True)

@@ -7,7 +7,8 @@ import pandas as pd
 import requests
 
 import precip_map as pm
-from ver_station_db import stations_in_county
+from ver_station_db import stations_in_county, load_station_db
+from scripts import precip_quality as qc
 
 
 @lru_cache(maxsize=30)
@@ -33,6 +34,53 @@ def observed(meta, start, end, hourly=False):
     return obs.sort_values(["qualityCode", "sourceId"]).drop_duplicates(["baseId", "period"])
 
 
+def _series(obs):
+    data = {}
+    for sid, when, value in obs[["baseId", "period", "value"]].itertuples(index=False, name=None):
+        data.setdefault(sid, {})[when] = value
+    return data
+
+
+def _positions(frame):
+    return {row.baseId: (row.lat, row.lon) for row in frame.itertuples()}
+
+
+def _screen(obs, meta, start, end, hourly):
+    # Frost 4 = uncertain and not corrected. A missing hour is handled separately.
+    flagged = set(obs.loc[obs.qualityCode >= 4, "baseId"])
+    notes = {sid: "Frost har merket minst én delmåling som usikker." for sid in flagged}
+    series = _series(obs.loc[~obs.baseId.isin(flagged)])
+    targets = [sid for sid, values in series.items() if qc.candidate(values, hourly)]
+    if not targets:
+        return notes
+
+    positions = _positions(meta)
+    # A border must not decide whether an extreme is published. Fetch only
+    # nearby external stations, in batches, and never return them in this county.
+    db = load_station_db()
+    if not db.empty:
+        external = db.loc[~db.baseId.isin(meta.baseId) & db.county.str.casefold().isin(
+            [c.casefold() for c in pm.NORWAY_COUNTIES])].dropna(subset=["lat", "lon"])
+        points = _positions(external)
+        extra = set()
+        for sid in targets:
+            if sid in positions:
+                # Include road stations even if has_precip only tracks daily totals.
+                extra.update(qc.nearby(sid, {sid: positions[sid], **points})[:24])
+        if extra:
+            try:
+                neighbours = observed(external.loc[external.baseId.isin(extra)], start, end, hourly)
+                if not neighbours.empty:
+                    bad = neighbours.loc[neighbours.qualityCode >= 4, "baseId"]
+                    more = _series(neighbours.loc[~neighbours.baseId.isin(bad)])
+                    series.update(more)
+                    positions.update({sid: points[sid] for sid in more})
+            except (requests.RequestException, RuntimeError):
+                pm.logger.warning("Kunne ikke hente nabomålinger over fylkesgrensen", exc_info=True)
+    notes.update(qc.assess(series, positions, hourly, targets))
+    return notes
+
+
 @lru_cache(maxsize=180)
 def county_data(county, mode, day, slot):
     meta = stations(county, date.today())
@@ -55,7 +103,7 @@ def county_data(county, mode, day, slot):
         hourly = mode == "last24h"
         if hourly:
             # Frost hourly sums are referenced at the end of each hour.
-            end = datetime.now(timezone.utc).replace(minute=0, second=0, microsecond=0) + timedelta(hours=1)
+            end = datetime.fromtimestamp(slot * 900, timezone.utc).replace(minute=0, second=0, microsecond=0) + timedelta(hours=1)
             start = end - timedelta(hours=24)
         else:
             start = day if mode == "day" else day.replace(day=1, month=1 if mode == "ytd" else day.month)
@@ -70,9 +118,11 @@ def county_data(county, mode, day, slot):
             **({} if hourly else {"wet_days": ("wet", "sum")})
         ).merge(meta, on="baseId")
         frame["expected"] = 24 if hourly else (end - start).days
+        notes = _screen(obs, meta, start, end, hourly)
+        frame["quality_note"] = frame.baseId.map(notes)
     frame = frame.dropna(subset=["lat", "lon", "value"]).drop_duplicates("baseId")
     fields = ["baseId", "name", "lat", "lon", "value", "referenceTime", "wet_days",
-              "count", "expected", "value_min", "value_max"]
+              "count", "expected", "quality_note", "value_min", "value_max"]
     return json.loads(
         frame[[c for c in fields if c in frame]].to_json(orient="records", date_format="iso", double_precision=5)
     )

@@ -139,10 +139,35 @@ def nyheter(sider):
             tekst = "Soltimene er beregnet fra varslet skydekke. " + tekst
         dato = p.get("datoer", {}).get(felt, "")
         saker.append(dict(id="sak-"+k, type=felt, period=k, title=title, intro=intro,
-                          label=PERIODER[k], time=tid, heading=navn+" "+dato,
+                          label=f"Døgnmåling {dato}" if not frem and dato else PERIODER[k], time=tid, heading=navn+" "+dato,
                           text=tekst, rows=rader, unit=enhet, note=p.get("lead",""),
                           source="Yr" if frem else "Frost"))
     return saker
+
+
+KILDE = {"neste": "Yr", "uke": "Yr", "sist": "Frost", "mnd": "Frost", "aar": "Frost", "live": "nedbørskartet"}
+
+
+def fra_redaksjon(red):
+    """Gjør redaksjonens saker om til formen malen bruker."""
+    from scripts.vaer_redaksjon import PERIODER as RP
+
+    def mal(sid):
+        s = red["saker"][sid]
+        label = RP.get(s["periode"], "")
+        if s.get("landsdel"):
+            label += " · " + s["landsdel"]
+        return dict(id="sak-" + sid, type=s.get("scene") or "vaat", period=s["periode"] if s["periode"] in PERIODER else "sist",
+                    title=s["overskrift"], intro=s["ingress"], text=s.get("tekst", ""), rows=s.get("rader") or [],
+                    unit=s.get("enhet", ""), heading=s.get("heading") or "", note="", label=label,
+                    time=red.get("laget_tekst", ""), source=KILDE.get(s["periode"], "Yr og Frost"),
+                    desk=s["desk"], landsdel=s.get("landsdel", ""), by=s.get("by"))
+    saker = [mal(i) for i in red.get("rekkefolge", []) if i in red.get("saker", {})]
+    rundt = [(d, mal(i)) for d, i in red.get("landet_rundt", {}).items() if i in red.get("saker", {})]
+    alle = {s["id"]: s for s in saker + [m for _, m in rundt]}
+    strom = [dict(x, lenke="#sak-" + x["id"] if "sak-" + x["id"] in alle else "#tall")
+             for x in red.get("strom", [])[:12]]
+    return saker, rundt, list(alle.values()), strom
 
 
 def vis():
@@ -168,7 +193,22 @@ def vis():
         if alder > dict(neste=4, uke=6, sist=12, mnd=24, aar=48)[k]*3600:
             continue
         sider[k] = (p, *sak(k, p), datetime.fromtimestamp(ts, OSLO).strftime("%d.%m kl. %H.%M"))
-    svar = make_response(render_template("ver/vaeravis.html", sider=sider, saker=nyheter(sider), felt=FELT,
+    regn = data.get("regn24")
+    if regn and 0 <= naa.timestamp() - regn["slutt"] < 5400:
+        regn = dict(regn, tid=datetime.fromtimestamp(regn["slutt"], OSLO).strftime("%d.%m. kl. %H"))
+    else:
+        regn = None
+    saker, rundt, lesbare, strom, red = nyheter(sider), [], None, [], {}
+    try:
+        from scripts import vaer_redaksjon
+        red = vaer_redaksjon.forside(data) if sider else {}
+        if red.get("rekkefolge"):
+            saker, rundt, lesbare, strom = fra_redaksjon(red)
+    except Exception:
+        current_app.logger.exception("Værredaksjonen feilet, bruker enkel forside")
+    svar = make_response(render_template("ver/vaeravis.html", sider=sider, regn=regn, saker=saker, felt=FELT,
+        rundt=rundt, lesbare=lesbare or saker, strom=strom, byer=red.get("byer") or [],
+        red_kilde=red.get("kilde"), red_tid=red.get("laget_tekst"),
         perioder=PERIODER, tall=tall, dag=dag, igaar=dag-timedelta(days=1),
         maal=dag+timedelta(days=1 if naa.hour < 21 else 2), fasit=fasit,
         historie=historiske, fakta=fakta, avvik=data.get("uvanlig", []) if "mnd" in sider else []))

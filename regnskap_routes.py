@@ -2248,3 +2248,6 @@ def regnskap_hub():
         active_module=active_module,
         primary_module="api",
     )
+
+import historikk_v2
+regnskap_bp.add_url_rule('/historikk', 'historikk_v2', historikk_v2.history_view, methods=['GET'])

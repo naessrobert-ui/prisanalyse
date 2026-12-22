@@ -132,6 +132,23 @@
   .kilde { font-size: 11px; padding: 1px 6px; border-radius: 6px; border: 1px solid var(--line); color: var(--text-2); }
   .kilde.ba { border-color: #338ced; color: #cce3fd; }
   .statuslinje { font-size: 12px; color: #f2c38b; margin-bottom: 8px; display: none; }
+.yrkeknapp,.yrkeboks button{cursor:pointer;border:1px solid var(--line);border-radius:8px;background:#183453;color:#eaf4ff;padding:8px 12px;font:inherit}
+.yrkeknapp:hover,.yrkeboks button:hover{background:#265384}
+.yrkeboks button:disabled{opacity:.42;cursor:default}
+.yrkevalg,.yrkesider{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:12px 0}
+.yrkevalg input{min-width:0;flex:1 1 225px}
+.yrkerutenett{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(215px,100%),1fr));gap:8px}
+.yrkerutenett button{display:flex;justify-content:space-between;gap:6px;text-align:left}
+.yrkerutenett b,.yrkeboks .yrkelink{color:#8ec9ff}
+.yrkeboks td:first-child,.yrkeboks td:nth-child(3){text-align:left;white-space:normal;min-width:145px;max-width:240px}
+.yrkeboks td small{display:block;color:#adbed1}
+.yrkeboks th button,.yrkeboks .yrkelink{border:0;background:transparent;text-align:left;padding:3px 0}
+.yrkeboks th{position:sticky;top:0;background:#17283c;z-index:1}
+.yrkeboks .tile .v{font-size:clamp(13px,2vw,19px);font-variant-numeric:tabular-nums}
+.yrkeboks input[hidden]{display:none}
+.yrkesider{justify-content:space-between}
+@media(max-width:600px){.yrkeboks .tiles{grid-template-columns:1fr}.yrkeboks .tile{display:flex;justify-content:space-between;align-items:center}.sok .sok-treff{width:min(90vw,420px);right:auto;left:0}}
+
 </style>
 </head>
 <body>
@@ -159,7 +176,7 @@
     </div>
     <span id="fraBoks" style="display:none"><select id="fra" aria-label="Fra år"></select></span>
     <div class="sok">
-      <input type="search" id="sok" placeholder="Søk på kommune, postnummer eller person …" autocomplete="off">
+      <input type="search" id="sok" placeholder="Søk på sted, person eller aksjonær …" autocomplete="off">
       <div class="sok-treff" id="sokTreff"></div>
     </div>
   </div>
@@ -1008,7 +1025,9 @@
       } else {
         const utvid = S.niva === "kommune" && S.liste === "utvidet" && harPostnrAar(S.aar);
         const url = "/skatt/api/" + (S.niva === "kommune" ? "kommune/" : "postnr/") + encodeURIComponent(kode) + "?aar=" + S.aar + (utvid ? "&utvid=1" : "");
-        const j = await hentJson(url);
+        const valgtNivaa=nivaa25.value;
+        const j = await hentJson(url+'&nivaa25='+valgtNivaa);
+        if(valgtNivaa!==nivaa25.value)return;
         if (listeKode !== kode) return;
         listeData = j; settStatus(""); visListe();
       }
@@ -1016,6 +1035,18 @@
       listeData = null; periodeData = null;
       boks.innerHTML = '<div class="tomt">' + esc(e.message) + '</div>';
     }
+  }
+  const valg25=document.createElement('label');
+  valg25.innerHTML='Skattekobling <select><option value="0">Standard</option><option value="1">+ Sannsynlige</option><option value="2">+ Sannsynlige og mulige</option></select>';
+  document.getElementById('sok').parentElement.before(valg25);
+  const nivaa25=valg25.querySelector('select');
+  nivaa25.onchange=()=>{if(listeKode && S.listeModus==='aar')hentListe(listeKode)};
+  function sumHode25(year) {
+    return Number(year)===2025?'<th title="Estimert lønn pluss direkte resultatandel. Krever begge tall. Mulig navnetreff.">Lønn + resultat 2025</th><th>Resultatandel 2025</th>':'';
+  }
+  function sumRad25(r,year) {
+    const mark=r.nivaa25?'<small> ('+(r.nivaa25===1?'sannsynlig':'mulig')+', geografi avviker eller mangler)</small>':r.mulig25?'<small title="Mulig treff basert på første fornavn, etternavn, fødselsår og geografi"> (mulig treff)</small>':'';
+    return Number(year)===2025?'<td>'+kr(r.sum25)+'</td><td>'+kr(r.andel25)+(r.andel25==null?'':mark)+'</td>':'';
   }
   function visListe() {
     const boks = document.getElementById("liste");
@@ -1027,10 +1058,10 @@
     const l = S.niva === "postnr" ? "inntekt" : S.liste;
     const rader = (listeData.lister || {})[l] || [];
     if (!rader.length) { boks.innerHTML = '<div class="tomt">Ingen personer på listen i ' + esc(S.aar) + '.</div>'; return; }
-    const h = '<thead><tr><th>#</th><th class="v">Navn</th><th>Født</th><th>Inntekt</th><th>Formue</th><th>Skatt</th><th title="Estimert formuesskatt (inngår i skatten)">Formuesskatt</th>' +
+    const h = '<thead><tr><th>#</th><th class="v">Navn</th><th>Født</th><th>Inntekt</th>' + sumHode25(S.aar) + '<th>Formue</th><th>Skatt</th><th title="Estimert formuesskatt (inngår i skatten)">Formuesskatt</th>' +
       '<th title="Skatt på utbyttet som trengs for å betale formuesskatten (est.)">+ utbytteskatt</th><th title="Estimert lønn/personinntekt">Est. lønn</th><th title="Estimert finansinntekt">Est. finans</th><th class="v">Profil</th></tr></thead>';
     const b = rader.map(r => '<tr><td>' + r.plass + '</td><td class="navn" data-n="' + esc(r.navn) + '" data-f="' + esc(r.fodselsaar) + '">' + esc(tittelNavn(r.navn)) + '</td><td>' + esc(r.fodselsaar || "") +
-      '</td><td>' + kr(r.inntekt) + '</td><td>' + kr(r.formue) + '</td><td>' + kr(r.skatt) + '</td><td>' + kr(r.formuesskatt) + '</td><td>' + (r.utbytteskatt_fs ? kr(r.utbytteskatt_fs) : "–") +
+      '</td><td>' + kr(r.inntekt) + '</td>' + sumRad25(r,S.aar) + '<td>' + kr(r.formue) + '</td><td>' + kr(r.skatt) + '</td><td>' + kr(r.formuesskatt) + '</td><td>' + (r.utbytteskatt_fs ? kr(r.utbytteskatt_fs) : "–") +
       '</td><td>' + kr(r.personinntekt_est) + '</td><td>' + kr(r.finansinntekt_est) +
       '</td><td class="v"><span class="profil">' + esc(PROFIL[r.profil] || r.profil || "") + '</span></td></tr>').join("");
     boks.innerHTML = '<table>' + h + '<tbody>' + b + '</tbody></table>';
@@ -1040,7 +1071,7 @@
   function visUtvidet(boks) {
     const rader = listeData.utvidet, info = listeData.utvidet_info || {};
     if (!rader.length) { boks.innerHTML = '<div class="tomt">Ingen personer på listene i ' + esc(S.aar) + '.</div>'; return; }
-    const h = '<thead><tr><th>#</th><th class="v">Navn</th><th>Født</th><th>Inntekt</th><th>Formue</th><th>Skatt</th>' +
+    const h = '<thead><tr><th>#</th><th class="v">Navn</th><th>Født</th><th>Inntekt</th>' + sumHode25(S.aar) + '<th>Formue</th><th>Skatt</th>' +
       '<th class="v" title="VG = topp 100 i kommunen, BA = topp 15 i postnummeret">Kilde</th><th class="v">Postnr.</th><th class="v">Profil</th></tr></thead>';
     let forrigeSikker = true;
     const b = rader.map(r => {
@@ -1048,7 +1079,7 @@
       forrigeSikker = !r.usikker_plass;
       const plassTips = [r.vg_plass && ("VG plass " + r.vg_plass), r.ba_plass && ("BA plass " + r.ba_plass + " i " + r.postnummer)].filter(Boolean).join(", ");
       return '<tr class="' + kls + '"><td title="' + esc(plassTips) + '">' + r.plass + '</td><td class="navn" data-n="' + esc(r.navn) + '" data-f="' + esc(r.fodselsaar) + '">' +
-        esc(tittelNavn(r.navn)) + '</td><td>' + esc(r.fodselsaar || "") + '</td><td>' + kr(r.inntekt) + '</td><td>' + kr(r.formue) + '</td><td>' + kr(r.skatt) +
+        esc(tittelNavn(r.navn)) + '</td><td>' + esc(r.fodselsaar || "") + '</td><td>' + kr(r.inntekt) + '</td>' + sumRad25(r,S.aar) + '<td>' + kr(r.formue) + '</td><td>' + kr(r.skatt) +
         '</td><td class="v"><span class="kilde' + (r.kilde === "BA" ? " ba" : "") + '">' + esc(r.kilde) + '</span></td><td class="v">' + esc(r.postnummer || "") +
         '</td><td class="v"><span class="profil">' + esc(PROFIL[r.profil] || r.profil || "") + '</span></td></tr>';
     }).join("");
@@ -1093,12 +1124,124 @@
 
   // ---------------------------------------------------------------- personer
   function normNavn(s) { return String(s || "").toLocaleLowerCase("nb-NO").split(/\s+/).filter(Boolean).join(" "); }
+function personPanel(m,p){
+  const nav=document.createElement("div"), pane=document.createElement("section");
+  nav.style.cssText="display:flex;gap:5px;flex-wrap:wrap;margin:16px 0";
+  const original=[...m.children].slice(3);
+  m.insertBefore(nav,original[0]); nav.after(pane);
+  let data,year,index=0,chosen=new Set(),loading=false;
+  const eierValgPerAar=new Map();
+  const tabs=["Skatt","Eierskap","Regnskap","Inntjening","Formue"];
+  const money=x=>x==null?"–":nf0.format(x);
+  const pct=x=>x==null?"–":nf2.format(x*100)+" %";
+  function table(head,rows){
+    return '<div class="tabell-boks" style="overflow:auto"><table><thead><tr>'+head.map(h=>'<th>'+esc(h)+'</th>').join('')+'</tr></thead><tbody>'+rows.map(row=>'<tr>'+row.map((v,i)=>'<td class="'+(i?'':'v')+'">'+v+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>';
+  }
+  const note=t=>'<p style="color:#b3c5da;font-size:13px;line-height:1.55">'+t+'</p>';
+  const label=c=>esc(c.title)+'<br><small>'+esc(c.org)+'</small>';
+  function show(){
+    original.forEach(el=>el.hidden=index!==0);
+    [...nav.children].forEach((b,i)=>{b.style.background=Number(b.dataset.tab)===index?"#226ab9":"#162538";b.setAttribute("aria-pressed",String(Number(b.dataset.tab)===index));});
+    pane.innerHTML="";
+    if(!index){if(typeof persongraf!=="undefined"&&persongraf)persongraf.resize();return;}
+    if(!data){pane.textContent="Henter eierposter …";return;}
+    if(data.error||!data.years.length){pane.textContent=data.error||"Ingen sikre navnetreff med fødselsår og datert eierpost. Dette utelukker ikke eierskap.";return;}
+    let a=data.years.find(x=>x.year===year)||data.years[0];
+    pane.innerHTML='<label>Eierår <select>'+data.years.map(x=>'<option '+(x.year===a.year?'selected':'')+'>'+x.year+'</option>').join("")+'</select></label> · Lokal regnskapskopi fra '+esc(data.stamp);
+    pane.querySelector("select").onchange=e=>{year=Number(e.target.value);show();};
+    pane.oninput=null;
+    if(a.blocked){pane.insertAdjacentHTML("beforeend",note("Motstridende treff. Kobling er stoppet for dette året."));return;}
+    if(!eierValgPerAar.has(a.year)){
+      const auto=a.companies.filter(c=>c.org && Number.isFinite(c.share) && c.share>0 && c.share<=1);
+      eierValgPerAar.set(a.year,new Set(auto.map(c=>c.org)));
+    }
+    chosen=eierValgPerAar.get(a.year);
+    const list=a.companies.filter(c=>chosen.has(c.org));
+    const basis=p.owner?"Valgt aksjonær. Ingen kobling til skattelistene.":a.postal?"Mulig treff på navn, fødselsår og postnummer.":"Mulig treff på navn og fødselsår uten postnummerkontroll.";
+    let html=note(basis+" Poster med kjent eierandel er forhåndsvalgt. Endre utvalget under Eierskap. Valgene gjelder mens profilen er åpen.");
+    if(index===1){
+      html+=table(["Selskap","Eierandel","Ta med"],a.companies.map((c,i)=>[label(c),pct(c.share),'<input type="checkbox" data-i="'+i+'" aria-label="Ta med '+esc(c.title)+'" '+(chosen.has(c.org)?'checked':'')+'>']));
+      html+=note("Ukjent eierandel vises med strek, blant annet ved flere aksjeklasser. Åpne Regnskap eller Inntjening etter valget.");
+    }else if(!list.length){
+      html+=note("Velg minst ett selskap under Eierskap først.");
+    }else if(index===2){
+      html+=table(["Selskap","Regnskapsår","Driftsinntekter","Lønnskostnad","Driftsresultat","Margin","Årsresultat","Egenkapital"],list.map(c=>{
+        let r=c.latest||c.account;
+        const period=c.latest?(r.y??"Ukjent")+" (siste)":c.supplemented?a.year+" (supplert)":r.y??"–";
+        return [label(c),esc(String(period)),money(r.sales),money(r.wages),money(r.ebit),pct(r.sales>0&&r.ebit!=null?r.ebit/r.sales:null),money(r.profit),money(r.equity)];
+      }))+note("Beløp i kroner for hele selskapet. Supplerte tall kommer fra aksjonæroversikten. Siste regnskap med annet eller ukjent år vises kun her og inngår ikke i beregningene for eieråret. Strek betyr at verdien mangler. Omsetningen viser ikke hvem som utførte oppdragene.");
+    }else if(index===3){
+      const part=(c,k)=>c.share==null||c.account[k]==null?null:c.share*c.account[k];
+      const valid=list.filter(c=>part(c,"profit")!=null);
+      html+='<h3>Andel av årsresultat · '+money(valid.length?valid.reduce((s,c)=>s+part(c,"profit"),0):null)+' kr</h3>';
+      html+=note(valid.length+' av '+list.length+' selskaper med grunnlag.'+(a.tax?' Personlig nettoinntekt i skattelisten samme år er '+money(a.tax.inntekt)+' kr.':' Ingen tilknyttede skattetall for dette året.'));
+      if(a.tax?.inntekt>0 && valid.length===list.length){
+        const ratio=valid.reduce((s,c)=>s+part(c,"profit"),0)/a.tax.inntekt;
+        html+=note("Resultatandelen er "+nf2.format(ratio)+" ganger nettoinntekten i skattelisten. Dette er en sammenligning av to ulike størrelser.");
+      }
+      html+=table(["Selskap","Eierandel","Resultatandel","Andel utbytte","Resultatandel etter utbytte"],list.map(c=>{
+        const r=part(c,"profit"),d=part(c,"div");
+        return [label(c),pct(c.share),money(r),money(d),money(r!=null&&d!=null?r-d:null)];
+      }))+note("Årssluttandel × årsresultat etter skatt. Ikke personlig lønn eller dokumentert utbetaling. Eierskifter, ulike aksjerettigheter og utbytter mellom valgte selskaper kan gi misvisende summer. Manglende utbytte regnes ikke som null.");
+    }else{
+      html+='<h3>Skattemessig nettoformue · '+money(a.tax?.formue)+' kr</h3>';
+      const verdier=list.map(c=>{
+        const r=c.account||{};
+        if(!(c.share>0 && c.share<=1) || !Number.isFinite(r.equity) || !Number.isFinite(r.profit)
+            || (r.y!=null && Number(r.y)!==a.year))return null;
+        const verdi=c.share*Math.max(0,r.equity,10*r.profit);
+        return {verdi,tillegg:verdi-c.share*Math.max(0,r.equity)};
+      });
+      const dekning=verdier.filter(Boolean);
+      const sumVerdi=dekning.reduce((v,x)=>v+x.verdi,0);
+      const merverdi=dekning.reduce((v,x)=>v+x.tillegg,0);
+      html+=table(["Selskap","Eierandel","Aksjeverdi","Merverdi over EK"],
+        list.map((c,i)=>[label(c),pct(c.share),money(verdier[i]?.verdi),money(verdier[i]?.tillegg)]));
+      if(dekning.length===list.length){
+        html+='<h3>Valgte aksjeposter · '+money(sumVerdi)+' kr</h3>';
+        if(Number.isFinite(a.tax?.formue)&&a.tax.formue>0){
+          html+='<h3 style="color:#96d6fb">Formue + merverdi · '+money(a.tax.formue+merverdi)+' kr</h3>';
+        }else html+=note("Ingen positiv skatteformue å beregne scenario fra.");
+      }else html+=note("Grunnlag for "+dekning.length+" av "+list.length+" valgte selskaper. Samlet scenario krever eierandel, egenkapital og årsresultat for alle i "+a.year+".");
+      html+=note("Modell for valgte poster i "+a.year+" · Eierandel × høyeste av 0, bokført egenkapital og 10 × årsresultat. Kun merverdi over positiv bokført egenkapital legges til. Faktisk skatteverdi er ukjent. Endringer her påvirker ikke den nattlige rangeringen.");
+      html+='<details><summary style="cursor:pointer">Alternativ beregning med egne verdier</summary>';
+      html+=table(["Selskap","Eierandel","Andel bokført EK","Anslått verdi av posten (kr)","Inkludert i skatteformuen (kr)"],list.map(c=>[label(c),pct(c.share),money(c.share!=null&&c.account.equity!=null?c.share*c.account.equity:null),...["Markedsverdi","Skatteverdi"].map(k=>'<input type="number" min="0" step="any" aria-label="'+k+' '+esc(c.title)+'" placeholder="Beløp" style="width:120px">')]));
+      html+='<h3><output></output></h3>'+note("Legg inn verdien av din valgte eierpost i begge kolonner. Scenarioet erstatter postens skatteverdi med markedsverdien. Bokført egenkapital brukes ikke som skatteverdi. Privat gjeld, bolig og øvrige verdier justeres ikke. Tallene lagres ikke.")+"</details>";
+    }
+    pane.insertAdjacentHTML("beforeend",html);
+    pane.querySelectorAll("[data-i]").forEach(box=>box.onchange=()=>{let key=a.companies[box.dataset.i].org;box.checked?chosen.add(key):chosen.delete(key);});
+    if(pane.querySelector("output")){
+      const calculate=()=>{
+        const vals=[...pane.querySelectorAll("input")].map(i=>i.valueAsNumber);
+        pane.querySelector("output").textContent=!(a.tax?.formue>0)?"Ingen positiv skatteformue for dette året.":vals.every(v=>Number.isFinite(v)&&v>=0)?"Justert scenario · "+money(vals.reduce((s,v,i)=>s+(i%2?-v:v),a.tax.formue))+" kr":"Fyll ut begge verdiene for hver post.";
+      };pane.oninput=calculate;calculate();
+    }else pane.oninput=null;
+  }
+  tabs.forEach((title,i)=>{
+    if(p.owner&&(i===0||i===4))return;
+    const b=document.createElement("button");b.type="button";b.dataset.tab=i;b.textContent=title;
+    b.style.cssText="padding:8px 12px;color:white;border:1px solid #344862;border-radius:7px;cursor:pointer";
+    b.onclick=async()=>{
+      index=i;show();
+      if(!i||data||loading)return;
+      loading=true;
+      try{
+        const r=await fetch(p.owner?"/skatt/api/aksjonaersok":"/skatt/api/personanalyse",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(p.owner||{name:p.navn,birth:p.fodselsaar})});
+        if(!r.ok)throw Error();
+        data=await r.json();show();
+      }catch{pane.textContent="Kunne ikke hente data. Prøv igjen.";}
+      finally{loading=false;}
+    };nav.append(b);
+  });
+  if(p.owner)nav.firstElementChild.click();else show();
+}
+
   async function visPerson(navn, fodselsaar) {
     const bak = document.getElementById("modalBak"), m = document.getElementById("modal");
     bak.style.display = "flex";
     m.innerHTML = '<button class="lukk" id="lukk">Lukk</button><div class="tomt">Laster …</div>';
     try {
-      const p = await hentJson("/skatt/api/person?navn_sok=" + encodeURIComponent(normNavn(navn)) + "&fodselsaar=" + encodeURIComponent(fodselsaar));
+      const p = await hentJson("/skatt/api/person?nivaa25="+nivaa25.value+"&navn_sok=" + encodeURIComponent(normNavn(navn)) + "&fodselsaar=" + encodeURIComponent(fodselsaar));
       const rader = [];
       p.vg.forEach(r => rader.push({ aar: r.aar, sted: r.kommunenavn || r.kommune, kilde: "VG",
         plass: [r.p_inntekt && ("I" + r.p_inntekt), r.p_formue && ("F" + r.p_formue), r.p_skatt && ("S" + r.p_skatt)].filter(Boolean).join(" "), r }));
@@ -1110,10 +1253,18 @@
       m.innerHTML = '<button class="lukk" id="lukk">Lukk</button><h2 style="margin:0">' + esc(tittelNavn(p.navn)) + '</h2>' +
         '<div class="meta" style="color:var(--text-2);margin-bottom:10px">Født ' + esc(p.fodselsaar) + ' · ' + rader.length + ' oppføringer</div>' +
         '<div class="chart-box" style="height:240px"><canvas id="personGraf"></canvas></div>' +
-        '<div class="tabell-boks" style="max-height:50vh"><table><thead><tr><th>År</th><th class="v">Sted</th><th class="v">Liste</th><th>Inntekt</th><th>Formue</th><th>Skatt</th><th>Formuesskatt</th><th>+ utbytteskatt</th><th>Est. lønn</th><th>Est. finans</th><th>Eff. skatt</th></tr></thead><tbody>' +
+        '<div class="tabell-boks" style="max-height:50vh"><table><thead><tr><th>År</th><th class="v">Sted</th><th class="v">Liste</th><th>Inntekt</th><th>Formue</th><th>Skatt</th><th>Formuesskatt</th><th>+ utbytteskatt</th><th>Est. lønn</th><th>Est. finans</th><th>Eff. skatt</th>' + sumHode25(perAar[2025]?2025:0) + '</tr></thead><tbody>' +
         rader.map(x => '<tr><td>' + x.aar + '</td><td class="v">' + esc(x.sted) + '</td><td class="v">' + esc(x.kilde + " " + x.plass) + '</td><td>' + kr(x.r.inntekt) + '</td><td>' + kr(x.r.formue) + '</td><td>' + kr(x.r.skatt) +
-          '</td><td>' + kr(x.r.formuesskatt) + '</td><td>' + (x.r.utbytteskatt_fs ? kr(x.r.utbytteskatt_fs) : "–") + '</td><td>' + kr(x.r.personinntekt_est) + '</td><td>' + kr(x.r.finansinntekt_est) + '</td><td>' + (x.r.effektiv_skatt != null ? nf1.format(x.r.effektiv_skatt) + " %" : "–") + '</td></tr>').join("") +
+          '</td><td>' + kr(x.r.formuesskatt) + '</td><td>' + (x.r.utbytteskatt_fs ? kr(x.r.utbytteskatt_fs) : "–") + '</td><td>' + kr(x.r.personinntekt_est) + '</td><td>' + kr(x.r.finansinntekt_est) + '</td><td>' + (x.r.effektiv_skatt != null ? nf1.format(x.r.effektiv_skatt) + " %" : "–") + '</td>' + sumRad25(x.r,perAar[2025]?2025:0) + '</tr>').join("") +
         '</tbody></table></div><div class="note">Liste: I = plass på inntektslisten, F = formue, S = skatt. Navnelike personer med samme fødselsår slås sammen. «+ utbytteskatt» er skatten på utbyttet som trengs for å betale formuesskatten (est.).</div>';
+      personPanel(m,p);
+      ownerSummary(m,p);
+      if(p.yrker?.length){
+        const detail=document.createElement("p");
+        detail.textContent="Yrkeslister · "+p.yrker.join(" / ");
+        detail.style.color="#90cfed";
+        m.querySelector(".meta").after(detail);
+      }
       if (persongraf) persongraf.destroy();
       persongraf = new Chart(document.getElementById("personGraf"), {
         type: "line",
@@ -1138,33 +1289,362 @@
 
   let sokTimer = null;
   const sokInput = document.getElementById("sok"), sokTreff = document.getElementById("sokTreff");
+  async function ownerSearch(q,nr,dest){
+    if(nr!==sokNr||!dest||!dest.isConnected)return;
+    const msg=t=>{dest.textContent=t;};
+    try{
+      const response=await fetch("/skatt/api/aksjonaersok",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({q})});
+      if(!response.ok)throw Error();
+      const result=await response.json();
+      if(nr!==sokNr||!dest||!dest.isConnected)return;
+      if(result.error)return msg(result.error);
+      if(!result.hits.length)return msg("Ingen treff i aksjonærregisteret");
+      const fragment=document.createDocumentFragment();
+      result.hits.forEach(hit=>{
+        const row=document.createElement("div"), meta=document.createElement("small");
+        row.dataset.owner="1";
+        row.textContent=tittelNavn(hit.name)+" ("+hit.birth+")";
+        meta.textContent=[hit.place,hit.year].filter(Boolean).join(" · ");
+        row.append(meta);
+        row.onclick=()=>{
+          sokTreff.style.display="none";
+          const m=document.getElementById("modal");
+          document.getElementById("modalBak").style.display="flex";
+          if(persongraf){persongraf.destroy();persongraf=null;}
+          m.innerHTML='<button class="lukk" id="lukk">Lukk</button><h2 style="margin:0">'+esc(tittelNavn(hit.name))+'</h2><div class="meta">'+esc(["Aksjonærregisteret",hit.birth,hit.place].filter(Boolean).join(" · "))+'</div><div>Visning uten kobling til skattelistene.</div>';
+          personPanel(m,{owner:hit});
+        };
+        fragment.append(row);
+      });
+      if(result.more){
+        const more=document.createElement("div");more.textContent="Viser 20 treff. Skriv mer av navnet for å avgrense.";fragment.append(more);
+      }
+      dest.replaceWith(fragment);
+    }catch{msg("Kunne ikke hente aksjonærer.");}
+  }
+
+  let yrkesvalg=[];
+  const yrkeTittel=s=>s.charAt(0).toUpperCase()+s.slice(1)+(s.includes(" · ")?"":" · 2025");
+  const yrkeKnapp=document.createElement("button");
+  yrkeKnapp.type="button";
+  yrkeKnapp.textContent="Yrker";
+  yrkeKnapp.className="yrkeknapp";
+  sokInput.parentElement.before(yrkeKnapp);
+  sokInput.placeholder="Søk på yrke, navn eller sted …";
+  const yrkeLast=hentJson("/skatt/api/yrkesliste").then(j=>{
+    yrkesvalg=j.yrker||[];
+  }).catch(()=>{yrkeKnapp.title="Kunne ikke hente yrkene";});
+  function yrkeListe(q){
+    const ord=q.toLowerCase().trim().replace(/leger$/,"lege");
+    const treff=yrkesvalg.slice().sort((a,b)=>Number(b.yrke.startsWith(ord))-Number(a.yrke.startsWith(ord))).filter(x=>(x.yrke+" "+({analytiker:"finansanalytiker",forvalter:"fondsforvalter kapitalforvalter",advokat:"advokatpartner",revisjonspartner:"revisor"}[x.yrke]||"")).toLowerCase().includes(ord));
+    return treff.length?'<div class="gruppe">Yrker</div>'+treff.map(x=>'<div data-job="'+esc(x.yrke)+'">'+esc(yrkeTittel(x.yrke))+'<small>'+x.antall+' oppføringer · Åpne tabell</small></div>').join(""):"";
+  }
+  yrkeKnapp.onclick=async()=>{await yrkeLast;visYrke("");};
+  function visYrke(start){
+    sokTreff.style.display="none";
+    const m=document.getElementById("modal");
+    if(persongraf){persongraf.destroy();persongraf=null;}
+    document.getElementById("modalBak").style.display="flex";
+    m.innerHTML='<button class="lukk" id="lukk">Lukk</button><h2 style="margin:0 0 12px">Yrkeslister</h2><section class="yrkeboks"></section>';
+    const box=m.querySelector(".yrkeboks");
+    if(!yrkesvalg.length){box.textContent="Kunne ikke laste yrkeslistene. Last siden på nytt.";return;}
+    box.innerHTML='<div class="yrkevalg"><select aria-label="Velg yrke"><option value="">Alle yrker</option>'+yrkesvalg.map(x=>'<option value="'+esc(x.yrke)+'">'+esc(yrkeTittel(x.yrke))+' ('+x.antall+')</option>').join("")+'</select><input type="search" aria-label="Avgrens tabell" placeholder="Navn, firma, kommune eller fødselsår"></div><div class="yrkeresultat" aria-live="polite"></div>';
+    const sel=box.querySelector("select"),filter=box.querySelector("input"),out=box.querySelector(".yrkeresultat");
+    sel.value=start;
+    let sort="inntekt",desc=true,page=0,seq=0,timer;
+    const extra=document.createElement("div");
+    extra.className="yrkesider";
+    extra.innerHTML='<div class="yrkevalg" style="margin:0"><button data-mode="skatt">Skatt</button><label>Skattekobling <select data-yrkenivaa><option value="0">Standard</option><option value="1">+ Sannsynlige</option><option value="2">+ Sannsynlige og mulige</option></select></label><button data-mode="sum25">Lønn + resultat 2025</button><button data-mode="resultat">Inntjening</button><button data-mode="verdi">Formue</button></div><label><input type="checkbox"> Bare med eiertall</label>';
+    out.before(extra);
+    const only=extra.querySelector("input");
+    const noYearLabel=document.createElement('label');
+    noYearLabel.innerHTML='<input type="checkbox" data-utenaar25> Ta med treff uten fødselsår';
+    only.parentElement.after(noYearLabel);
+    const noYear=noYearLabel.querySelector('input');
+    const heads={sum25:[["sum25","Lønn + resultat 2025"],["lonn25","Est. lønn 2025"],["andel25","Resultatandel 2025"]],skatt:[["inntekt","Inntekt"],["formue","Formue"],["skatt","Skatt"]],resultat:[["inntekt","Inntekt"],["profit","Resultatandel"],["combined","Scenario, inntekt + resultat"],["avg3","Snitt resultat 2023–25"],["sales","Omsetningsandel"],["ebit","Driftsresultatandel"]],verdi:[["formue","Skatteformue"],["value","Aksjeverdi"],["scenario","Formue + merverdi"],["gain","Merverdi"],["value3","Aksjeverdi med snitt"],["gain3","Merverdi med snitt"],["scenario3","Formue + merverdi med snitt"]]};
+    let mode="skatt";
+    function view(){
+      extra.querySelector('[data-yrkenivaa]').parentElement.style.display=mode==='sum25'?'inline':'none';
+      noYearLabel.hidden=mode!=='sum25';
+      only.nextSibling.textContent=mode==="sum25"?" Bare med begge tall":" Bare med eiertall";
+      extra.hidden=!sel.value;
+      extra.style.display=sel.value?"flex":"none";
+      only.parentElement.style.display=mode==="skatt"?"none":"inline";
+      extra.querySelectorAll("[data-mode]").forEach(b=>{
+        const active=b.dataset.mode===mode;
+        b.setAttribute("aria-pressed",String(active));b.style.background=active?"#226ab9":"";
+      });
+    }
+    extra.querySelectorAll("[data-mode]").forEach(b=>b.onclick=()=>{
+      mode=b.dataset.mode;sort=mode==="sum25"?"sum25":mode==="skatt"?"inntekt":mode==="resultat"?"combined":"scenario";
+      desc=true;page=0;draw();
+    });
+    only.onchange=()=>{page=0;draw();};
+    noYear.onchange=extra.querySelector('[data-yrkenivaa]').onchange=only.onchange;
+    function info(j){
+      const year=esc(sel.value.split(" · ")[1]||"2025");
+      if(mode==="skatt")return "";
+      if(mode==="sum25")return (noYear.checked?'<p class="note">Uten fødselsår i kilden (2025) krever standardvalget navn og samsvarende skattebeløp. Sannsynlige inkluderer fullt navn og kommune. Mulige inkluderer unikt fullt navn. Slå av «Bare med begge tall» for å se resultatandel alene.</p>':'')+'<p class="note"><strong>'+j.counts.sum25+' av '+j.before+' med begge tall</strong>. Yrkeslisten gjelder '+year+'. Alle beløp her gjelder 2025. Estimert lønn pluss eierens andel av årsresultatet i direkte eide selskaper. Dette er beregnet inntjening, ikke utbetalt lønn. Strek betyr at grunnlaget mangler. Navnelikhet kan gi feil treff.</p>';
+      const metric=mode==="resultat"?"profit":"value";
+      const help=mode==="resultat"?"Nettoinntekt pluss andel av årsresultat etter selskapsskatt er et scenario. Dette er ikke lønn. Utbytte kan telles dobbelt. Resultatet kan inkludere engangsgevinster.":"Aksjeverdi per post er eierandel × høyeste av 0, bokført egenkapital og 10 × årsresultat. Til skatteformuen legger vi bare merverdien over positiv bokført egenkapital. Skatteverdien av aksjene er ukjent, så totalen er et scenario.";
+      return '<p class="note"><strong>Skatt '+year+' · Direkte eierskap 2025 · Regnskap 2025, ellers 2024</strong><br>År under navnet viser regnskapsår med antall selskaper i parentes. Mulige navnetreff. Summene kan blande år.<br>'+j.counts[metric]+' av '+j.before+' med beregningsgrunnlag'+(j.stamp?' · Oppdatert '+esc(j.stamp):'')+'</p><details class="note"><summary>Hvordan leser jeg eiertallene?</summary>'+help+' Alle selskapstall er vektet med direkte eierandel ved utgangen av 2025. Strek betyr at ett eller flere tall mangler, eller at vi mangler et entydig treff. Snitt krever årsresultat i 2023, 2024 og 2025 for alle poster. Verdien med snitt bruker 2025-egenkapital og 10 × snittresultatet i samme modell. * betyr at postnummer ikke er kontrollert. Navn og fødselsår kan gi feil treff.</details>';
+    }
+    const fmt=n=>n==null?"–":nf0.format(n);
+    async function draw(){
+      const token=++seq;
+      view();
+      const columns=[["navn","Navn"],["fodselsaar","Født"],["firma","Firma / kommune"],...heads[mode]];
+      filter.hidden=!sel.value;
+      if(!sel.value){
+        out.innerHTML='<div class="yrkerutenett">'+yrkesvalg.map(x=>'<button data-valg="'+esc(x.yrke)+'">'+esc(yrkeTittel(x.yrke))+' <b>'+x.antall+'</b></button>').join("")+'</div>';
+        out.querySelectorAll("[data-valg]").forEach(b=>b.onclick=()=>{sel.value=b.dataset.valg;sel.onchange();});
+        return;
+      }
+      out.textContent="Henter yrkeslisten …";
+      try{
+        const response=await fetch("/skatt/api/yrkesliste",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({yrke:sel.value,filter:filter.value,sort,desc,page,mode,withoutYear:noYear.checked,level:Number(extra.querySelector('[data-yrkenivaa]').value),only:only.checked})});
+        if(!response.ok)throw Error();
+        const j=await response.json();
+        if(token!==seq||!box.isConnected)return;
+        page=j.page;
+        const header=columns.map(([key,label])=>'<th aria-sort="'+(key===sort?(desc?"descending":"ascending"):"none")+'"><button data-sort="'+key+'">'+label+(key===sort?(desc?" ↓":" ↑"):"")+'</button></th>').join("");
+        const rows=j.rows.map((r,i)=>'<tr><td>'+(r.koblet?'<button class="yrkelink" data-person="'+i+'">'+esc(tittelNavn(r.navn))+'</button>':esc(tittelNavn(r.navn)))+'<small>'+esc(r.kilder)+(r.avvik?" · Kildeavvik":"")+(mode==="skatt"?"":'<br>'+'Regnskap '+esc(r.period)+'<br>'+esc(r.coverage))+'</small></td><td>'+esc(r.fodselsaar||(r.aar_est?"Anslått "+r.aar_est:"–"))+'</td><td>'+esc(r.firma||"–")+'<small>'+esc(r.rolle)+'</small></td>'+heads[mode].map(([k])=>'<td>'+fmt(r[k])+'</td>').join("")+'</tr>').join("");
+        out.innerHTML=info(j)+'<p>'+j.total+' oppføringer · Beløp i kroner</p><div class="tiles">'+columns.slice(3,6).map(([k,l])=>'<div class="tile"><div class="l">Median '+l.toLowerCase()+'</div><div class="v">'+fmt(j.stats[k])+'</div><small>n = '+j.counts[k]+'</small></div>').join("")+'</div><p class="note">Utvalgte medielister. '+(sel.value.startsWith("lege · 2024")?"E24s 2 000 høyeste inntekter i legeutvalget. ":sel.value.startsWith("tannlege · ")?"E24s utvalg over to millioner i inntekt. ":sel.value==="fastlege"?"Lokalt utvalg fra Oppegård Avis. ":"")+'  Like oppføringer er samlet. Ved motstridende tall vises kilderadene separat. Enkelte tall er avrundet. Blå navn åpner skattehistorikken.</p><div class="tabell-boks" style="overflow:auto;max-height:42vh"><table><thead><tr>'+header+'</tr></thead><tbody>'+rows+'</tbody></table></div><div class="yrkesider"><button data-step="-1" '+(!page?"disabled":"")+'>Forrige</button><span>'+(j.total?(page*50+1)+"–"+(page*50+j.rows.length)+" av "+j.total:"Ingen treff")+'</span><button data-step="1" '+((page+1)*50>=j.total?"disabled":"")+'>Neste</button></div>';
+        out.querySelectorAll("[data-sort]").forEach(b=>b.onclick=()=>{const k=b.dataset.sort;desc=k===sort?!desc:!["navn","firma"].includes(k);sort=k;page=0;draw();});
+        out.querySelectorAll("[data-step]").forEach(b=>b.onclick=()=>{page+=Number(b.dataset.step);draw();});
+        out.querySelectorAll("[data-person]").forEach(b=>b.onclick=async()=>{
+          const row=j.rows[Number(b.dataset.person)];
+          const old=Array.from(m.childNodes);
+          const savedLevel=nivaa25.value;
+          if(mode==='sum25')nivaa25.value=extra.querySelector('[data-yrkenivaa]').value;
+          try{await visPerson(row.navn,row.fodselsaar)}finally{nivaa25.value=savedLevel}
+          const back=document.createElement("button");back.className="yrkeknapp";back.textContent="← Tilbake til yrkeslisten";
+          back.onclick=()=>{if(persongraf){persongraf.destroy();persongraf=null;}m.replaceChildren(...old);};
+          m.prepend(back);
+        });
+      }catch{if(token===seq)out.textContent="Kunne ikke hente tallene. Prøv Skatt eller kontroller eierjobben.";}
+    }
+    sel.onchange=()=>{filter.value="";page=0;draw();};
+    filter.oninput=()=>{seq++;clearTimeout(timer);page=0;timer=setTimeout(draw,230);};
+    draw();
+  }
+
+
+
   let sokNr = 0;
+;(()=>{
+const start=document.createElement("button");
+start.type="button";start.textContent="Norges eiere 2025";
+start.style.cssText="background:#086758;color:white;padding:8px 12px;border:0;border-radius:6px;cursor:pointer";
+document.getElementById("sok").parentElement.before(start);
+const label={val:"Aksjeverdi 1 år",val3:"Aksjeverdi 3 år",profit:"Resultatandel",equity:"Bokført EK",sales:"Omsetningsandel",ebit:"Driftsresultat",avg3:"Snittresultat 3 år",gain:"Merverdi",scenario:"Formue + merverdi",wageplus:"Est. lønn + resultat",divs:"Utbytteandel"};
+const fmt=new Intl.NumberFormat("nb-NO",{maximumFractionDigits:0}),kr=x=>x==null?"–":fmt.format(x);
+const pct=x=>x==null?"–":Number(x).toLocaleString("nb-NO",{style:"percent",maximumFractionDigits:4});
+const accounts=[
+ ["sales","Omsetning"],["ebit","Driftsresultat"],["margin","Driftsmargin"],
+ ["profit","Årsresultat"],["equity","Bokført EK"],["divs","Utbytte"],
+ ["avg3","Snittresultat 2023–25"],["val","Modellverdi 1 år"],["val3","Modellverdi 3 år"]
+];
+const margin=new Intl.NumberFormat("nb-NO",{style:"percent",maximumFractionDigits:1});
+function companyTable(rows){
+ const head=accounts.map(([,name])=>'<th scope="col">'+name+'</th>').join('');
+ const body=rows.map(x=>{
+   const info=[esc(x.org),x.owns_other?'Eier aksjer i andre selskap':'',x.classes>1?'Flere klasser':'',x.enhetsjustert?'Enhetsjustert':''].filter(Boolean).join(' · ');
+   const cells=accounts.map(([k])=>{
+     if(k==='margin')return '<td>'+(x.margin==null?'–':margin.format(x.margin))+'</td>';
+     return '<td>'+kr(x['company_'+k])+'<small>'+kr(x[k])+'</small></td>';
+   }).join('');
+   return '<tr><td><b>'+esc(x.title||x.org)+'</b><small>'+info+'</small></td>'+
+     '<td>Hele selskapet<small>Eierandel '+pct(x.share)+'</small></td>'+cells+'</tr>';
+ }).join('');
+ return '<table class="n25accounts"><thead><tr><th scope="col">Selskap</th><th scope="col">Grunnlag</th>'+head+'</tr></thead><tbody>'+body+'</tbody></table>';
+}
+start.onclick=()=>{
+ const d=document.createElement("dialog");
+ d.id="norge25";document.body.append(d);
+ d.innerHTML=`<style>
+ #norge25{color:#edf6ff;background:#102031;width:96vw;max-width:1580px;max-height:92vh;border:1px solid #42617b;border-radius:15px;padding:20px;font-size:14px}
+ #norge25::backdrop{background:#020910d9}
+ #norge25 button,#norge25 select,#norge25 input{background:#203d54;color:white;border:1px solid #54738a;border-radius:6px;padding:8px;font:inherit;cursor:pointer}
+ #norge25 input[type=search]{cursor:text;max-width:100%}
+ #norge25 h2{margin:0 0 8px}#norge25 p{font-size:13px;color:#c1d5e6;line-height:1.5}#norge25 button:disabled{opacity:.4}
+ #norge25 table{width:100%;white-space:nowrap;color:inherit;border-collapse:separate;border-spacing:0;font-variant-numeric:tabular-nums}
+ #norge25 th,#norge25 td{text-align:right;padding:9px;border-bottom:1px solid #2b445a}
+ #norge25 th{position:sticky;top:0;background:#20394f;z-index:2}
+ #norge25 td:first-child,#norge25 th:first-child{text-align:left;position:sticky;left:0;background:#182e42}
+ #norge25 th:first-child{z-index:3}#norge25 small{display:block;color:#a8bed1}
+ #norge25 .n25accounts td{vertical-align:top;line-height:1.5}
+ #norge25 .n25accounts td:first-child{white-space:normal;min-width:145px;max-width:240px;overflow-wrap:anywhere}
+ #norge25 .n25accounts small{font-size:13px;color:#9bdfd2}
+ #norge25 .n25accounts td:first-child small{color:#a8bed1}
+ #norge25 section{overflow:auto;max-height:52vh;margin:10px 0}
+ #norge25 .n25bar{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+ #norge25 .n25part{color:#ffce7d}#norge25 summary{cursor:pointer}
+ </style><button style="float:right" data-close>Lukk</button><h2>Norges eiere · 2025</h2><p data-stats></p>
+ <div class="n25bar"><input type="search" placeholder="Navn, poststed eller fødselsår" aria-label="Søk etter eier">
+ <label>Fylke <select data-county disabled><option value="">Alle fylker</option></select></label>
+ <label>Kommune <select data-town disabled><option value="">Alle kommuner</option></select></label>
+ <select aria-label="Sorter etter" data-key>${Object.entries(label).map(([k,v])=>'<option value="'+k+'">'+v+'</option>').join('')}</select>
+ <select aria-label="Minste eierandel i ett selskap" data-min>${[0,5,20,50,100].map(x=>'<option value="'+x+'">'+(x?'Minst '+x+' % i ett selskap':'Alle eierandeler')+'</option>').join('')}</select>
+ <label><input type="checkbox" data-part> Vis også delsummer</label>
+ <label><input type="checkbox" data-no> Landkode NO</label>
+ <label><input type="checkbox" data-tax> Med skattetreff</label>
+ <label>Skattekobling <select data-level><option value="0">Standard</option><option value="1">+ Sannsynlige</option><option value="2">+ Sannsynlige og mulige</option></select></label></div>
+ <p>Geografi følger eierens registrerte norske postnummer. Et postnummer kan dekke flere kommuner. Uten geografisk filter vises også eiere uten kjent kommune.</p>
+ <p data-message aria-live="polite"></p>
+ <p data-guide hidden>Regnskap 2025 i kroner. Øverst ser du hele selskapet. <span style="color:#9bdfd2">Under ser du eierens andel av beløpene.</span> Driftsmarginen gjelder hele selskapet. Selskapene er sortert etter eierens ettårige modellverdi.</p><section></section>
+ <div class="n25bar"><button data-back hidden>Tilbake til listen</button><button data-prev>Forrige</button><button data-next>Neste</button></div>
+ <p>Beløp i kroner. Gult viser delsummer. Strek betyr manglende grunnlag. Rangeringen gjelder registrerte direkte aksjeposter. Den viser ikke samlet privat formue.</p>
+ <details><summary>Metode, dekning og usikkerhet</summary><p>Personkandidater er gruppert på navn, fødselsår, poststed og land. Navnelike personer kan bli slått sammen. Ulike adresser kan dele én person. Standard bruker dagens navne- og geografikontroll. Sannsynlige treff har fullt navn og fødselsår. Mulige treff tillater også utelatte mellomnavn. For begge tilleggene avviker eller mangler geografien. Koblingene kan være feil. Skattebeløp endrer aldri eierpostene.</p>
+ <p>Hvert selskap verdsettes til høyeste av null, bokført egenkapital og ti ganger årsresultatet. Alternativet bruker snittet av tre hele år 2023–2025. 2025-andeler brukes for alle år. Merverdi måles over positiv bokført egenkapital per selskap. Justert formue er et scenario fordi aksjenes skatteverdi er ukjent. Lønn er et estimat. Resultat og utbytteandel er ikke dokumentert personlig utbetaling.</p>
+ <p>Aksjeantall brukes ved felles nevner, uten korreksjon for særrettigheter. Tvetydige og dupliserte poster holdes utenfor beløpene. Selskap som selv eier aksjer er markert uten å legge til datterselskapenes resultater. Regnskap fra 2025 suppleres fra siste regnskap med samme år. Første kolonne med beløp styrer rangeringen. Dekning vises for hvert mål.</p><p data-details></p></details>`;
+ const get=q=>d.querySelector(q),out=get('section'),msg=get('[data-message]'),back=get('[data-back]'),next=get('[data-next]'),prev=get('[data-prev]'),bar=get('.n25bar');
+ const county=get('[data-county]'),town=get('[data-town]');
+ let geo;
+ function fill(select,items){
+   select.options.length=1;
+   items.sort((a,b)=>a[1].localeCompare(b[1],'nb')).forEach(([k,n])=>select.add(new Option(n,k)));
+   select.disabled=false;
+ }
+ function towns(){
+   fill(town,Object.entries(geo.towns).filter(([k])=>k.startsWith(county.value)).map(([k,n])=>[k,n+' ('+k+')']));
+   town.value='';
+ }
+ let page=0,saved=0,person=null,version,seq=0,timer;
+ d.onclose=()=>{clearTimeout(timer);d.remove()};get('[data-close]').onclick=()=>d.close();
+ async function draw(){
+   const nr=++seq,key=get('[data-key]').value;
+   get("[data-guide]").hidden=!person;
+   msg.textContent="Henter data …";next.disabled=prev.disabled=true;out.replaceChildren();
+   try{
+    const r=await fetch('/skatt/api/norges-eiere-2025',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({areas:!geo,level:Number(get('[data-level]').value),county:county.value,town:town.value,page,sort:key,term:get('input').value,minimum:Number(get('[data-min]').value),partial:get('[data-part]').checked,no:get('[data-no]').checked,tax:get('[data-tax]').checked,id:person?.id,version})});
+    if(!r.ok)throw Error(r.status===409?'Registeret ble oppdatert. Gå tilbake til listen.':'Kunne ikke lese registeret. Prøv igjen.');
+    const a=await r.json();if(nr!==seq)return;version=a.version;const s=a.stats;
+    if(!geo&&a.areas){geo=a.areas;fill(county,Object.entries(geo.counties));towns()}
+    get('[data-stats]').textContent='Hele registeret · '+kr(s.persons)+' personkandidater · '+kr(s.companies)+' selskaper · '+kr(s.majority)+' med minst 50 % · '+kr(s.complete)+' med full ettårsverdi · '+kr(s.skatt)+' mulige skattetreff';
+    get('[data-details]').textContent='Oppdatert '+version.slice(0,16)+' · '+kr(s.via)+' eier via selskap med egne aksjeposter · '+kr(s.ambiguous)+' med flere stedstreff · '+kr(s.partial)+' med delvis verdsettelse · '+kr(s.three_years)+' med treårsverdi · '+kr(s.covered)+' selskaper med ettårsverdi.';
+    if(person){
+      out.innerHTML=companyTable(a.rows);
+    }else{
+      const keys=[key,...Object.keys(label).filter(k=>k!==key)];
+      const cells=(x,k)=>{const n=x['n_'+({scenario:'gain',wageplus:'profit'}[k]||k)];
+        return '<td class="'+(n!=null&&+n<+x.posts?'n25part':'')+'">'+kr(x[k])+(n==null?'':'<small>'+n+'/'+x.posts+'</small>')+'</td>'};
+      out.innerHTML='<table><thead><tr><th>Eierkandidat</th><th>Største andel</th>'+keys.map(k=>'<th>'+label[k]+'</th>').join('')+
+        '<th>Nettoinntekt</th><th>Est. lønn</th><th>Nettoformue</th><th>Skattetreff</th></tr></thead><tbody>'+
+        a.rows.map((x,i)=>'<tr><td><button data-row="'+i+'">'+esc(x.n)+'</button><small>'+esc(x.ident)+' · '+esc(x.place)+' '+esc(x.country)+
+        (x.tier?'<br><span class="n25part">'+(x.tier===1?'Sannsynlig treff':'Mulig treff')+' · usikker geografi</span>':'')+
+        (x.locations>1?' · Flere steder':'')+'</small></td><td>'+pct(x.biggest)+'</td>'+keys.map(k=>cells(x,k)).join('')+
+        '<td>'+kr(x.income)+'</td><td>'+kr(x.wage)+'</td><td>'+kr(x.wealth)+'</td><td>'+esc(x.taxmatch||'–')+'</td></tr>').join('')+'</tbody></table>';
+    }
+    msg.textContent=(person?person.n+' · '+person.posts+' selskaper'+(person.tier?' · '+person.taxmatch:''):label[key]+' · høyest først'+(town.value?' · '+geo.towns[town.value]:county.value?' · '+geo.counties[county.value]:''))+' · Side '+(page+1)+(a.rows.length?'':' · Ingen treff');
+    prev.disabled=!page;next.disabled=!a.more;out.scrollTop=out.scrollLeft=0;
+    out.querySelectorAll('[data-row]').forEach(b=>b.onclick=()=>{saved=page;page=0;person=a.rows[+b.dataset.row];bar.style.display='none';back.hidden=false;draw()});
+   }catch(err){if(nr===seq)msg.textContent=err.message}
+ }
+ back.onclick=()=>{person=null;page=saved;back.hidden=true;bar.style.display='';draw()};
+ prev.onclick=()=>{page--;draw()};next.onclick=()=>{page++;draw()};
+ bar.oninput=e=>{if(e.target===county)towns();clearTimeout(timer);seq++;out.replaceChildren();prev.disabled=next.disabled=true;page=0;timer=setTimeout(draw,240)};
+ d.showModal();draw();
+};
+})();
+
+  const ownerFields={income:"Nettoinntekt",p23:"Resultat 2023",p24:"Resultat 2024",profit:"Resultat 2025",avg3:"Snitt 2023–25",value3:"Aksjeverdi 3 år",gain3:"Merverdi 3 år",scenario3:"Formue + merverdi 3 år",combined:"Inntekt + resultat",sales:"Omsetningsandel",ebit:"Andel driftsresultat",wealth:"Nettoformue",value:"Aksjeverdi 1 år",gain:"Merverdi over EK",scenario:"Formue + merverdi"};
+  const ownerMoney=x=>x==null?"–":nf0.format(x);
+  async function ownerData(payload){
+    const r=await fetch("/skatt/api/eiertall",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(payload)});
+    if(!r.ok)throw Error();
+    return r.json();
+  }
+  async function ownerSummary(m,p){
+    const el=document.createElement("div");
+    el.style.cssText="font-size:13px;line-height:1.65;margin:8px 0";
+    m.children[1].after(el);
+    try{
+      const {rows}=await ownerData({term:p.navn,person:Number(p.fodselsaar)});
+      const r=rows[0];
+      if(!r||!el.isConnected)return;
+      el.textContent="Eiermodell · 2025-andeler for alle år · "+r.coverage+" · "+["p23","p24","profit","avg3","combined","sales","ebit","value","value3","scenario3"].map(k=>ownerFields[k]+" "+ownerMoney(r[k])).join(" · ")+" kr. Mulig navnetreff. * Uten postnummerkontroll. Utbytte kan telles dobbelt.";
+    }catch{el.textContent="Eiertall 2025 er ikke klare.";}
+  }
+  const ownerButton=document.createElement("button");
+  ownerButton.type="button";ownerButton.textContent="Inntekt og eierskap 2025";
+  ownerButton.style.cssText="color:white;background:#175998;padding:8px 12px;border:0;border-radius:6px;cursor:pointer";
+  sokInput.parentElement.before(ownerButton);
+  ownerButton.onclick=()=>{
+    sokTreff.style.display="none";
+    if(persongraf){persongraf.destroy();persongraf=null;}
+    const m=document.getElementById("modal");
+    document.getElementById("modalBak").style.display="flex";
+    m.innerHTML='<button class="lukk" id="lukk">Lukk</button><h2>Inntekt og eierskap · 2025</h2><div style="display:flex;gap:8px;flex-wrap:wrap"><input type="search" placeholder="Navn, yrke eller fødselsår" aria-label="Søk i eiertall"><select aria-label="Ranger etter">'+Object.entries(ownerFields).map(([k,v])=>'<option value="'+k+'">'+v+'</option>').join("")+'</select><input type="number" step="1" placeholder="Minst (kr)" aria-label="Minste beløp"></div><p></p><section style="overflow:auto;max-height:48vh"></section><button>Forrige</button> <button>Neste</button><details style="font-size:13px;line-height:1.6;margin-top:12px"><summary>Metode og begrensninger</summary>Kun direkte eierskap ved årsslutt. Alle selskapstall vektes med eierandelen ved utgangen av 2025, også for tidligere år. Treårsverdien bruker 10 × snittresultatet for 2023–2025 med 2025-egenkapital og null som gulv per selskap. Alle tre år må finnes. Inntekt + resultat er et scenario, ikke lønn. Utbytte kan telles dobbelt og gevinster kan være engangsbeløp. Aksjeverdi per post er eierandel × høyeste av 0, bokført egenkapital og 10 × årsresultat. Merverdi er aksjeverdien minus eierens andel av positiv bokført egenkapital. Faktisk skatteverdi er ukjent. Formue + merverdi er et scenario. Navn og fødselsår kan gi feil treff. * betyr uten postnummerkontroll. Strek betyr manglende grunnlag, også ved flere aksjeklasser. Kun rader med kjent sorteringsverdi vises.</details>';
+    const [term,min]=m.querySelectorAll("input"),sel=m.querySelector("select"),out=m.querySelector("section"),info=m.querySelector("p"),[,prev,next]=m.querySelectorAll("button");
+    sel.value="combined";
+    let page=0,seq=0,timer;
+    async function draw(){
+      const nr=++seq;
+      prev.disabled=next.disabled=true;
+      try{
+        const d=await ownerData({term:term.value.trim(),key:sel.value,page,min:min.value===""?null:Number(min.value)});
+        if(seq!==nr||!out.isConnected)return;
+        info.textContent="Side "+(page+1)+" · Oppdatert "+d.stamp+" · Kroner · 2025-eierandeler for alle år. Modelltall kan inkludere utbytte to ganger.";
+        const keys=[sel.value,...Object.keys(ownerFields).filter(k=>k!==sel.value)];
+        out.innerHTML=d.rows.length?'<table style="white-space:nowrap"><thead><tr><th>Navn og fødselsår</th>'+keys.map(k=>'<th>'+ownerFields[k]+'</th>').join("")+'<th>Dekning</th><th>Yrke</th></tr></thead><tbody>'+d.rows.map(r=>'<tr><td class="v">'+esc(tittelNavn(r.name))+' ('+r.b+')</td>'+keys.map(k=>'<td>'+ownerMoney(r[k])+'</td>').join("")+'<td>'+esc(r.coverage)+'</td><td>'+esc(r.job)+'</td></tr>').join("")+'</tbody></table>':"Ingen treff";
+        prev.disabled=!page;next.disabled=!d.more;
+      }catch{if(seq===nr)out.textContent="Kunne ikke lese eiertall. Kontroller oppdateringsjobben.";}
+    }
+    for(const el of [term,sel,min])el.oninput=()=>{page=0;seq++;clearTimeout(timer);timer=setTimeout(draw,200);};
+    prev.onclick=()=>{page--;draw();};next.onclick=()=>{page++;draw();};draw();
+  };
+
   sokInput.addEventListener("input", () => {
     clearTimeout(sokTimer);
+    const nr=++sokNr;
+    sokTreff.style.display="none";
     const q = sokInput.value.trim();
     if (q.length < 2) { sokTreff.style.display = "none"; return; }
     sokTimer = setTimeout(async () => {
-      const nr = ++sokNr;
+
       const steder = hentJson("/skatt/api/steder?q=" + encodeURIComponent(q)).catch(() => ({ kommuner: [], postnr: [] }));
       const personer = q.length >= 3 && !/^\d+$/.test(q)
-        ? hentJson("/skatt/api/sok?q=" + encodeURIComponent(q)).then(j => j.treff, e => ({ feil: e.message }))
+        ? hentJson("/skatt/api/sok?q=" + encodeURIComponent(q)).then(j => Object.assign(j.treff,{yrker:j.yrker}), e => ({ feil: e.message }))
         : Promise.resolve([]);
       const [st, pe] = await Promise.all([steder, personer]);
       if (nr !== sokNr) return;
-      let html = "";
+      await yrkeLast; if(nr!==sokNr)return;
+      let html = yrkeListe(q);
       if (st.kommuner.length) html += '<div class="gruppe">Kommuner</div>' + st.kommuner.map(k =>
         '<div data-niva="kommune" data-k="' + esc(k.kode) + '">' + esc(k.navn) + '<small>Kommunenr. ' + esc(k.kode) +
         (k.innbyggere ? ' · ' + nf0.format(k.innbyggere) + ' innbyggere' : "") + '</small></div>').join("");
       if (st.postnr.length) html += '<div class="gruppe">Postnumre</div>' + st.postnr.map(p =>
         '<div data-niva="postnr" data-k="' + esc(p.kode) + '">' + esc(p.kode + " " + (p.poststed || "")) +
         '<small>' + esc(p.kommunenavn || "") + '</small></div>').join("");
-      if (pe.feil) html += '<div class="gruppe">Personer</div><div class="tomt" style="cursor:default">' + esc(pe.feil) + '</div>';
-      else if (pe.length) html += '<div class="gruppe">Personer</div>' + pe.map(t =>
+      if (pe.feil) html += '<div class="gruppe">Skattelistene</div><div class="tomt" style="cursor:default">' + esc(pe.feil) + '</div>';
+      else if (pe.length) html += '<div class="gruppe">Skattelistene</div>' + pe.map(t =>
         '<div data-n="' + esc(t.navn) + '" data-f="' + esc(t.fodselsaar) + '">' + esc(tittelNavn(t.navn)) + ' (' + esc(t.fodselsaar || "?") + ')' +
         '<small>' + esc([t.kommunenavn, t.postnummer ? t.postnummer + " " + (t.poststed || "") : null].filter(Boolean).join(" · ")) +
         ' · ' + t.forste_aar + (t.siste_aar !== t.forste_aar ? "–" + t.siste_aar : "") + '</small></div>').join("");
+      const ekstra=pe.yrker||[];
+      if(pe.yrker===null)html+='<div>Yrkeslistene er midlertidig utilgjengelige.</div>';
+      if(ekstra.length)html+='<div class="gruppe">Yrkeslister</div>'+ekstra.map((t,i)=>
+        '<div data-yrke="'+i+'">'+esc(tittelNavn(t.navn))+' ('+esc(t.fodselsaar||"ukjent fødselsår")+')<small>'+esc(t.aar)+" · "+esc(t.detaljer[0])+'</small></div>').join("");
+      const includeOwners=(q.match(/\p{L}/gu)||[]).length>=3;
+      if(includeOwners)html+='<div class="gruppe">Aksjonærregisteret</div><div id="ownerPending">Søker etter aksjonærer …</div>';
       sokTreff.innerHTML = html || '<div class="tomt" style="cursor:default">Ingen treff</div>';
       sokTreff.style.display = "block";
+      sokTreff.querySelectorAll("[data-yrke]").forEach(el=>el.onclick=()=>{
+        const t=ekstra[Number(el.dataset.yrke)],m=document.getElementById("modal");
+        sokTreff.style.display="none";
+        if(persongraf){persongraf.destroy();persongraf=null;}
+        document.getElementById("modalBak").style.display="flex";
+        m.innerHTML='<button class="lukk" id="lukk">Lukk</button><h2>'+esc(tittelNavn(t.navn))+'</h2>'+
+          '<p>Yrkeslister '+esc(t.aar)+' · '+(t.fodselsaar?'Født '+esc(t.fodselsaar):'Fødselsår ikke oppgitt')+'</p>'+
+          t.detaljer.map(x=>'<p>'+esc(x)+'</p>').join("")+
+          '<div class="tabell-boks"><table><thead><tr><th>Inntekt</th><th>Formue</th><th>Skatt</th></tr></thead><tbody><tr>'+
+          [t.inntekt,t.formue,t.skatt].map(v=>'<td>'+(v==null?'–':nf0.format(v)+' kr')+'</td>').join("")+
+          '</tr></tbody></table></div><p class="note">Kildetall kan være avrundet. '+(t.status==="kilderad"?'Ulike kildeopplysninger. Viser én kilderad. ':'')+
+          'Ingen automatisk kobling til andre år eller aksjonærregisteret. Søk separat under Aksjonærregisteret.</p>';
+      });
+
+      if(includeOwners)setTimeout(()=>ownerSearch(q,nr,document.getElementById("ownerPending")),220);
     }, 200);
   });
   async function gaaTilSted(niva, kode) {
@@ -1181,6 +1661,7 @@
     skrivHash();
   }
   sokTreff.addEventListener("click", ev => {
+    const job=ev.target.closest("div[data-job]");if(job){visYrke(job.dataset.job);return;}
     const sted = ev.target.closest("div[data-niva]");
     if (sted) { sokTreff.style.display = "none"; sokInput.value = ""; gaaTilSted(sted.dataset.niva, sted.dataset.k); return; }
     const d = ev.target.closest("div[data-n]"); if (!d) return;
@@ -1188,7 +1669,7 @@
   });
   sokInput.addEventListener("keydown", ev => {
     if (ev.key !== "Enter") return;
-    const forste = sokTreff.querySelector("div[data-niva], div[data-n]");
+    const forste = sokTreff.querySelector("div[data-job], div[data-niva], div[data-n], div[data-yrke], div[data-owner]");
     if (forste && sokTreff.style.display === "block") forste.click();
   });
   document.addEventListener("click", ev => { if (!ev.target.closest(".sok")) sokTreff.style.display = "none"; });

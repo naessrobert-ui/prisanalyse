@@ -30,6 +30,8 @@ from zoneinfo import ZoneInfo
 
 import requests
 
+from scripts import precip_quality as qc
+
 log = logging.getLogger(__name__)
 
 OSLO = ZoneInfo("Europe/Oslo")
@@ -46,6 +48,7 @@ _IKKE_LAND = {"NORDSJØEN", "NORSKEHAVET", "BARENTSHAVET", "KONTINENTALSOKKELEN"
 
 # Hvor gamle delene kan være før de hentes på nytt (sekunder).
 MAKS_ALDER = {
+    "regn24": 900,
     "sist": int(os.getenv("KLIMA_NORGE_OBS_TTL", "1800")),
     "mnd": int(os.getenv("KLIMA_NORGE_OBS_TTL", "1800")),
     "neste": int(os.getenv("KLIMA_NORGE_VARSEL_TTL", "3600")),
@@ -57,7 +60,9 @@ _VARSEL_TRAADER = int(os.getenv("KLIMA_NORGE_VARSEL_TRAADER", "12"))
 _FROST_BATCH = 60
 TOPP_N = 10
 # Økes når payloaden endrer form, så lagrede tall bygges på nytt med en gang.
-VERSJON = 2
+VERSJON = 4
+# Kun målte perioder må fornyes ved endringer i nedbørskontrollen.
+MAALT_VERSJON = 5
 
 _S3_KEY = os.getenv("KLIMA_NORGE_S3_KEY", "klima-norge/payload.json")
 _LOKAL = Path(__file__).resolve().parents[1] / "data" / "klima_norge.json"
@@ -247,14 +252,13 @@ def _frost_hent(ids: list[str], elementer: list[str], referencetime: str,
                     v = _f(obs.get("value"))
                     if v is not None:
                         ut.append({"id": sid, "el": obs.get("elementId"),
-                                   "t": obs.get("referenceTime") or t, "v": v})
+                                   "t": obs.get("referenceTime") or t, "v": v,
+                                   "quality": obs.get("qualityCode")})
     return ut
 
 
 def _dag(t: str) -> date:
-    """Dato for en P1D-verdi. Frost stempler døgnet med starttidspunktet
-    (06 UTC for nedbør, 00/18 UTC for temperatur), så vi bruker norsk dato
-    for tidspunktet pluss seks timer."""
+    """Norsk måledato. For døgnnedbør er standard sluttid referansetid + 6 t."""
     dt = datetime.fromisoformat(str(t).replace("Z", "+00:00"))
     return (dt + timedelta(hours=6)).astimezone(OSLO).date()
 
@@ -301,6 +305,8 @@ def _rydd(rader: Iterable[dict[str, Any]]) -> dict[str, dict[str, dict[Any, floa
         v = r["v"]
         grense = {"tmax": "temp", "tmin": "temp", "tmid": "temp", "nedbor": "nedbor_dogn",
                   "kast": "kast", "sol": "sol_dogn", "sno": "sno"}[typ]
+        if typ == "nedbor" and (_f(r.get("quality")) or 0) >= 4:
+            continue
         if "P1M" in r["el"]:
             if typ == "nedbor" and not 0 <= v <= 3000:
                 continue
@@ -401,6 +407,72 @@ def _fyll_spenn(p: dict[str, Any]) -> dict[str, Any]:
     return p
 
 
+
+# ---------------------------------------------------------------------------
+# Byene avisen følger tett: storbyene og minst én by i hver landsdel.
+# Varselet hentes for selve bykoordinaten; målingene fra nærmeste stasjon.
+# ---------------------------------------------------------------------------
+
+BYER = [
+    ("Oslo", "Østlandet", 59.913, 10.739), ("Bergen", "Vestlandet", 60.391, 5.324),
+    ("Trondheim", "Trøndelag", 63.430, 10.395), ("Stavanger", "Vestlandet", 58.970, 5.733),
+    ("Kristiansand", "Sørlandet", 58.146, 7.996), ("Tromsø", "Nord-Norge", 69.649, 18.956),
+    ("Drammen", "Østlandet", 59.744, 10.204), ("Fredrikstad", "Østlandet", 59.218, 10.930),
+    ("Skien", "Østlandet", 59.209, 9.609), ("Hamar", "Østlandet", 60.795, 11.068),
+    ("Arendal", "Sørlandet", 58.461, 8.772), ("Ålesund", "Vestlandet", 62.472, 6.149),
+    ("Bodø", "Nord-Norge", 67.280, 14.405), ("Alta", "Nord-Norge", 69.968, 23.271),
+]
+LANDSDELER = ("Østlandet", "Sørlandet", "Vestlandet", "Trøndelag", "Nord-Norge")
+_LANDSDEL = {
+    "oslo": "Østlandet", "akershus": "Østlandet", "østfold": "Østlandet", "buskerud": "Østlandet",
+    "vestfold": "Østlandet", "telemark": "Østlandet", "innlandet": "Østlandet", "viken": "Østlandet",
+    "vestfold og telemark": "Østlandet", "agder": "Sørlandet", "rogaland": "Vestlandet",
+    "vestland": "Vestlandet", "møre og romsdal": "Vestlandet", "trøndelag": "Trøndelag",
+    "nordland": "Nord-Norge", "troms": "Nord-Norge", "finnmark": "Nord-Norge",
+    "troms og finnmark": "Nord-Norge", "svalbard": "Nord-Norge",
+}
+_BY_KM = 25.0
+
+
+def landsdel(fylke: str) -> str:
+    return _LANDSDEL.get((fylke or "").strip().lower(), "")
+
+
+def _km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
+    dy = (lat2 - lat1) * 111.2
+    dx = (lon2 - lon1) * 111.2 * math.cos(math.radians((lat1 + lat2) / 2))
+    return math.hypot(dx, dy)
+
+
+def _naermeste(verdier: dict[str, Any], meta: dict[str, dict[str, Any]], lat: float, lon: float
+               ) -> Optional[tuple[str, Any]]:
+    """Nærmeste stasjon innen _BY_KM som har verdi."""
+    best = None
+    for sid, v in verdier.items():
+        s = meta.get(sid)
+        if not s:
+            continue
+        d = _km(lat, lon, s["lat"], s["lon"])
+        if d <= _BY_KM and (best is None or d < best[0]):
+            best = (d, sid, v)
+    return (best[1], best[2]) if best else None
+
+
+def _byer_maalt(meta: dict[str, dict[str, Any]], felt: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
+    """felt: {"tmax": {sid: v}, ...} -> én rad per by med verdi fra nærmeste stasjon."""
+    ut = []
+    for by, del_, lat, lon in BYER:
+        verdier, stasjoner = {}, {}
+        for navn, serie in felt.items():
+            hit = _naermeste(serie, meta, lat, lon)
+            if hit is not None:
+                sid, v = hit
+                verdier[navn] = round(v, 1) if isinstance(v, (int, float)) else v
+                stasjoner[navn] = meta[sid]["sted"]
+        if verdier:
+            ut.append({"by": by, "landsdel": del_, "verdier": verdier, "stasjoner": stasjoner})
+    return ut
+
 # ---------------------------------------------------------------------------
 # Delene
 # ---------------------------------------------------------------------------
@@ -419,6 +491,14 @@ def _siste_dato(per_stasjon: dict[str, dict[Any, float]], foer: Optional[date] =
     return max(d for d, n in teller.items() if n >= topp * 0.6)
 
 
+def _kontroller_dogn(serier, meta, fra, til):
+    """Sjekk samme måledøgn for alle stasjoner før rangering eller summering."""
+    pos = {k: (s["lat"], s["lon"]) for k, s in meta.items()}
+    utvalg = {k: {d: v for d, v in serie.items() if fra <= d <= til}
+              for k, serie in serier.items()}
+    return qc.assess(utvalg, pos)
+
+
 def bygg_sist(stasjoner: list[dict[str, Any]], naa: Optional[datetime] = None) -> dict[str, Any]:
     naa = naa or datetime.now(timezone.utc)
     meta = {s["id"]: s for s in stasjoner}
@@ -432,9 +512,15 @@ def bygg_sist(stasjoner: list[dict[str, Any]], naa: Optional[datetime] = None) -
     # måles én gang om morgenen og er komplett med en gang.
     i_dag = naa.astimezone(OSLO).date()
 
+    # Frost P1D nedbør med standard offset PT6H slutter på
+    # referansedatoen kl. 06 UTC (07 vintertid, 08 sommertid).
+    utc = naa.astimezone(timezone.utc)
+    nedbor_foer = utc.date() + timedelta(days=int(utc.hour >= 6))
+
     def paa_dato(typ: str) -> tuple[Optional[date], dict[str, float]]:
         serie = data.get(typ, {})
-        d = _siste_dato(serie, None if typ == "sno" else i_dag)
+        grense = {"sno": None, "nedbor": nedbor_foer}.get(typ, i_dag)
+        d = _siste_dato(serie, grense)
         if d is None:
             return None, {}
         return d, {sid: v[d] for sid, v in serie.items() if d in v}
@@ -443,6 +529,9 @@ def bygg_sist(stasjoner: list[dict[str, Any]], naa: Optional[datetime] = None) -
     d_tmax, tmax = paa_dato("tmax")
     d_tmin, tmin = paa_dato("tmin")
     d_ned, ned = paa_dato("nedbor")
+    if d_ned:
+        for sid in _kontroller_dogn(data["nedbor"], meta, d_ned, d_ned):
+            ned.pop(sid, None)
     d_kast, kast = paa_dato("kast")
     d_sol, sol = paa_dato("sol")
     d_sno, sno = paa_dato("sno")
@@ -488,11 +577,17 @@ def bygg_sist(stasjoner: list[dict[str, Any]], naa: Optional[datetime] = None) -
     antall = len(set(tmax) | set(tmin) | set(ned) | set(kast))
     p["n"] = antall
     p["fakta"] = _fakta(tmin, tmax, ned, "av stasjonene hadde frost", "fikk minst 1 mm nedbør")
+    p["byer"] = _byer_maalt(meta, {"tmax": tmax, "tmin": tmin, "nedbor": ned, "kast": kast,
+                                   "sol": sol, "sno": sno})
     if hoved:
         p["lead"] = f"Målt {UKEDAGER[hoved.weekday()]} {_dato_tekst(hoved)} ved {antall} stasjoner."
         p["dato"] = hoved.isoformat()
     else:
         p["lead"] = f"Målt siste døgn ved {antall} stasjoner."
+    if d_ned and d_ned != hoved:
+        slutt = datetime(d_ned.year, d_ned.month, d_ned.day, 6, tzinfo=timezone.utc).astimezone(OSLO)
+        p["lead"] = (f"Målinger fra {antall} stasjoner. Nedbøren gjelder døgnet fram til "
+                     f"kl. {slutt:%H} den {_dato_tekst(d_ned)}. Se dato for hver toppliste.")
     return _fyll_spenn(p)
 
 
@@ -532,6 +627,12 @@ def bygg_mnd(stasjoner: list[dict[str, Any]], naa: Optional[datetime] = None
                         f"{fra.strftime('%Y-%m-%dT%H:%M:%SZ')}/{naa.strftime('%Y-%m-%dT%H:%M:%SZ')}")
     data = _rydd(rader)
     agg = _mnd_agg(data, start)
+    avvist = set(_kontroller_dogn(data.get("nedbor", {}), meta, start, slutt_dato))
+    avvist.update(r["id"] for r in rader if _type(r["el"]) == "nedbor"
+                  and (_f(r.get("quality")) or 0) >= 4 and start <= _dag(r["t"]) <= slutt_dato)
+    # Et tvilsomt døgn skal ikke bli en kunstig lav månedssum.
+    for sid in avvist:
+        agg.get("nedbor", {}).pop(sid, None)
     mnavn = MAANEDER[start.month - 1]
     dager_gaatt = (slutt_dato - start).days + 1
     normal = _normaler()
@@ -572,8 +673,25 @@ def bygg_mnd(stasjoner: list[dict[str, Any]], naa: Optional[datetime] = None
                         varm_tekst=f"stasjoner har hatt over 10° i {mnavn}")
     _fyll_spenn(p)
 
+    byfelt: dict[str, dict[str, Any]] = {
+        "tmax": verdier("tmax"), "tmin": verdier("tmin"), "nedbor": summer("nedbor"),
+        "kast": verdier("kast"), "sol": summer("sol")}
+    pst: dict[str, float] = {}
+    avvik: dict[str, float] = {}
+    for sid, v in byfelt["nedbor"].items():
+        nn = (normal.get(sid) or {}).get("nedbor")
+        if nn and nn[start.month - 1] > 0:
+            pst[sid] = round(100 * v / (nn[start.month - 1] * dager_gaatt / _dager_i_mnd(start)))
+    for sid, (v, n) in agg.get("tmid", {}).items():
+        nt = (normal.get(sid) or {}).get("temp")
+        if nt and n >= max(3, int(dager_gaatt * 0.8)):
+            avvik[sid] = round(v - nt[start.month - 1], 1)
+    byfelt["nedbor_pst"], byfelt["temp_avvik"] = pst, avvik
+    p["byer"] = _byer_maalt(meta, byfelt)
+    p["dager"] = dager_gaatt
+
     uvanlig = _uvanlig(agg, meta, start, dager_gaatt, normal)
-    return p, uvanlig, {"maaned": start.strftime("%Y-%m"), "agg": {
+    return p, uvanlig, {"maaned": start.strftime("%Y-%m"), "avvist_nedbor": sorted(avvist), "agg": {
         typ: {sid: [v, d.isoformat() if isinstance(d, date) else d] for sid, (v, d) in serier.items()}
         for typ, serier in agg.items() if typ != "tmid"}}
 
@@ -654,11 +772,15 @@ def bygg_aar(stasjoner: list[dict[str, Any]], mnd_agg: Optional[dict[str, Any]],
     lokal = naa.astimezone(OSLO).date()
     meta = {s["id"]: s for s in stasjoner}
     mnd_start = lokal.replace(day=1)
-    agg_mnd = (mnd_agg or {}).get("agg", {}) if (mnd_agg or {}).get("maaned") == mnd_start.strftime("%Y-%m") else {}
+    gjeldende = mnd_agg if mnd_agg and mnd_agg.get("maaned") == mnd_start.strftime("%Y-%m") else {}
+    agg_mnd = gjeldende.get("agg", {})
 
     per: dict[str, dict[str, tuple[float, str]]] = {}
+    avvist = set(gjeldende.get("avvist_nedbor", []))
     if lokal.month > 1:
         rader = _frost_hent(list(meta), _MAANED_ELEMENTER, f"{lokal.year}-01-01/{mnd_start.isoformat()}")
+        avvist.update(r["id"] for r in rader if _type(r["el"]) == "nedbor"
+                      and (_f(r.get("quality")) or 0) >= 4)
         for typ, serier in _rydd(rader).items():
             for sid, serie in serier.items():
                 for mnd, v in serie.items():
@@ -680,6 +802,8 @@ def bygg_aar(stasjoner: list[dict[str, Any]], mnd_agg: Optional[dict[str, Any]],
     mnd_tall = lokal.month
     ned = {sid: (sum(v for v, _ in li), "") for sid, li in per.get("nedbor", {}).items()
            if len(li) >= mnd_tall - 1}
+    for sid in avvist:
+        ned.pop(sid, None)
     sol = {sid: (sum(v for v, _ in li), "") for sid, li in per.get("sol", {}).items()
            if len(li) >= mnd_tall - 1}
 
@@ -802,25 +926,52 @@ def _hent_yr(lat: float, lon: float) -> Optional[list[dict[str, Any]]]:
         return _fetch_yr_timeseries(lat, lon, s)
 
 
+def _avistimer(ts, naa):
+    """Yr punktvarsel. Manglende timesnedbør skal ikke tolkes som opphold."""
+    timer = [None] * 16
+    for it in ts:
+        try:
+            tid = datetime.fromisoformat(it["time"].replace("Z", "+00:00"))
+            i = (tid - naa).total_seconds() / 3600
+            if not (0 <= i < len(timer) and i.is_integer()):
+                continue
+            d = it["data"]
+            inst = d["instant"]["details"]
+            mm = ((d.get("next_1_hours") or {}).get("details") or {}).get("precipitation_amount")
+            timer[int(i)] = [_f(inst.get("wind_speed_of_gust")), _f(mm), _f(inst.get("air_temperature"))]
+        except (KeyError, ValueError, TypeError, AttributeError):
+            continue
+    return timer
+
+
 def bygg_varsel(stasjoner: list[dict[str, Any]], naa: Optional[datetime] = None,
                 hent: Callable[[float, float], Optional[list]] | None = None
                 ) -> tuple[dict[str, Any], dict[str, Any]]:
     naa = (naa or datetime.now(timezone.utc)).replace(minute=0, second=0, microsecond=0)
     hent = hent or _hent_yr
     utvalg = _varsel_utvalg(stasjoner, _VARSEL_MAKS_STASJONER)
+    # Byene hentes i tillegg, for selve bykoordinaten. De har id "BY:<navn>" og
+    # er ikke med i meta, så de havner ikke i topplistene.
+    bypunkter = [{"id": f"BY:{by}", "lat": lat, "lon": lon} for by, _, lat, lon in BYER]
     vinduer = {"neste": (naa, naa + timedelta(hours=24), 20), "uke": (naa, naa + timedelta(days=7), 150)}
     res: dict[str, dict[str, dict[str, float]]] = {"neste": {}, "uke": {}}
 
-    def en(s: dict[str, Any]) -> tuple[str, dict[str, dict[str, float]]]:
+    kart = {}
+    punkter = {s["id"]: s for s in utvalg + bypunkter}
+
+    def en(s):
         ts = hent(s["lat"], s["lon"])
         if not ts:
-            return s["id"], {}
-        return s["id"], {k: _varsel_for(ts, s["lat"], s["lon"], fra, til) for k, (fra, til, _) in vinduer.items()}
+            return s["id"], {}, []
+        return s["id"], {k: _varsel_for(ts, s["lat"], s["lon"], fra, til) for k, (fra, til, _) in vinduer.items()}, _avistimer(ts, naa)
 
     with ThreadPoolExecutor(max_workers=_VARSEL_TRAADER) as ex:
-        for fut in as_completed([ex.submit(en, s) for s in utvalg]):
+        for fut in as_completed([ex.submit(en, s) for s in utvalg + bypunkter]):
             try:
-                sid, r = fut.result()
+                sid, r, serie = fut.result()
+                if any(serie):
+                    punkt = punkter[sid]
+                    kart[sid] = [punkt["lon"], punkt["lat"], serie]
             except Exception:
                 continue
             for k, v in r.items():
@@ -859,10 +1010,18 @@ def bygg_varsel(stasjoner: list[dict[str, Any]], naa: Optional[datetime] = None,
                            runde=0, nysno=True)
         _tom(p, "sol", "Varselet gir ingen sol noe sted " + ("neste døgn." if neste else "den kommende uken."))
         _tom(p, "sno", "Ingen nysnø i varselet " + ("neste døgn." if neste else "den kommende uken."), 1)
-        p["n"] = len(r)
+        p["n"] = len([sid for sid in r if sid in meta])
+        p["byer"] = []
+        for by, del_, _, _ in BYER:
+            v = r.get(f"BY:{by}")
+            if v:
+                p["byer"].append({"by": by, "landsdel": del_, "verdier": {
+                    k: round(v[k], 1) for k in ("tmax", "tmin", "nedbor", "kast", "sol", "sno") if k in v}})
+        r = {sid: v for sid, v in r.items() if sid in meta}
         p["fakta"] = _fakta(felt("tmin"), felt("tmax"), felt("nedbor"), "av stedene får frost",
                             "får minst 1 mm nedbør", varm_tekst="steder over 10°")
         ut.append(_fyll_spenn(p))
+    ut[0]["aviskart"] = {"start": int(naa.timestamp()), "punkt": kart}
     return ut[0], ut[1]
 
 
@@ -886,6 +1045,29 @@ def _s3() -> Optional[tuple[Any, str]]:
 
 
 def _les_lagret() -> dict[str, Any]:
+    data = _les_payload()
+    if not data:
+        return {}
+    # Gamle summer mangler kontrollen. Ikke bruk dem i mellomtiden, heller
+    # ikke hvis første henting etter oppstart mislykkes. Behold øvrig vær.
+    versjoner = data["_versjon"] if isinstance(data.get("_versjon"), dict) else {}
+    if versjoner.get("regn24") != MAALT_VERSJON:
+        data.pop("regn24", None)
+    for periode in ("sist", "mnd", "aar"):
+        if versjoner.get(periode) == MAALT_VERSJON:
+            continue
+        side = data.get(periode) or {}
+        side.pop("vaat", None)
+        for by in side.get("byer", []):
+            for felt in ("nedbor", "nedbor_pst"):
+                by.get("verdier", {}).pop(felt, None)
+        if periode == "mnd":
+            data.pop("_mnd_agg", None)
+            data["uvanlig"] = [a for a in data.get("uvanlig", []) if a.get("type") != "vaat"]
+    return data
+
+
+def _les_payload() -> dict[str, Any]:
     s3 = _s3()
     try:
         if s3 is not None:
@@ -917,6 +1099,33 @@ def _alder(data: dict[str, Any], del_: str) -> float:
     return time.time() - ts if ts else float("inf")
 
 
+def bygg_regn24():
+    """Samme timeverdier og mellomlager som nedbørskartet."""
+    from precip_map import NORWAY_COUNTIES
+    from scripts.precip_view import county_data
+
+    naa = datetime.now(OSLO)
+    slot = int(naa.timestamp() // 900)
+    def hent_fylke(fylke):
+        return county_data(fylke, "last24h", naa.date(), slot)
+
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        fylker = list(pool.map(hent_fylke, NORWAY_COUNTIES))
+    if not all(fylker) or int(time.time() // 3600) != slot // 4:
+        raise RuntimeError("Ufullstendig nedbørskart eller timeskifte")
+    return regntopp([r for fylke in fylker for r in fylke], naa)
+
+
+def regntopp(rader, naa):
+    godkjente = [r for r in rader if not r.get("quality_note")]
+    if not godkjente:
+        return None
+    topp = min(godkjente, key=lambda r: (-r["value"], r.get("name") or r["baseId"]))
+    return {"sted": (topp.get("name") or topp["baseId"]).title(),
+            "mm": round(topp["value"], 1), "timer": topp["count"],
+            "slutt": naa.replace(minute=0, second=0, microsecond=0).timestamp()}
+
+
 def oppfrisk(tving: bool = False) -> dict[str, Any]:
     """Henter de delene som er for gamle og lagrer resultatet."""
     global _DATA, _DATA_TS
@@ -932,18 +1141,24 @@ def oppfrisk(tving: bool = False) -> dict[str, Any]:
         if not isinstance(versjoner, dict):
             versjoner = data["_versjon"] = {}
 
+        def versjon(del_: str) -> int:
+            return VERSJON if del_ in ("neste", "uke") else MAALT_VERSJON
+
         def trenger(del_: str) -> bool:
-            return tving or versjoner.get(del_) != VERSJON or _alder(data, del_) > MAKS_ALDER[del_]
+            return (del_ == "neste" and "aviskart" not in (data.get(del_) or {})) or tving or versjoner.get(del_) != versjon(del_) or _alder(data, del_) > MAKS_ALDER[del_]
 
         def kjor(del_: str, fn: Callable[[], None]) -> None:
             nonlocal endret
             try:
                 fn()
                 data["_oppdatert"][del_] = time.time()
-                versjoner[del_] = VERSJON
+                versjoner[del_] = versjon(del_)
                 endret = True
             except Exception as exc:  # behold forrige versjon
                 log.warning("klima_norge: %s feilet: %s", del_, exc)
+
+        if trenger("regn24") and _frost_auth():
+            kjor("regn24", lambda: data.__setitem__("regn24", bygg_regn24()))
 
         if any(trenger(d) for d in PERIODER):
             stasjoner = _stasjoner()
@@ -1017,9 +1232,16 @@ def start_warmup() -> None:
         time.sleep(20)  # la appen starte først
         while True:
             try:
-                oppfrisk()
+                data = oppfrisk()
             except Exception:
                 log.exception("klima_norge: oppfrisking feilet")
+                data = None
+            if data:
+                try:
+                    from scripts import vaer_redaksjon
+                    vaer_redaksjon.oppdater(data)
+                except Exception:
+                    log.exception("klima_norge: værredaksjonen feilet")
             time.sleep(300)
 
     threading.Thread(target=loop, name="klima-norge", daemon=True).start()
@@ -1029,3 +1251,4 @@ if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO)
     d = oppfrisk(tving=True)
     print(json.dumps(offentlig(d), ensure_ascii=False, indent=1)[:4000])
+

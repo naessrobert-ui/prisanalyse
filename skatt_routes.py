@@ -435,6 +435,8 @@ def api_kommune(kode: str):
         p = f"p_{liste}"
         paa = sorted((r for r in rader if r[p] is not None), key=lambda r: r[p])
         lister[liste] = [{"plass": r[p], **r} for r in paa]
+    if aar==2025:
+        enrich25([r for group in lister.values() for r in group]+svar.get("utvidet",[]),_sporring,level=request.args.get('nivaa25',0,type=int))
     svar["lister"] = lister
     return jsonify(svar)
 
@@ -451,6 +453,9 @@ def api_postnr(pnr: str):
     if rader is None:
         return _status_svar(_db_status())
     _legg_til_utbytteskatt(rader, aar)
+    if aar==2025:
+        for r in rader:r["postnummer"]=pnr
+        enrich25(rader,_sporring,level=request.args.get('nivaa25',0,type=int))
     return jsonify({"kode": pnr, "navn": _poststed(pnr), "aar": aar, "lister": {"inntekt": rader}})
 
 
@@ -472,7 +477,7 @@ def api_sok():
     for t in treff:
         t["kommunenavn"] = _kommunenavn(t.get("kommune"))
         t["poststed"] = _poststed(t.get("postnummer"))
-    return jsonify({"treff": treff})
+    return jsonify({"treff": treff, "yrker": _yrketreff_2025(deler)})
 
 
 _MAKS_STEDER = 8
@@ -562,12 +567,13 @@ def api_person():
     ) or []
     _legg_til_utbytteskatt(vg_rader)
     _legg_til_utbytteskatt(ba_rader)
+    enrich25(vg_rader+ba_rader,_sporring,level=request.args.get('nivaa25',0,type=int))
     for r in vg_rader:
         r["kommunenavn"] = _kommunenavn(r["kommune"])
     for r in ba_rader:
         r["poststed"] = _poststed(r["postnummer"])
     navn = (vg_rader or ba_rader or [{}])[-1].get("navn")
-    return jsonify({"navn": navn, "fodselsaar": fodselsaar, "vg": vg_rader, "ba": ba_rader})
+    return jsonify({"navn": navn, "fodselsaar": fodselsaar, "vg": vg_rader, "ba": ba_rader, "yrker": _yrkedata_2025(nokkel, fodselsaar)})
 
 
 _PERIODE_SORTERING = {
@@ -638,3 +644,138 @@ def api_periode(niva: str, kode: str):
         "kode": kode, "navn": navn, "fra": fra, "til": til, "snitt": snitt, "sorter": sorter,
         "aar_med_data": periode_aar, "antall_personer": len(rader), "personer": rader[:_PERIODE_MAKS],
     })
+
+from personanalyse import register as register_personanalyse
+register_personanalyse(skatt_bp, _sporring)
+
+from personanalyse_eier import register_owners
+register_owners(skatt_bp)
+
+def _yrkedata_2025(nokkel, fodselsaar):
+    try:
+        rader = _sporring("SELECT detaljer FROM skatt.yrke_profiler_2025 WHERE status='treff' AND navn_sok=? AND fodselsaar=?", (nokkel, fodselsaar))
+        extra=_sporring("SELECT DISTINCT aar,yrke,firma,kilder FROM skatt.yrke_parti2 WHERE koblet AND navn_sok=? AND fodselsaar=? ORDER BY aar DESC",(nokkel,fodselsaar)) or []
+        base=[str(t)+" (2025)" for t in rader[0]['detaljer']] if rader else []
+        return base+[" · ".join(str(x) for x in [r["yrke"],r["firma"],r["kilder"],r["aar"]] if x) for r in extra]
+    except Exception as exc:
+        from flask import current_app
+        current_app.logger.warning("Yrkesoppslag feilet (%s)",type(exc).__name__)
+        return []
+
+def _yrketreff_2025(deler):
+    ordliste=[''.join(c for c in s if c.isalnum() or c in "-.'") for s in deler]
+    if sum(len(s) for s in ordliste)<3:
+        return []
+    vilkar=" AND ".join("navn_sok LIKE ?" for s in ordliste)
+    try:
+        return _sporring("SELECT navn,fodselsaar,detaljer,status,inntekt,formue,skatt,aar FROM (SELECT id,navn_sok,navn,fodselsaar,detaljer,status,inntekt,formue,skatt,aar FROM skatt.yrke_profiler_2025 WHERE status<>'treff' UNION ALL SELECT id,navn_sok,navn,fodselsaar,jsonb_build_array(concat_ws(' · ',yrke,firma,kommune,kilder)),CASE WHEN avvik THEN 'kilderad' ELSE 'tillegg' END,inntekt,formue,skatt,aar FROM skatt.yrke_parti2 WHERE NOT koblet) samlet WHERE "+vilkar+" ORDER BY (navn_sok=?) DESC,navn_sok,fodselsaar,aar DESC,id LIMIT 20",
+            ['%'+s+'%' for s in ordliste]+[' '.join(ordliste)]) or []
+    except Exception as exc:
+        from flask import current_app
+        current_app.logger.warning("Yrkesdata utilgjengelig (%s)",type(exc).__name__)
+        return None
+
+
+
+def _yrke_eierdata(rows,job):
+    import sqlite3
+    import time
+    from contextlib import closing
+    from eiertall import DB,norm
+    for r in rows:
+        r.update(dict.fromkeys(('profit','sales','ebit','value','gain','combined','scenario')))
+        r['coverage']='Kildeavvik' if r['avvik'] else ('Uten fødselsår' if not r['fodselsaar'] else 'Ikke koblet')
+    try:
+        stamp=time.strftime('%d.%m.%Y %H:%M',time.localtime(DB.stat().st_mtime))
+        with closing(sqlite3.connect(DB.as_uri()+'?mode=ro',uri=True,timeout=2)) as db:
+            db.row_factory=sqlite3.Row
+            eligible=[r for r in rows if r['fodselsaar'] and not r['avvik']]
+            for i in range(0,len(eligible),200):
+                batch=eligible[i:i+200]
+                params=[x for r in batch for x in (norm(r['navn']),r['fodselsaar'])]
+                sql='SELECT * FROM resultat WHERE (n,b) IN (VALUES '+','.join(['(?,?)']*len(batch))+')'
+                owners={(v['n'],v['b']):v for v in db.execute(sql,params)}
+                for r in batch:
+                    v=owners.get((norm(r['navn']),r['fodselsaar']))
+                    if v is None or job not in v['job'].split(', '):
+                        continue
+                    if (v['income'],v['wealth'])!=(r['inntekt'],r['formue']):
+                        r['coverage']='Ulike skattetall'
+                        continue
+                    for k in ('profit','sales','ebit','value','gain','combined','scenario','coverage'):
+                        r[k]=v[k]
+        return stamp
+    except (OSError,sqlite3.Error):
+        abort(503)
+
+@skatt_bp.route('/api/yrkesliste',methods=['GET','POST'])
+def yrkesliste_2025():
+    import statistics
+    if request.method=='GET':
+        rows=_sporring("SELECT yrke,count(*) antall FROM skatt.yrker_med_aar GROUP BY yrke ORDER BY lower(yrke)")
+        if rows is None:
+            abort(503)
+        answer=jsonify(yrker=rows)
+    else:
+        q=request.get_json()
+        if not isinstance(q,dict) or any(not isinstance(q.get(k,''),str) or len(q.get(k,''))>120 for k in ('yrke','filter','sort')):
+            abort(400)
+        mode=q.get('mode','skatt')
+        if mode not in ('skatt','resultat','verdi','sum25'):
+            abort(400)
+        key=q.get('sort','inntekt')
+        page=q.get('page',0)
+        if type(page)!=int or page<0 or key not in ('navn','firma','fodselsaar','inntekt','formue','skatt','profit','sales','ebit','value','gain','combined','scenario','avg3','gain3','value3','scenario3','sum25','lonn25','andel25'):
+            abort(400)
+        rows=_sporring('SELECT id,navn,fodselsaar,inntekt,formue,skatt,aar,coalesce(firma,kommune) AS firma,kommune,rolle,kilder,koblet,avvik FROM skatt.yrker_med_aar WHERE yrke=? ORDER BY navn_sok,id',(q.get('yrke',''),))
+        if rows is None:
+            abort(503)
+        words=q.get('filter','').casefold().split()
+        if words:
+            def match(r):
+                label=' '.join(str(r[k] or '') for k in ('navn','firma','kommune','rolle','kilder','fodselsaar')).casefold()
+                return all(w in label for w in words)
+            rows=[r for r in rows if match(r)]
+        total_before=len(rows)
+        stamp=None
+        if (key in ('sum25','lonn25','andel25') and mode!='sum25'
+            or mode=='sum25' and key not in ('navn','fodselsaar','firma','sum25','lonn25','andel25')):
+            abort(400)
+        if mode=='sum25':
+            enrich25(rows,_sporring,occupation=True,level=q.get('level',0),missing_job=q.get('yrke') if q.get('withoutYear') is True else None)
+            if q.get('only') is True:
+                rows=[r for r in rows if r['sum25'] is not None]
+        elif mode!='skatt':
+            from yrkeaar import enrich
+            stamp=enrich(rows) if rows else None
+            primary='profit' if mode=='resultat' else 'value'
+            if q.get('only') is True:
+                rows=[r for r in rows if r[primary] is not None]
+        elif key not in ('navn','firma','fodselsaar','inntekt','formue','skatt'):
+            abort(400)
+        def sortkey(r):
+            return r[key].casefold() if isinstance(r[key],str) else r[key]
+        known=[r for r in rows if r[key] is not None]
+        known.sort(key=sortkey,reverse=q.get('desc',True) is True)
+        ordered=known+[r for r in rows if r[key] is None]
+        stats={}
+        counts={}
+        fields=dict(sum25=('sum25','lonn25','andel25'),skatt=('inntekt','formue','skatt'),resultat=('inntekt','profit','combined'),verdi=('formue','value','scenario'))
+        for k in fields[mode]:
+            vals=[r[k] for r in rows if r[k] is not None]
+            counts[k]=len(vals)
+            stats[k]=statistics.median(vals) if vals else None
+        page=min(page,max(0,(len(rows)-1)//50))
+        answer=jsonify(stamp=stamp,counts=counts,before=total_before,total=len(rows),page=page,stats=stats,rows=ordered[page*50:page*50+50])
+    answer.headers['Cache-Control']='private, no-store'
+    return answer
+
+
+
+from eiertall import register as register_eiertall
+register_eiertall(skatt_bp)
+
+from norges_eiere_2025 import register as register_norges_eiere_2025
+register_norges_eiere_2025(skatt_bp)
+
+from skattesum import enrich25

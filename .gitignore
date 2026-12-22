@@ -53,3 +53,8 @@ data/historikk/*.parquet
 
 # Persondata for /skatt (navn og tall per person) - aldri i git, repoet er offentlig
 data/skatt_privat/
+
+flask_session/
+*.bak-*
+I:*
+norges_eiere_post.json

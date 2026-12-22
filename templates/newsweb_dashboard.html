@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex,nofollow">
-<title>NewsWeb AI-monitor | Prisanalyse</title>
+<title>NewsWeb | Prisanalyse</title>
 <style>
 :root{color-scheme:dark;--bg:#070e20;--panel:#111c34;--line:#293956;--muted:#9caec6;--text:#f1f5fd;--blue:#5fa8ff}
 *{box-sizing:border-box}body{background:radial-gradient(circle at 0% 0%,#172c55 0,transparent 42%),var(--bg);font-family:system-ui,-apple-system,Segoe UI,Arial,sans-serif;color:var(--text);margin:0}
@@ -238,10 +238,10 @@ h1{font-size:clamp(27px,3vw,37px)}
     <input type="hidden" name="csrf" value="{{refresh_csrf}}">
     <button type="submit" class="refresh-button">↻ Oppdater nå</button>
   </form>
-  <span>Starter ny analyse i bakgrunnen. Minst 10 minutter mellom bestillinger.</span>
+  <span>Henter overskrifter uten AI. Minst 10 minutter mellom manuelle oppdateringer.</span>
 </div>
 {% endif %}
-<p class="dim">Automatisk oppdatering hver time kl. 07–19 norsk tid.{% if report.get("generated_at") %} Sist oppdatert: {{report.generated_at|norsk_tid}}.{% endif %}</p>
+<p class="dim">AI er på pause. {% if not report.get("local_headlines") %}Venter på lokal oppdatering. {% endif %}Norsk tid · kl. 05 og 06, hvert 10. minutt fra 07 til 09, hvert 20. minutt fra 09 til 18 og hver hele time fra 18 til midnatt.{% if report.get("generated_at") %} Sist sjekket: {{report.generated_at|norsk_tid}}.{% endif %}</p>
 {% if can_view_consensus %}
 <nav class="profile-bar" aria-label="Velg analytikerprofil">
   <span>Profil:</span>
@@ -251,11 +251,10 @@ h1{font-size:clamp(27px,3vw,37px)}
   {% if profile %}<span>· {{profile_tickers|length}} selskaper, {{mine_count}} meldinger om dem eller selskaper de påvirker</span>{% endif %}
   {% if profile_error %}<span>· {{profile_error}}</span>{% endif %}
 </nav>
-{% if run_status == 'queued' %}<p class="refresh-feedback">Kjøringen er sendt til GitHub. Nyheter vises når analysen er ferdig; oppdater siden om noen minutter.</p>
-{% elif run_status == 'running' %}<p class="refresh-feedback">Oppdatering pågår allerede. Nye resultater vises når analysen er ferdig.</p>
-{% elif run_status == 'cooldown' %}<p class="refresh-feedback">En kjøring ble nettopp bestilt. Vent minst 10 minutter før neste forsøk.</p>
-{% elif run_status == 'not_configured' %}<p class="refresh-feedback">Knappen krever NEWSWEB_GITHUB_TOKEN i nettstedets servermiljø.</p>
-{% elif run_status == 'failed' %}<p class="refresh-feedback">Klarte ikke starte jobben. Kontroller GitHub-token og Actions-tilgang.</p>{% endif %}
+{% if run_status == 'updated' %}<p class="refresh-feedback">Meldingslisten er oppdatert.</p>
+{% elif run_status == 'running' %}<p class="refresh-feedback">Oppdatering pågår.</p>
+{% elif run_status == 'cooldown' %}<p class="refresh-feedback">NewsWeb ble sjekket for mindre enn 10 minutter siden.</p>
+{% elif run_status == 'failed' %}<p class="refresh-feedback">Kunne ikke hente NewsWeb. Prøv igjen senere.</p>{% endif %}
 {% endif %}
 {% if report.get("error") %}<div class="banner">{{report.error}}</div>
 {% elif report.get("mode") == "live" %}
@@ -327,8 +326,8 @@ h1{font-size:clamp(27px,3vw,37px)}
   <div class="filters" role="group" aria-label="Velg prioriterte nyheter">
     {% if profile %}<label class="filter-chip"><input type="checkbox" id="mine-filter" checked> Bare {{profile}} sine selskaper <span class="count">{{mine_count}}</span></label>{% endif %}
     <label class="filter-chip"><input type="checkbox" data-priority-filter="urgent" checked> Høy prioritet <span class="count">{{focus}}</span></label>
-    <label class="filter-chip"><input type="checkbox" data-priority-filter="interesting"{% if profile %} checked{% endif %}> Interessante <span class="count">{{interesting}}</span></label>
-    <label class="filter-chip"><input type="checkbox" data-priority-filter="quiet"> Lav / filtrert <span class="count">{{ignored}}</span></label>
+    <label class="filter-chip"><input type="checkbox" data-priority-filter="interesting" checked> Interessante <span class="count">{{interesting}}</span></label>
+    <label class="filter-chip"><input type="checkbox" data-priority-filter="quiet" checked> Lav / filtrert <span class="count">{{ignored}}</span></label>
   </div>
   <div class="sort-controls">
     <label for="news-sort">Sortering</label>
@@ -350,11 +349,11 @@ h1{font-size:clamp(27px,3vw,37px)}
 {% set quiet = item.get('skipped') or score < 45 %}
 <article class="item" id="m-{{loop.index}}" data-priority="{% if quiet %}quiet{% elif score >= 75 %}urgent{% else %}interesting{% endif %}"
   data-date="{{item.get('published_at','')}}" data-score="{{score}}" data-ticker="{{item.get('ticker','')}}"
-  data-surprise="{{item.get('largest_surprise_abs', -1)}}" data-mine="{{'1' if item.get('mine') else '0'}}" {% if quiet or score < 75 or (profile and not item.get('mine')) %}hidden{% endif %}>
+  data-surprise="{{item.get('largest_surprise_abs', -1)}}" data-mine="{{'1' if item.get('mine') else '0'}}" {% if (profile and not item.get('mine')) %}hidden{% endif %}>
 <div class="item-head"><div class="ticker">{{item.get('ticker') or 'UKJENT'}} <span class="dim">· {{item.get('issuer') or ''}}</span>{% for o in item.get('owners') or [] %}<span class="owner" title="Følges av {{o}}">{{o}}</span>{% endfor %}{% if item.get('importance')=='stor' %}<span class="imp-badge" title="Vektet opp som viktig selskap{% if item.get('score_ai') is not none %} (AI-skår {{item.score_ai}}){% endif %}">Viktig</span>{% endif %}</div>
 <span class="tag {% if quiet %}quiet{% elif score>=75 %}urgent{% else %}interesting{% endif %}">{{'Filtrert' if item.get('skipped') else (score|string + ' / 100')}}</span></div>
 <h2 class="title">{{item.get('headline') or item.get('title','Uten tittel')}}</h2>
-<p class="news-lead">{{item.get('lead') or item.get('summary') or 'Ingen ingress tilgjengelig'}}</p>
+{% if item.get('lead') or item.get('summary') %}<p class="news-lead">{{item.get('lead') or item.get('summary')}}</p>{% endif %}
 {% if can_view_consensus and item.get('ticker') and not item.get('skipped') %}
 <div class="kurs-panel" data-kurs-ticker="{{item.ticker}}" data-kurs-published="{{item.get('published_at','')}}"><span class="dim">Henter kurs …</span></div>
 {% endif %}
@@ -514,9 +513,9 @@ h1{font-size:clamp(27px,3vw,37px)}
 <details class="admin">
   <summary>Drift, status og oppdatering</summary>
 
-<p class="lead intro-top">De viktigste børsmeldingene, med nyeste først. Bytt prioritet og sortering for å finne aktuelle saker. Prioritetsscore er en vurdering av nyhetsverdi, ikke et kursmål.</p>
+<p class="lead intro-top">De viktigste børsmeldingene, med nyeste først. Bytt prioritet og sortering for å finne aktuelle saker. Nye meldinger prioriteres etter nøkkelord i overskriften.</p>
 {% if report.get("mode") == "live" and not report.get("error") %}
-<div class="live-status"><span class="live-dot"></span> Automatisk oppdatert fra NewsWeb gjennom GitHub Actions. Viser de siste {{items|length}} meldingene i historikken. Oppdateres hver time kl. 07–19 (norsk tid).</div>
+<div class="live-status"><span class="live-dot"></span> Viser {{items|length}} meldinger. AI er på pause.</div>
 {% endif %}
 {% if can_view_consensus and (consensus_matches or simulated_matches) %}<p class="dimmed-summary">Privat konsensus: {{consensus_matches}} meldinger med før-publisering-estimater{% if simulated_matches %} · {{simulated_matches}} med <strong>simulert test</strong> (som om estimatene var fra dagen før){% endif %}. <a href="/newsweb/konsensus/">Se opplastingsrapport →</a></p>{% endif %}
 <div class="tally" aria-label="Antall meldinger">
@@ -530,11 +529,11 @@ h1{font-size:clamp(27px,3vw,37px)}
 <aside class="mobile-about" aria-label="Om NewsWeb og oppdateringer">
   <details>
     <summary>Om nyhetsmonitoren og oppdateringer</summary>
-    <p>De viktigste børsmeldingene, med nyeste først. Bytt prioritet og sortering for å finne aktuelle saker. Prioritetsscore er en vurdering av nyhetsverdi, ikke et kursmål.</p>
-    <p>NewsWeb analyseres automatisk hvert 15. minutt mellom kl. 06 og 10, og hver time mellom kl. 10 og 23, norsk tid. Viser de siste {{items|length}} meldingene.</p>
+    <p>De viktigste børsmeldingene, med nyeste først. Bytt prioritet og sortering for å finne aktuelle saker. Nye meldinger prioriteres etter nøkkelord i overskriften.</p>
+    <p>Norsk tid · kl. 05 og 06, hvert 10. minutt fra 07 til 09, hvert 20. minutt fra 09 til 18 og hver hele time fra 18 til midnatt.</p>
   </details>
 </aside>
-<div class="footer">Løsningen er en prototype. AI-vurderinger må kvalitetssikres, og lisensierte data skal ikke vises offentlig uten nødvendige rettigheter. <a href="https://github.com/naessrobert-ui/prisanalyse/actions">Se GitHub Actions</a>.</div>
+<div class="footer">Testversjon · AI er på pause.</div>
 </main>
 <script>
 (() => {

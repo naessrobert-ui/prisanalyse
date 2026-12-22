@@ -1,0 +1,38 @@
+<!doctype html><html lang="nb"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Regnskap over tid · Prisanalyse</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f1f5f6;color:#132f42;font:15px/1.45 system-ui,sans-serif}main{max-width:1400px;margin:auto;padding:26px 3%}a{color:#006960;font-weight:600}h1{font-size:clamp(29px,4vw,44px);letter-spacing:-.045em;margin:15px 0 3px}p{margin:5px 0 14px}small,summary{color:#455e70}.notice{display:inline-block;background:#fff1c9;padding:4px 10px;border-radius:5px;font-weight:600}section,.card,details{padding:18px;background:white;border:1px solid #d8e2e5;border-radius:12px;margin:14px 0}.filters,.cards{display:grid;gap:12px;grid-template-columns:repeat(4,minmax(0,1fr))}label,.card{font-size:13px;font-weight:600}input:not([type=checkbox]),select,button{display:block;width:100%;border:1px solid #bfd0d6;background:white;padding:10px;border-radius:6px;margin-top:4px;font:15px system-ui;color:inherit}button{width:auto;background:#006a60;color:white;font-weight:700;cursor:pointer;padding:10px 20px;margin:0}nav{display:flex;align-items:center;gap:18px;flex-wrap:wrap;margin-top:15px}.card{margin:0}.card b{display:block;font-size:28px;letter-spacing:-.04em}.card:first-child{color:white;background:#12374a}.scroll{overflow:auto;padding:0}table{border-collapse:collapse;white-space:nowrap;width:100%;text-align:right;font-size:14px;font-variant-numeric:tabular-nums}td,th{border-bottom:1px solid #e3ebef;padding:12px}th{background:#e6eef1;font-size:12px}td:first-child,th:first-child{text-align:left;position:sticky;left:0;background:#fff;max-width:min(44vw,270px);white-space:normal;overflow-wrap:anywhere}td small{display:block}.neg{color:#aa3d21}.pos{color:#00695b}summary{cursor:pointer;font-weight:600}tr:hover td{background:#f2faf9}@media(max-width:800px){.filters,.cards{grid-template-columns:repeat(2,minmax(0,1fr))}.card{padding:12px}.card b{font-size:23px}label{align-self:end}}
+</style>
+<main>
+<a href="/regnskap/">← Regnskap</a>
+<h1>Regnskap over tid</h1>
+<p><span class="notice">Import pågår</span> Analysekopi fra {{meta.stamp}} UTC. Utvalget kan være skjevt mens importen pågår.</p>
+{% set a=request.args %}
+<section><form>
+<div class="filters">
+<label>År og regnskapstype<select name="pair">{% for o in choices %}<option value="{{o.year}}|{{o.kind}}" {% if o.year==year and o.kind==kind %}selected{% endif %}>{{o.year-1}}–{{o.year}} · {{o.kind}} ({{fmt(o.n,0)}})</option>{% endfor %}</select></label>
+{% for f,label,ph in [('q','Navn eller org.nr.','Alle selskaper'),('industry','Næringskode starter med','F.eks. 47'),('municipality','Kommunenr. starter med','F.eks. 4601'),('revenue','Min. inntekter (mill. kr)','F.eks. 100'),('growth','Min. vekst (%)','F.eks. 10'),('delta','Min. marginendring (pp)','F.eks. 2'),('solidity','Maks. egenkapitalandel (%)','F.eks. 20')] %}
+<label>{{label}}<input name="{{f}}" value="{{a.get(f,'')}}" placeholder="{{ph}}" {% if f in ('growth','delta','revenue','solidity') %}inputmode="decimal" pattern="-?[0-9]+([.,][0-9]+)?"{% endif %}></label>
+{% endfor %}
+<label>Sorter etter<select name="sort">{% for k,v in [('revenue','Størst inntekter'),('growth','Høyest vekst'),('down','Størst inntektsfall'),('delta','Størst marginløft'),('fall','Størst marginfall'),('margin','Høyest margin'),('solidity','Lavest egenkapitalandel')] %}<option value="{{k}}" {% if a.get('sort')==k %}selected{% endif %}>{{v}}</option>{% endfor %}</select></label>
+</div>
+<nav><button>Vis utvalg</button><a href="?">Nullstill</a><label><input type="checkbox" name="weak" value="1" {% if a.get('weak') %}checked{% endif %}> Kun fall i både inntekter, driftsmargin og egenkapitalandel</label></nav>
+</form></section>
+<div class="cards">
+{% for title,x,n in [('Selskaper',summary.n,summary.n),('Samlet inntektsvekst',summary.growth,summary.n),('Samlet driftsmargin',summary.margin,summary.profit_n),('Snitt egenkapitalandel',summary.solidity,summary.covered)] %}
+<div class="card">{{title}}<b>{{fmt(x,0 if loop.first else 1)}}{% if not loop.first and x is not none %} %{% endif %}</b>{% if loop.first %}{{year-1}} → {{year}} · {{kind}}{% else %}{{fmt(n,0)}} selskaper{% endif %}</div>{% endfor %}
+</div>
+<nav><strong>Side {{page}} av {{pages}}</strong>
+{% for n,title in [(page-1,'← Forrige'),(page+1,'Neste →')] %}{% if 1<=n<=pages %}{% set params=a.to_dict() %}{% set _=params.update(page=n) %}<a href="?{{params|urlencode}}">{{title}}</a>{% endif %}{% endfor %}
+<small>Beløp i mill. kr · pp = prosentpoeng · – = mangler eller ikke beregnbar</small></nav>
+<section class="scroll"><table>
+<tr><th>Selskap / org.nr.</th><th>Inntekter<br>{{year-1}}</th><th>Inntekter<br>{{year}}</th><th>Vekst<br>%</th><th>Driftsresultat<br>{{year}}</th><th>Margin %<br>{{year-1}}</th><th>Margin %<br>{{year}}</th><th>Endring<br>pp</th><th>EK-andel %<br>{{year}}</th><th>Endring<br>pp</th></tr>
+{% for r in rows %}<tr><td><a href="/regnskap/selskap/{{r.org|urlencode}}">{{r.name}}</a><small>{{r.org}} · {{r.industry or '–'}} · {{r.municipality or '–'}}</small></td>
+{% for x in [r.prev/1e6,r.revenue/1e6,r.growth,r.profit/1e6 if r.profit is not none else none,r.old_margin,r.margin,r.delta,r.solidity,r.equity_delta] %}<td {% if loop.index in (3,7,9) and x %}class="{{'neg' if x<0 else 'pos'}}"{% endif %}>{{fmt(x)}}</td>{% endfor %}</tr>
+{% else %}<tr><td colspan="10">Ingen treff. Prøv å utvide utvalget.</td></tr>{% endfor %}
+</table></section>
+<details><summary>Slik beregnes tallene</summary>
+<p>Kilde er Brønnøysundregistrene via regnskap_v2.entydige. Vi sammenligner samme organisasjonsnummer og regnskapstype i to påfølgende kalenderår i NOK. Forrige års driftsinntekter må være positive og årets minst null. Avvikende perioder utelates. {{fmt(meta.skipped,0)}} rader ble utelatt på grunn av flere rader per selskap, type og år.</p>
+<p>Samlet vekst er endringen i summen av driftsinntektene. Samlet driftsmargin er summen av driftsresultat delt på summen av inntekter for selskapene med kjent resultat. Egenkapitalandel er egenkapital delt på eiendeler, med lik vekt per selskap i snittet. Margin og egenkapitalandel krever positiv nevner.</p>
+<p>Navn, næringskode og kommune kommer fra lokalt foretaksregister. Selskapslenkene åpner den eksisterende databasen, som kan være oppdatert på et annet tidspunkt. Siste innhenting i kopien var {{meta.fetched}}.</p></details>
+</main></html>

@@ -103,7 +103,7 @@ if __name__ == "__main__":
                 if settings.get(key):
                     os.environ[key] = settings[key]
             os.environ["AWS_SHARED_CREDENTIALS_FILE"] = "/home/robert/.aws/credentials"
-            os.environ["DATABASE_URL"] = dsn
+            os.environ["DATABASE_URL"] = os.environ["REGNSKAP_DATABASE_URL"]
             os.execv(sys.executable, [sys.executable, "-m", "uvicorn", "asgi:app", "--host", "127.0.0.1", "--port", "8800", "--no-proxy-headers"])
         if sys.argv[1:] == ["bolig"]:
             check_bolig("http://127.0.0.1:8800")
