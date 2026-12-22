@@ -5,9 +5,9 @@ name: Python application
 
 on:
   push:
-    branches: [ "main" ]
+    branches: [ "main", "pi/produksjon" ]
   pull_request:
-    branches: [ "main" ]
+    branches: [ "main", "pi/produksjon" ]
 
 permissions:
   contents: read
