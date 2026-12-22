@@ -32,7 +32,15 @@ HELSE = os.environ.get("AUTO_OPPDATER_HELSE", "http://127.0.0.1:8800/login")
 PY = ROOT / ".venv/bin/python"
 KODE = (".py", ".html", ".js", ".css", ".sh", ".txt", ".toml", ".cfg", ".ini", ".service", ".timer")
 ALLTID_TEST = ("tests/test_skatt_routes.py",)
-FEILET = ROOT / ".git/auto-oppdater-feilet"
+
+
+def git_dir() -> Path:
+    """Git-mappen. I en worktree er .git en fil, så spør git i stedet."""
+    r = sp.run(["git", "rev-parse", "--absolute-git-dir"], cwd=ROOT, capture_output=True, text=True, check=True)
+    return Path(r.stdout.strip())
+
+
+FEILET = git_dir() / "auto-oppdater-feilet"
 
 
 def git(*args: str, sjekk: bool = True) -> str:
@@ -96,7 +104,7 @@ def kontroller(gammel: str, ny: str) -> bool:
 
 
 def main(torr: bool = False) -> int:
-    with open(ROOT / ".git/auto-oppdater.lock", "w") as las:
+    with open(git_dir() / "auto-oppdater.lock", "w") as las:
         try:
             fcntl.flock(las, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
