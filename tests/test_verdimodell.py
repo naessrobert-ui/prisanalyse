@@ -194,3 +194,25 @@ def test_konsern_legger_til_tilknyttet_og_faller_tilbake():
     vs = Verdsetter(regnskap, eide={"M": [("T", 0.3)]}, konsern=konsern, bruk_konsern=True)
     assert vs.verdi("M").verdi == pytest.approx(35e6 + 0.3 * 70e6)
     assert vs.verdi("U").metode == "drift"                          # uten konsern: som før
+
+
+def test_balanse_feil_stopper_ikke_og_proves_igjen(tmp_path, monkeypatch):
+    import balanse
+    db = tmp_path / "b.sqlite"
+    _, r = fra_brreg(BRREG)
+    with balanse.aapne(db) as c:
+        c.execute(f"INSERT INTO regnskap VALUES (?,?,?,{','.join('?' * len(balanse.FELT))})",
+                  ("123456789", 2025, "SELSKAP", *(getattr(r, k) for k in balanse.FELT)))
+        c.execute("INSERT INTO hentet VALUES (?,?,?,?)", ("123456789", 0, 200, 2025))
+    monkeypatch.setattr(balanse, "_hent", lambda sess, org: (503, []))
+    monkeypatch.setitem(sys.modules, "requests", types.SimpleNamespace(Session=lambda: types.SimpleNamespace(headers={})))
+    logg = []
+    stat = balanse.hent(["123456789", "987654321"], 2025, db=db, logg=lambda *a, **k: logg.append(" ".join(map(str, a))))
+    assert stat["feil"] == 2 and stat["koder"] == {503: 2}
+    assert any("503: 2" in l for l in logg)
+    # Lagrede tall er beholdt, og begge prøves igjen først etter et døgn.
+    assert balanse.les(["123456789"], db)["123456789"][2025].egenkapital == 20.0
+    import time as _t
+    with balanse.aapne(db) as c:
+        assert balanse.trenger_henting(c, ["123456789", "987654321"], 2025) == []
+        assert len(balanse.trenger_henting(c, ["123456789", "987654321"], 2025, naa=_t.time() + 2 * 86400)) == 2

@@ -8,7 +8,8 @@ og lagres i ~/.local/state/eiertall/balanse.sqlite (ikke i Postgres, slik at
 den vanlige regnskapsjobben ikke berøres).
 
 Hvert selskap hentes på nytt etter FRISK_DAGER når siste år mangler, ellers
-etter GAMMEL_DAGER. Kjøres fra eiertall.py (refresh) eller alene:
+etter GAMMEL_DAGER. Gir Brreg feil for et selskap, prøves det igjen etter
+FEIL_DAGER, og jobben fortsetter med tallene som allerede er lagret. Kjøres fra eiertall.py (refresh) eller alene:
 
     python balanse.py <fil med ett orgnr per linje> [maks]
 """
@@ -29,6 +30,7 @@ URL = "https://data.brreg.no/regnskapsregisteret/regnskap/{}"
 DB = Path.home() / ".local/state/eiertall/balanse.sqlite"
 FRISK_DAGER = 7       # mangler siste år: prøv igjen etter en uke
 GAMMEL_DAGER = 60     # har siste år: hent på nytt etter to måneder
+FEIL_DAGER = 1        # Brreg svarte med feil: prøv igjen neste døgn
 TRAADER = 6
 TIMEOUT = 15
 
@@ -50,14 +52,17 @@ def aapne(db: Path = DB) -> sqlite3.Connection:
 
 def trenger_henting(c: sqlite3.Connection, orgs, aar: int, naa: float | None = None) -> list[str]:
     naa = naa or time.time()
-    kjent = {o: (t, s) for o, t, s in c.execute("SELECT org, tid, siste_aar FROM hentet")}
+    kjent = {o: (t, s, st) for o, t, s, st in c.execute("SELECT org, tid, siste_aar, status FROM hentet")}
     ut = []
     for o in orgs:
         if o not in kjent:
             ut.append(o)
             continue
-        tid, siste = kjent[o]
-        grense = GAMMEL_DAGER if (siste or 0) >= aar else FRISK_DAGER
+        tid, siste, status = kjent[o]
+        if status not in (200, 404):
+            grense = FEIL_DAGER
+        else:
+            grense = GAMMEL_DAGER if (siste or 0) >= aar else FRISK_DAGER
         if naa - tid > grense * 86400:
             ut.append(o)
     # Aldri hentet først, deretter eldste.
@@ -66,12 +71,15 @@ def trenger_henting(c: sqlite3.Connection, orgs, aar: int, naa: float | None = N
 
 
 def _hent(sess, org: str) -> tuple[int, list]:
+    """(HTTP-status, poster). 599 = ingen forbindelse, 598 = ugyldig JSON."""
+    siste = 599
     for forsok in range(4):
         try:
             r = sess.get(URL.format(org), timeout=TIMEOUT, headers={"Accept": "application/json"})
         except Exception:
             time.sleep(2 ** forsok)
             continue
+        siste = r.status_code
         if r.status_code == 404:
             return 404, []
         if r.status_code in (429, 500, 502, 503, 504):
@@ -84,7 +92,7 @@ def _hent(sess, org: str) -> tuple[int, list]:
         except ValueError:
             return 598, []
         return 200, data if isinstance(data, list) else [data]
-    return 599, []
+    return siste, []
 
 
 def hent(orgs, aar: int, maks: int | None = None, db: Path = DB, logg=print) -> dict:
@@ -106,6 +114,7 @@ def hent(orgs, aar: int, maks: int | None = None, db: Path = DB, logg=print) -> 
             return lokal.s
 
         stat = {"hentet": 0, "feil": 0}
+        koder: dict[int, list[str]] = {}
         t0 = time.time()
         with ThreadPoolExecutor(TRAADER) as pool:
             fut = {pool.submit(lambda o: (o, *_hent(sesjon(), o)), o): o for o in mangler}
@@ -113,6 +122,12 @@ def hent(orgs, aar: int, maks: int | None = None, db: Path = DB, logg=print) -> 
                 org, status, poster = f.result()
                 if status not in (200, 404):
                     stat["feil"] += 1
+                    koder.setdefault(status, []).append(org)
+                    # Behold lagrede regnskapstall; merk bare at hentingen feilet.
+                    with c:
+                        c.execute("""INSERT INTO hentet VALUES (?,?,?,NULL) ON CONFLICT(org)
+                                     DO UPDATE SET tid=excluded.tid, status=excluded.status""",
+                                  (org, time.time(), status))
                     continue
                 rader = {}
                 for p in poster:
@@ -130,8 +145,11 @@ def hent(orgs, aar: int, maks: int | None = None, db: Path = DB, logg=print) -> 
                 stat["hentet"] += 1
                 if i % 2000 == 0:
                     logg(f"  {i}/{len(mangler)} ({i / (time.time() - t0):.1f}/s)", flush=True)
-        if stat["feil"] > 0.5 * len(mangler):
-            raise RuntimeError(f"Brreg svarte med feil for {stat['feil']} av {len(mangler)} selskaper")
+        if stat["feil"]:
+            detaljer = ", ".join(f"{k}: {len(v)} (f.eks. {', '.join(v[:3])})" for k, v in sorted(koder.items()))
+            logg(f"Balanse: Brreg svarte med feil for {stat['feil']} av {len(mangler)} selskaper. "
+                 f"Statuskoder: {detaljer}. Prøver igjen neste døgn og bruker lagrede tall så lenge.", flush=True)
+        stat["koder"] = {k: len(v) for k, v in koder.items()}
         return stat
 
 
