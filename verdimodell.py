@@ -29,6 +29,12 @@ allerede er med. Medeieres andel av datterselskaper eid over 50 % og under
 mindre, ikke konsolidert) legges til med eierandel. Bare direkte eide
 selskaper i det norske aksjonærregisteret er med i disse justeringene.
 
+Enhetskontroll: Noen regnskap hos Brreg har ett år med tall som er 1000
+ganger for store (rapportert i kroner der det skulle vært tusen kroner, eller
+omvendt). Er EK over ENHETSGRENSE og 300-3000 ganger større enn året før, eller
+enn konsernets EK samme år, deles alle tall for det året på 1000. Se
+skaler_enhetsfeil().
+
 Modulen har ingen databasekall og kan testes alene.
 """
 from __future__ import annotations
@@ -48,6 +54,8 @@ MULTIPPEL_NAERING: dict[str, float | None] = {
 SKATTERABATT_AKSJER = {2023: 0.20, 2024: 0.20, 2025: 0.20}
 MAKS_DYBDE = 8
 NORMALISERINGSAAR = 3
+ENHETSGRENSE = 10e9          # EK over 10 mrd vurderes for enhetsfeil
+ENHETSFAKTOR = (300, 3000)   # forhold til året før / konsernet som tyder på 1000x
 
 
 def multippel(naeringskode: str | None) -> float | None:
@@ -130,6 +138,34 @@ def fra_brreg(post: dict) -> tuple[str, Regnskap] | None:
         if sum_gjeld is not None and r.kortsiktig_gjeld is not None:
             r.langsiktig_gjeld = sum_gjeld - r.kortsiktig_gjeld
     return str(post.get("regnskapstype") or "").strip().upper(), r
+
+
+def _skaler(r: Regnskap, faktor: float) -> Regnskap:
+    felt = {k: (v / faktor if isinstance(v, (int, float)) and k != "aar" else v) for k, v in vars(r).items()}
+    return Regnskap(**felt)
+
+
+def skaler_enhetsfeil(regnskap: dict[str, dict[int, Regnskap]],
+                      konsern: dict[str, dict[int, Regnskap]] | None = None) -> set[str]:
+    """Deler år med trolig 1000x enhetsfeil på 1000. Endrer regnskap og returnerer orgnr."""
+    lav, hoy = ENHETSFAKTOR
+    rettet = set()
+    for org, historikk in regnskap.items():
+        for aar in sorted(historikk):
+            r = historikk[aar]
+            if r.egenkapital is None or abs(r.egenkapital) < ENHETSGRENSE:
+                continue
+            sammenlign = []
+            forrige = historikk.get(aar - 1)
+            if forrige is not None and forrige.egenkapital:
+                sammenlign.append(forrige.egenkapital)
+            k = (konsern or {}).get(org, {}).get(aar)
+            if k is not None and k.egenkapital:
+                sammenlign.append(k.egenkapital)
+            if any(lav <= abs(r.egenkapital / x) <= hoy for x in sammenlign):
+                historikk[aar] = _skaler(r, 1000)
+                rettet.add(org)
+    return rettet
 
 
 def normalisert_driftsresultat(historikk: dict[int, Regnskap], aar: int) -> float | None:

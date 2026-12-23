@@ -242,3 +242,15 @@ def test_hovedverdi_bruker_konsern(tmp_path, monkeypatch):
     v, vs_ = c.execute("select value,value_s from resultat").fetchone()
     assert v == 20e6 and vs_ == 7e9
     eiertall.forklar  # finnes
+
+
+def test_enhetsfeil_skaleres_ned():
+    from verdimodell import skaler_enhetsfeil
+    reg = {"F": {2024: R(2024, ebit=-18e6, ek=600e6), 2025: R(2025, ebit=-21e9, ek=536e9, bank=99e9)},
+           "N": {2024: R(2024, ek=20e9), 2025: R(2025, ek=25e9)},            # stor, men normal vekst
+           "K": {2025: R(2025, ek=500e9)}}                                     # bare konsern å sammenligne med
+    rettet = skaler_enhetsfeil(reg, {"K": {2025: R(2025, ek=800e6)}})
+    assert rettet == {"F", "K"}
+    assert reg["F"][2025].egenkapital == pytest.approx(536e6) and reg["F"][2025].driftsresultat == pytest.approx(-21e6)
+    assert reg["F"][2025].aar == 2025 and reg["F"][2024].egenkapital == 600e6
+    assert reg["N"][2025].egenkapital == 25e9
