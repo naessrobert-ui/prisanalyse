@@ -246,11 +246,16 @@ def build(c,taxes,stream,lookup,company_stream=(),industry=lambda orgs:{},balanc
     print('Personer, mulige treff, selskaper direkte, med gjennomlys',len(people),len(holdings),len(orgs),len(alle),flush=True)
     financial=lookup(orgs)
     regnskap=balance(alle) if balance else {}
+    konsern_r=konsern(alle) if konsern else {}
+    from verdimodell import skaler_enhetsfeil
+    rettet=skaler_enhetsfeil(regnskap,konsern_r)|skaler_enhetsfeil(konsern_r)
+    if rettet:
+        print(f'Trolig enhetsfeil (1000x) rettet i {len(rettet)} selskaper:',', '.join(sorted(rettet)[:20]),flush=True)
     naering=industry(alle)
     # Hovedverdi: konserntall der de finnes (fjerner interne gevinster og stopper
     # gjennomlyset), ellers selskapsregnskap med gjennomlys.
     vh=Verdsetter(regnskap=regnskap,eide=graph,naering=naering,aar=AAR,
-                  konsern=konsern(alle) if konsern else {},bruk_konsern=True)
+                  konsern=konsern_r,bruk_konsern=True)
     values={o:vh.verdi(o) for o in orgs}
     # Sammenligning: bare selskapsregnskap med gjennomlys hele veien.
     vs=Verdsetter(regnskap=regnskap,eide=graph,naering=naering,aar=AAR)
