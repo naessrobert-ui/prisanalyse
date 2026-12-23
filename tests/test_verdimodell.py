@@ -21,7 +21,8 @@ def test_multippel():
     assert multippel("62.010") == 7.0
     assert multippel("68.209") == 14.0
     assert multippel("64.190") is None
-    assert multippel("64.200") == 7.0   # holding: ikke bank
+    assert multippel("64.200") == 0.0   # holding: ingen driftsverdi, men ikke bank
+    assert multippel("64.190") is None and multippel("66.300") == 0.0
     assert multippel("65.120") is None
 
 
@@ -45,7 +46,7 @@ def test_ek_er_gulv_og_negativ_ek_blir_null():
 
 def test_normalisering_tre_aar_og_krav_om_siste_aar():
     h = {2023: R(2023, ebit=0), 2024: R(2024, ebit=3e6), 2025: R(2025, ebit=12e6)}
-    assert normalisert_driftsresultat(h, 2025) == pytest.approx(5e6)
+    assert normalisert_driftsresultat(h, 2025) == pytest.approx(3e6)   # median
     assert normalisert_driftsresultat({2024: R(2024, ebit=3e6)}, 2025) is None
 
 
@@ -163,8 +164,11 @@ def test_eiertall_build_med_gjennomlys(tmp_path, monkeypatch):
     ola = rows["Ola Uten"]
     assert ola[1] == round(0.1 * 7e6) and ola[5] is None and ola[3] == "1/2 resultat · 1/2 verdi · 1/2 tre år"
     assert c.execute("select metode from selskap where org='111111111'").fetchone()[0] == "gjennomlys"
-    assert c.execute("select konsern_metode from selskap where org='111111111'").fetchone()[0] == "gjennomlys"
-    assert c.execute("select value_k from resultat where name='Kari Holding'").fetchone()[0] == kari[1]
+    assert c.execute("select selskap_metode from selskap where org='111111111'").fetchone()[0] == "gjennomlys"
+    assert c.execute("select value_s from resultat where name='Kari Holding'").fetchone()[0] == kari[1]
+    # Feilsøkingstabeller for hele treet.
+    assert c.execute("select andel from eierskap where eier='111111111' and org='333333333'").fetchone()[0] == 0.6
+    assert c.execute("select count(*) from verdi_alle where variant='selskap'").fetchone()[0] == 3
 
 
 def test_yrkeaar_bruker_modellverdi():
@@ -216,3 +220,25 @@ def test_balanse_feil_stopper_ikke_og_proves_igjen(tmp_path, monkeypatch):
     with balanse.aapne(db) as c:
         assert balanse.trenger_henting(c, ["123456789", "987654321"], 2025) == []
         assert len(balanse.trenger_henting(c, ["123456789", "987654321"], 2025, naa=_t.time() + 2 * 86400)) == 2
+
+
+def test_investeringsselskap_far_ek_ikke_driftsverdi():
+    # Investeringsselskap med store gevinster i driftsresultatet.
+    vs = Verdsetter({"F": {2025: R(ebit=10e9, ek=45e9, lg=5e9)}}, naering={"F": "64.300"})
+    assert vs.verdi("F").verdi == 45e9 and vs.verdi("F").metode == "EK"
+
+
+def test_hovedverdi_bruker_konsern(tmp_path, monkeypatch):
+    import eiertall
+    monkeypatch.setattr(eiertall, "postnr_kommuner", lambda: {})
+    taxes = [("Kari Holding", 1960, 1, 1, 1, "5003", None, None)]
+    personer = [("HOLDING KARI", 1960, "5003 BERGEN", "111111111", 100, 100)]
+    selskaper = [("KARI HOLDING AS", "111111111", "5003 BERGEN", "333333333", 100, 100)]
+    regnskap = {"111111111": {2025: R(ebit=0, ek=1e6)}, "333333333": {2025: R(ebit=1e9, ek=1e6)}}
+    konsern = {"111111111": {2025: R(ebit=1e6, ek=20e6)}}   # interne gevinster eliminert
+    c = sqlite3.connect(tmp_path / "e.sqlite")
+    eiertall.build(c, taxes, iter(personer), lambda orgs: {o: [0, 1e6, 0, 0, 0, 0] for o in orgs},
+                   company_stream=iter(selskaper), balance=lambda orgs: regnskap, konsern=lambda orgs: konsern)
+    v, vs_ = c.execute("select value,value_s from resultat").fetchone()
+    assert v == 20e6 and vs_ == 7e9
+    eiertall.forklar  # finnes

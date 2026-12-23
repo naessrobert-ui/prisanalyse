@@ -5,8 +5,9 @@ Aksjeverdi for et selskap:
     verdi = max(bokført EK, m x normalisert driftsresultat - netto rentebærende gjeld
                             + sum(eierandel x verdi av eide selskaper))
 
-* Driftsresultatet er snittet av inntil tre år (valgt år og de to før), og
-  valgt år må finnes. Negativt driftsresultat gir driftsverdi 0.
+* Driftsresultatet er medianen av inntil tre år (valgt år og de to før), og
+  valgt år må finnes. Medianen gjør at ett år med engangsgevinst ikke slår
+  gjennom. Negativt driftsresultat gir driftsverdi 0.
 * Netto rentebærende gjeld er anslått som langsiktig gjeld - bankinnskudd -
   kortsiktige investeringer. Brreg skiller ikke rentebærende gjeld fra annen
   gjeld, så utsatt skatt og pensjoner telles med.
@@ -15,6 +16,9 @@ Aksjeverdi for et selskap:
   ikke bare aksjene til kostpris. Sirkulært eierskap brytes.
 * Banker og forsikring verdsettes til bokført EK, fordi gjelden der er
   innskudd og forsikringsforpliktelser, ikke finansiering.
+* Holding- og investeringsselskaper (næringskode 64 og 66) får ingen
+  driftsverdi: driftsresultatet der er ofte gevinster på investeringer.
+  De verdsettes til bokført EK eller det de eier via gjennomlys.
 * Bokført EK er gulv. Det overvurderer selskaper som taper penger, men gir en
   forsiktig rangering.
 
@@ -35,6 +39,8 @@ MULTIPPEL_STANDARD = 7.0
 # Næringskode (prefiks) -> EV/EBIT. Lengste prefiks vinner. None = bare bokført EK.
 MULTIPPEL_NAERING: dict[str, float | None] = {
     "68": 14.0,      # eiendom: historisk kost i balansen, driftsresultat før renter
+    "64": 0.0,       # holding og investering: ingen driftsverdi, bare EK/gjennomlys
+    "66": 0.0,       # finansiell tjenesteyting/forvaltning: som over
     "64.1": None,    # banker
     "65": None,      # forsikring og pensjon
 }
@@ -129,9 +135,10 @@ def fra_brreg(post: dict) -> tuple[str, Regnskap] | None:
 def normalisert_driftsresultat(historikk: dict[int, Regnskap], aar: int) -> float | None:
     if aar not in historikk or historikk[aar].driftsresultat is None:
         return None
-    verdier = [historikk[a].driftsresultat for a in range(aar - NORMALISERINGSAAR + 1, aar + 1)
-               if a in historikk and historikk[a].driftsresultat is not None]
-    return sum(verdier) / len(verdier)
+    verdier = sorted(historikk[a].driftsresultat for a in range(aar - NORMALISERINGSAAR + 1, aar + 1)
+                     if a in historikk and historikk[a].driftsresultat is not None)
+    n = len(verdier)
+    return verdier[n // 2] if n % 2 else (verdier[n // 2 - 1] + verdier[n // 2]) / 2
 
 
 @dataclass
