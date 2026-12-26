@@ -18,7 +18,7 @@ ROOT=Path(__file__).resolve().parent
 YEAR=2025
 ORG=re.compile(r"^[0-9]{9}$")
 LIMIT=40
-OWNER_FIELDS="id,n,ident,posts,n_val,val,taxmatch,income,wealth"
+OWNER_FIELDS="id,n,ident,posts,n_val,val,taxmatch,income,wealth,gain"
 RANK_FIELDS="org,val,val_naa,modell,bors,sales,ebit,profit,equity,avg3,divs,enhetsjustert"
 REGISTRY_SOURCE="https://data.stortinget.no/dokumentasjon-og-hjelp/representanter/"
 
@@ -233,6 +233,30 @@ def exact_metrics(history,occ_rows):
     relevant=[(money(r["inntekt"]),money(r["formue"]),money(r["skatt"])) for r in occ_rows if not r["avvik"]]
     return next(iter(set(relevant))) if len(set(relevant))==1 else (None,None,None)
 
+def real_wealth(owners,people,tax_wealth):
+    """Same 2025 estimate as the legacy ranking: wealth + stored gain, else share value.
+    The stored gain already subtracts estimated tax value of shares, avoiding double counting.
+    Never combine a separate unconfirmed tax candidate with an owner value.
+    """
+    if len(owners)>1:return None,"Flere eierkandidater; ingen samlet formue beregnet."
+    r=owners[0] if len(owners)==1 else (people[0] if len(people)==1 else None)
+    if r:
+        w,g,v=(number(r.get(k)) for k in ("wealth","gain","val"))
+        if w is not None:
+            if g is not None:
+                note="Rikekartets modell: skattbar formue "+format(round(w),",").replace(","," ")+" + merverdi "+format(round(g),",").replace(","," ")+" kr. Merverdi trekker fra anslått skatteverdi av aksjene."
+                if tax_wealth is not None and round(w)!=tax_wealth:note+=" Skatteverdien i eiermodellen avviker fra den separate skattelisteraden."
+                if r.get("posts") and r.get("n_val")!=r.get("posts"):note+=" Ufullstendig verdidekning."
+                return round(w+g),note
+            return round(w),"Kun skattbar formue i eiergrunnlaget; beregnet merverdi mangler."
+        if v is not None and len(owners)==1:
+            note="Kun modellens aksjeverdi; ingen koblet skattbar formue."
+            if r.get("posts") and r.get("n_val")!=r.get("posts"):note+=" Ufullstendig verdidekning."
+            return round(v),note
+    if not owners and tax_wealth is not None:
+        return tax_wealth,"Kun skattbar formue; ingen sikker aksjeverdi."
+    return None,"Mangler tilstrekkelig grunnlag for formuesanslag."
+
 def valuation_note(r):
     if not r or r.get("val") is None:return "Mangler verdigrunnlag"
     if r.get("bors"):return "Børsverdi ved årsskiftet"
@@ -310,8 +334,9 @@ def person(c,kind,id_,b):
     metric_source="Skattelister 2025 (VG/BA)" if any(r["year"]==2025 and r["source"] in ("VG","BA") for r in history) else "Kildebelagte personopplysninger 2025" if any(r["year"]==2025 for r in history) else "Ingen skatteoppføring for 2025"
     if len({(r["income"],r["wealth"],r["tax"]) for r in history if r["year"]==2025})>1:metric_source += " · se eventuelle kildeavvik i tabellen"
     alternatives=[dict(name=display(r["n"]),birth=b,id=str(r["id"]),kind="owner",source="Aksjonærregisteret",match_note="Åpne bare denne eierkandidaten.") for r in candidates] if len(candidates)>1 and not separate_selected else []
-    return dict(name=name,birth=b,source=" · ".join(dict.fromkeys(sources)),match_note=note,metric_source=metric_source,
-        metrics=dict(income=income,wealth=wealth,tax=tax,share_value=money(o["val"]) if o else None),
+    real,rnote=real_wealth([o] if separate_selected and o else candidates,people,wealth)
+    return dict(name=name,birth=b,source=" · ".join(dict.fromkeys(sources)),match_note=note,metric_source=metric_source,real_wealth_note=rnote,
+        metrics=dict(income=income,wealth=wealth,tax=tax,share_value=money(o["val"]) if o else None,real_wealth=real),
         tax_history=history,occupations=occupations,owner_candidates=alternatives,holdings=hs,holdings_more=more,version=version,coverage=coverage(o))
 
 def storting(c):
