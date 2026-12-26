@@ -83,3 +83,12 @@ def test_katalog_nullpunkt_nye_og_fjernede(filer):
 def test_siden_taaler_script_i_tittel(filer):
     tv.lag_side([{"n": "</script><b>"}])
     assert "</script><b>" not in tv.SIDE.read_text(encoding="utf-8")
+
+
+def test_datofilter_sendes_uten_nulldatoer(monkeypatch):
+    kall = []
+    monkeypatch.setattr(tv, "tmdb", lambda sti, **p: kall.append(p))
+    tv.discover(8, sort_by="name.asc")
+    tv.discover(8, **{"air_date.gte": _siden(14)})
+    assert kall[0]["include_null_first_air_dates"] == "true"
+    assert "include_null_first_air_dates" not in kall[1] and kall[1]["air_date.gte"] == _siden(14)

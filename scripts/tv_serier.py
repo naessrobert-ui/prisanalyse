@@ -107,10 +107,12 @@ def finn_tjenester():
 
 
 def discover(pid, side=1, **ekstra):
+    # Serier uten premieredato skal med i katalogen, men ikke når vi filtrerer på dato
+    if not any("air_date" in k for k in ekstra):
+        ekstra["include_null_first_air_dates"] = "true"
     return tmdb("/discover/tv", watch_region="NO", with_watch_providers=pid,
                 with_watch_monetization_types="flatrate|free|ads",
-                include_null_first_air_dates="true", language="nb-NO",
-                page=side, **ekstra)
+                language="nb-NO", page=side, **ekstra)
 
 
 def hent_ider(pid, **ekstra):
