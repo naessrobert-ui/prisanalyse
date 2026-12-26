@@ -10,7 +10,7 @@ from norges_eiere_2025 import areas, COUNTIES
 from portal_advanced_rank import rank_source
 
 MIN_CELL = 10
-METRICS = ("share_value", "wealth", "income", "tax", "compare_wealth", "compare_real", "gap")
+METRICS = ("share_value", "real_wealth", "wealth", "income", "tax", "compare_wealth", "compare_real", "gap")
 TAX_OK = """NOT coalesce(usikker,false) AND fleks IS NULL
     AND taxmatch IS NOT NULL AND lower(taxmatch::text) NOT IN ('','false','f','0')"""
 
@@ -45,6 +45,9 @@ def aggregation_sql(source, scope):
                 AND substring(place,5,1) IN ('',' ') THEN left(place,4) END post,
            posts,
            CASE WHEN posts>0 AND n_val=posts THEN val END share_value,
+           CASE WHEN gap_kr IS NOT NULL THEN p.formue
+                WHEN posts=0 AND ({TAX_OK}) THEN p.wealth
+                WHEN posts>0 AND n_val=posts AND NOT ({TAX_OK}) THEN val END real_wealth,
            CASE WHEN {TAX_OK} THEN p.wealth END wealth,
            CASE WHEN {TAX_OK} THEN p.income END income,
            CASE WHEN {TAX_OK} THEN t.tax END tax,
