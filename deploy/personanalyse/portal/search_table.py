@@ -7,7 +7,7 @@ import re
 
 MAX_KEYS=20000
 PAGE_SIZE=50
-SORTS=("name","birth","occupation","wage","income","wealth","tax","share_value","real_wealth")
+SORTS=("name","birth","occupation","wage","income","wealth","tax","share_value","real_wealth","wealth_gap","wealth_gap_pct")
 
 def search_keys(c,m,words):
     can_mark=m.has_table(c,"eierskap.merke_2025")
@@ -91,7 +91,8 @@ def summarize(m,keys,owners,taxes,occupations,history,aliases=None):
         marks=sorted({x for r in allowners for x in r.get("marks",[])})
         desc="; ".join(dict.fromkeys(marks+occs)) or None
         real,rnote=m.real_wealth(direct,allowners,wea)
-        c.update(occupation=desc,wage=wage,wage_note=wage_note,wage_method=wage_method,income=inc,wealth=wea,tax=tax,share_value=m.money(o["val"]) if o else None,real_wealth=real,real_wealth_note=rnote,
+        gap,gap_pct,gap_note=m.wealth_gap(direct,allowners,wea,real,ambiguous=len(g["tax"])>1)
+        c.update(occupation=desc,wage=wage,wage_note=wage_note,wage_method=wage_method,income=inc,wealth=wea,tax=tax,share_value=m.money(o["val"]) if o else None,real_wealth=real,real_wealth_note=rnote,wealth_gap=gap,wealth_gap_pct=gap_pct,wealth_gap_note=gap_note,
                  coverage=m.coverage(o),metric_source=metric_source)
         # Ambiguous ownership remains unknown, rather than add distinct candidates together.
         out.append(c)
@@ -105,13 +106,22 @@ def sort_rows(rows,col,direction):
     known.sort(key=lambda r:str(r[col]).casefold() if text else r[col],reverse=direction=="desc")
     return known+missing
 
-def table(c,m,words,sort,dir_,page):
+def table(c,m,words,sort,dir_,page,filters=None):
     keys=search_keys(c,m,words)
     if not keys:return dict(hits=[],total=0,wage_count=0,page=0,page_size=PAGE_SIZE,more=False,sort=sort,direction=dir_)
     aliases=nhh_matching.load(c,m)
     visible,lookup=nhh_matching.canonical_keys(keys,aliases)
     result=sort_rows(summarize(m,visible,*matched_rows(c,m,lookup),aliases=aliases),sort,dir_)
+    filters=filters or {}
+    for key,field,lower in (("gap_min","wealth_gap",True),("gap_max","wealth_gap",False),("pct_min","wealth_gap_pct",True),("pct_max","wealth_gap_pct",False)):
+        if key in filters:
+            v=filters[key]
+            result=[r for r in result if r[field] is not None and (r[field]>=v if lower else r[field]<=v)]
     total=len(result)
+    comparable=[r for r in result if r["wealth_gap"] is not None]
+    positive=[r for r in comparable if r["wealth_gap_pct"] is not None]
+    gap_total=sum(r["wealth_gap"] for r in comparable) if comparable else None
+    gap_pct_total=100*sum(r["wealth_gap"] for r in positive)/sum(r["wealth"] for r in positive) if positive else None
     page=min(page,max(0,(total-1)//PAGE_SIZE))
-    return dict(hits=result[page*PAGE_SIZE:(page+1)*PAGE_SIZE],total=total,wage_count=sum(r['wage'] is not None for r in result),page=page,page_size=PAGE_SIZE,
+    return dict(hits=result[page*PAGE_SIZE:(page+1)*PAGE_SIZE],total=total,wage_count=sum(r['wage'] is not None for r in result),gap_count=len(comparable),gap_total=gap_total,gap_pct_total=gap_pct_total,gap_pct_count=len(positive),page=page,page_size=PAGE_SIZE,
                 more=(page+1)*PAGE_SIZE<total,sort=sort,direction=dir_)
