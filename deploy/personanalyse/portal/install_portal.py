@@ -1,11 +1,12 @@
 """Separate test portal installation. No writes to PostgreSQL; legacy /skatt/ unchanged."""
 from pathlib import Path
-import argparse, os, subprocess as sp, sys, tempfile,time
+import argparse, os, subprocess as sp, sys, tempfile,time,hashlib
 from jinja2 import Environment
 SRC=Path(__file__).resolve().parent
 ROOT=Path.cwd()
 UNIT="prisanalyse-pi-test.service"
 MARK="from skatt_portal_api import register as register_skatt_portal\nregister_skatt_portal(skatt_bp)"
+EXPECTED={'skatt_portal_api.py': 'f0ff6c362c87f156dbcefbba0533fefd44f31a317f358535813ac3307fc148c3', 'skatt_portal.html': '7559cdd2b29c130e380a6b6bfadfebcb8c8895d2cbd8168f07b9a0dd6fbd507b', 'storting_2025_2029.json': '44974fae5b0cca0248a2fc9a371b34067375d38943f9eac7be319133bedfb9eb'}
 
 def plan():
     route=ROOT/"skatt_routes.py"
@@ -20,7 +21,13 @@ def plan():
     roster=(SRC/"storting_2025_2029.json").read_bytes()
     Environment().parse(template.decode())
     compile(src,str(route),"exec");compile(py,"skatt_portal_api.py","exec")
-    return {route:src.encode(),html:template,ROOT/"skatt_portal_api.py":py,ROOT/"storting_2025_2029.json":roster}
+    files={route:src.encode(),html:template,ROOT/"skatt_portal_api.py":py,ROOT/"storting_2025_2029.json":roster}
+    for path,data in files.items():
+        if path.name in EXPECTED and path.exists():
+            oldhash=hashlib.sha256(path.read_bytes()).hexdigest()
+            if oldhash not in (EXPECTED[path.name],hashlib.sha256(data).hexdigest()):
+                raise RuntimeError("Testportalen er endret siden forrige versjon: "+path.name+". Avbrutt.")
+    return files
 
 def ctl(*args,check=True):return sp.run(["systemctl","--user",*args,UNIT],check=check)
 
@@ -53,6 +60,18 @@ for hit in a['hits'][:3]:
     u='/skatt/api/portal/person?'+urlencode({k:hit[k] for k in ('kind','id','birth')})
     detail=ok(u).json
     print('Personvisning:',hit['kind'],len(detail['tax_history']),'skatterader,',len(detail['holdings']),'eierposter')
+# Two cases Robert observed. Verify each is one group, not a permanent identity merge.
+from urllib.parse import urlencode
+for q,full,born,required in (
+    ("jakob vossgår","jakob hjelmen vossgård",1966,"Yrke"),
+    ("ole-andreas elvik næss","ole-andreas elvik næss",1990,"NHH"),
+):
+    hits=ok("/skatt/api/portal/sok?"+urlencode({"q":q})).json["hits"]
+    hits=[x for x in hits if x.get("id")==full and x.get("birth")==born]
+    assert len(hits)==1 and hits[0]["kind"]=="group", "Forventet ett samlet treff"
+    hit=hits[0];d=ok("/skatt/api/portal/person?"+urlencode({k:hit[k] for k in ("kind","id","birth")})).json
+    assert d["occupations"] and required.casefold() in d["source"].casefold(), "Kildemerke eller yrke mangler"
+    print("KONTROLL:",q, "ett samlet treff,",len(d["occupations"]),"yrkeskilder,",len(d["holdings"]),"eierposter")
 # Validate occupation fallback on a real unlinked REMA row without emitting its identity.
 with m.db() as c:
     m.start(c)
