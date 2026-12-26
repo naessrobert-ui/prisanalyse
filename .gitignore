@@ -53,3 +53,6 @@ data/historikk/*.parquet
 
 # Persondata for /skatt (navn og tall per person) - aldri i git, repoet er offentlig
 data/skatt_privat/
+
+# Database, side og TMDB-nøkkel for /tv - aldri i git
+data/tv_privat/
