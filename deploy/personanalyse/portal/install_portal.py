@@ -8,6 +8,11 @@ UNIT="prisanalyse-pi-test.service"
 MARK="from skatt_portal_api import register as register_skatt_portal\nregister_skatt_portal(skatt_bp)"
 EXPECTED={"nhh_matching.py":["4e810d2e2a4d79e484a3f5b9ecd747ae02f1aabbc20aab4ba6ce2ad748c9eaf0"],"portal_wage.py":["b60615aa64f092c660d976bbeee0a5845b1abd43314c99f0e17de7635cc851d4"],"search_table.py":["eadd740744f27894e267cbe7dfb5ca954e2a4aa4fc40c3daad2a6094c585829a","1062511d623e1564c97c38f8abb59eab24e55b803c48cba4e50b229c83bc3eff"],"skatt_portal.html":["d771931cf45b232c5f9d9b080c887981a86f78937ff30c6fcae4e83a0a2f54d1","6fd7a8ef69a86128dcf411e1c53b104c709d566320e3f12dc4047e437fa943f3"],"skatt_portal_api.py":["824a9d51e315f2d369532e4a2d8ab3fdedbadfc28825a01141503f29fd175059","cb1e76b86bb48cc50e825a460b709048f79a1406562622b5761f7ecd06d40b8e"],"storting_2025_2029.json":["44974fae5b0cca0248a2fc9a371b34067375d38943f9eac7be319133bedfb9eb"]}
 
+EXPECTED.setdefault('skatt_portal.html',[]).append('3536bda02b2c6ba6a21d41352878e05f581880c2b94840e52af2dfcac02ea778')
+EXPECTED.setdefault('skatt_portal_api.py',[]).append('aada2f740dbad45eb945ec334e2b97a39c4b3570f22f047a2e13a31896758cf1')
+EXPECTED.setdefault('search_table.py',[]).append('eadd740744f27894e267cbe7dfb5ca954e2a4aa4fc40c3daad2a6094c585829a')
+EXPECTED.setdefault('portal_advanced.html',[]).append('2ebf303a62228416ddee31aa9f2d8b57bf14c6d8581799e5725d63a232c5c472')
+
 def plan():
     route=ROOT/"skatt_routes.py"
     html=ROOT/"templates/skatt_portal.html"
@@ -23,6 +28,8 @@ def plan():
     template=(SRC/"skatt_portal.html").read_bytes()
     roster=(SRC/"storting_2025_2029.json").read_bytes()
     advanced=(SRC/"portal_advanced.html").read_bytes()
+    advanced_rank=(SRC/"portal_advanced_rank.py").read_bytes()
+    compile(advanced_rank,"portal_advanced_rank.py","exec")
     company_html=(SRC/"portal_companies.html").read_bytes()
     company_py=(SRC/"portal_companies.py").read_bytes()
     jinja=Environment(loader=FileSystemLoader(SRC))
@@ -31,9 +38,9 @@ def plan():
     jinja.get_template("skatt_portal.html").render()
     compile(company_py,"portal_companies.py","exec")
     compile(src,str(route),"exec");compile(py,"skatt_portal_api.py","exec");compile(search,"search_table.py","exec");compile(matching,"nhh_matching.py","exec");compile(wage,"portal_wage.py","exec")
-    files={route:src.encode(),html:template,ROOT/"skatt_portal_api.py":py,ROOT/"storting_2025_2029.json":roster,ROOT/"search_table.py":search,ROOT/"nhh_matching.py":matching,ROOT/"portal_wage.py":wage,ROOT/"portal_companies.py":company_py,ROOT/"templates/portal_companies.html":company_html,ROOT/"templates/portal_advanced.html":advanced}
+    files={route:src.encode(),html:template,ROOT/"skatt_portal_api.py":py,ROOT/"storting_2025_2029.json":roster,ROOT/"search_table.py":search,ROOT/"nhh_matching.py":matching,ROOT/"portal_wage.py":wage,ROOT/"portal_companies.py":company_py,ROOT/"templates/portal_companies.html":company_html,ROOT/"templates/portal_advanced.html":advanced,ROOT/"portal_advanced_rank.py":advanced_rank}
     for path,data in files.items():
-        if path.name in ("portal_companies.py","portal_companies.html","portal_advanced.html") and path.exists() and path.read_bytes()!=data:raise RuntimeError("En annen "+path.name+" finnes allerede.")
+        if path.name in ("portal_companies.py","portal_companies.html","portal_advanced_rank.py") and path.exists() and path.read_bytes()!=data:raise RuntimeError("En annen "+path.name+" finnes allerede.")
         if path.name in EXPECTED and path.exists():
             oldhash=hashlib.sha256(path.read_bytes()).hexdigest()
             if oldhash not in (*EXPECTED[path.name],hashlib.sha256(data).hexdigest()):
@@ -130,6 +137,24 @@ with m.db() as c:
     checks=[abs(float(by[r["owner_id"]])-r["real_wealth"])<=1 for r in rformue["hits"] if r["owner_id"] in by and by[r["owner_id"]] is not None and r["real_wealth"] is not None]
     assert checks and all(checks),"Formuesanslag avviker fra rikekartet"
 print("Reell formue: sortering og eksisterende rikekartformel bekreftet for",len(checks),"eierkandidater")
+
+gap=table("nhh","wealth_gap","desc")
+pct=table("nhh","wealth_gap_pct","asc")
+assert gap["total"]==rank["total"]==pct["total"]
+ordered(gap["hits"],"wealth_gap",True);ordered(pct["hits"],"wealth_gap_pct",False)
+for row in gap["hits"]+pct["hits"]:
+    if row["wealth_gap"] is not None:
+        assert row["wealth_gap"]==row["real_wealth"]-row["wealth"]
+        if row["wealth"]>0:assert abs(row["wealth_gap_pct"]-100*row["wealth_gap"]/row["wealth"])<0.000001
+        else:assert row["wealth_gap_pct"] is None
+filtered=ok("/skatt/api/portal/sok?"+urlencode({"q":"nhh","sort":"wealth_gap","dir":"desc","gap_min":0})).json
+assert all(row["wealth_gap"] is not None and row["wealth_gap"]>=0 for row in filtered["hits"])
+g=next((r for r in gap["hits"] if r["wealth_gap"] is not None),None)
+if g:
+    d=ok("/skatt/api/portal/person?"+urlencode({k:g[k] for k in ("kind","id","birth") if g[k] is not None})).json
+    assert d["metrics"]["wealth_gap"]==g["wealth_gap"],"Formuesavvik avviker mellom tabell og profil"
+print("Formuesavvik: kr/prosent, sortering og filter OK.",gap["gap_count"],"av",gap["total"],"NHH-treff med sammenlignbart grunnlag")
+
 # Validate occupation fallback on a real unlinked REMA row without emitting its identity.
 with m.db() as c:
     m.start(c)
@@ -150,11 +175,34 @@ print('Eiertre: UMA AS,',len(tree['children']),'direkte underposter')
 assert tree['children']
 assert client.post('/skatt/api/portal/eiertre',json={'org':'invalid'}).status_code==400
 payload={'sort':'formue','term':'kjell inge røkke','page':0,'minimum':0,'areas':True,'kurs':'2025'}
-advanced=ok('/skatt/api/norges-eiere-2025',payload).json
+advanced=ok('/skatt/api/portal/avansert',payload).json
 assert isinstance(advanced['rows'],list) and advanced['areas']['counties']
-overview=ok('/skatt/api/norges-eiere-2025',{**payload,'oversikt':True}).json
+overview=ok('/skatt/api/portal/avansert',{**payload,'oversikt':True}).json
 assert overview['antall']>=len(advanced['rows']) and 'steder' in overview
 print("Avansert personsøk: filtrert rangering, fylkesvalg og geografisk oversikt OK")
+
+# Confirm new ranking, filtering and weighted totals against known real owner samples.
+gp={'sort':'gap_pct','dir':'desc','term':'astrup','page':0,'minimum':0,'areas':True,'kurs':'2025'}
+for direction in ('asc','desc'):
+    data=ok('/skatt/api/portal/avansert',{**gp,'dir':direction}).json
+    rows=data['rows'];v=[float(x['gap_pct']) for x in rows if x['gap_pct'] is not None]
+    assert v==sorted(v,reverse=direction=='desc')
+    assert all(x['gap_pct'] is None for x in rows[len(v):])
+    for x in rows:
+        if x['gap_pct'] is not None:
+            assert float(x['wealth'])>0
+            assert abs(float(x['gap_pct'])-100*float(x['gap_kr'])/float(x['wealth']))<1e-5
+summary=ok('/skatt/api/portal/avansert',{**gp,'oversikt':True}).json
+if summary.get('grunnlag') is not None and float(summary['grunnlag'])>0:
+    assert abs(float(summary['belop'])-100*float(summary['avvik'])/float(summary['grunnlag']))<1e-5
+filtered=ok('/skatt/api/portal/avansert',{**gp,'belop_min':0}).json
+assert all(x['gap_pct'] is not None and float(x['gap_pct'])>=0 for x in filtered['rows'])
+national=ok('/skatt/api/portal/avansert',{'sort':'gap_kr','dir':'desc','page':0,'minimum':0,'kurs':'2025'}).json
+values=[float(x['gap_kr']) for x in national['rows'] if x['gap_kr'] is not None]
+assert values and values==sorted(values,reverse=True),"Nasjonal avviksrangering mangler sammenlignbare tall"
+print("Avansert formuesavvik: begge retninger, prosentfilter og vektet total kontrollert.")
+print("Nasjonal rangering: ",len(values),"første treff med sammenlignbare kroneavvik")
+
 companies=ok('/skatt/api/portal/bedrifter?q=930217638&scope=registry&sort=name&dir=asc&page=0').json
 assert any(x['org']=='930217638' for x in companies['hits']) and companies['total']>=1
 company=ok('/skatt/api/portal/bedrift?org=930217638&page=0').json
@@ -168,7 +216,7 @@ assert isinstance(indirect['paths'],list)
 print("Indirekte eiere: oppslag OK,",len(indirect['paths']),"stier med kjent eierandel")
 print('Alle API-kontroller OK.')
 """
-    sp.run([sys.executable,"-c",code,str(SRC)],cwd=ROOT,env=env(),check=True,timeout=240)
+    sp.run([sys.executable,"-c",code,str(SRC)],cwd=ROOT,env=env(),check=True,timeout=360)
 
 def http_status(path,post=None):
     args=["curl","-s","-o","/dev/null","-w","%{http_code}","--max-time","6"]
@@ -180,6 +228,7 @@ def auth_check():
     paths=[("/skatt/",None),("/skatt/portal",None),("/skatt/api/portal/sok?q=astrup",None),
            ("/skatt/api/portal/person?kind=owner&id=1&birth=1978",None),("/skatt/api/portal/storting",None),
            ("/skatt/api/norges-eiere-2025",'{"term":"uma","page":0}'),
+           ("/skatt/api/portal/avansert",'{"term":"uma","page":0}'),
            ("/skatt/api/portal/bedrifter?q=uma",None),("/skatt/api/portal/bedrift?org=930217638",None),
            ("/skatt/api/portal/bedrift/indirekte?org=930217638",None),
            ("/skatt/api/portal/eiertre",'{"org":"930217638","after":"","kurs":"2025"}')]
@@ -206,7 +255,7 @@ def apply(files):
     legacy=ROOT/"templates/skatt.html";legacy_before=legacy.read_bytes()
     try:
         for p,data in files.items():put(p,data)
-        sp.run([sys.executable,"-c","import skatt_routes; from flask import Flask; a=Flask('t');a.register_blueprint(skatt_routes.skatt_bp); r={x.rule for x in a.url_map.iter_rules()}; assert '/skatt/' in r and '/skatt/portal' in r and '/skatt/api/portal/storting' in r and '/skatt/api/portal/bedrifter' in r and '/skatt/api/portal/bedrift' in r and '/skatt/api/portal/bedrift/indirekte' in r"],env=env(),cwd=ROOT,check=True)
+        sp.run([sys.executable,"-c","import skatt_routes; from flask import Flask; a=Flask('t');a.register_blueprint(skatt_routes.skatt_bp); r={x.rule for x in a.url_map.iter_rules()}; assert '/skatt/' in r and '/skatt/portal' in r and '/skatt/api/portal/storting' in r and '/skatt/api/portal/bedrifter' in r and '/skatt/api/portal/bedrift' in r and '/skatt/api/portal/bedrift/indirekte' in r and '/skatt/api/portal/avansert' in r"],env=env(),cwd=ROOT,check=True)
         ctl("restart")
         for _ in range(35):
             time.sleep(1)
