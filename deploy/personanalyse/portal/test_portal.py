@@ -14,15 +14,15 @@ def occ(linked):
 
 def test():
     x=m.combine([owner()],[tax()],[occ(True)])
-    assert len(x)==1 and x[0]["kind"]=="owner" and x[0]["tax_key"]=="test person"
+    assert len(x)==1 and x[0]["kind"]=="group" and x[0]["tax_key"]=="test person"
     x=m.combine([owner(),owner(2)],[tax()],[occ(False)])
-    assert len(x)==4 and all(o.get("tax_key") is None for o in x if o["kind"]=="owner")
+    assert len(x)==1 and x[0]["owner_candidates"]==2 and x[0]["owner_id"] is None
     x=m.combine([{**owner(),"key_count":2}],[tax()],[])
-    assert len(x)==2
+    assert len(x)==1 and x[0]["owner_candidates"]==2
     x=m.combine([],[],[occ(False)])
-    assert len(x)==1 and x[0]["kind"]=="occupation"
+    assert len(x)==1 and x[0]["kind"]=="group"
     assert m.exact_metrics([{"year":2025,"income":10,"wealth":0,"tax":5}],[])==(10,0,5)
-    assert m.exact_metrics([{"year":2025,"income":10,"wealth":0,"tax":5},{"year":2025,"income":12,"wealth":0,"tax":6}],[])==(None,None,None)
+    assert m.exact_metrics([{"year":2025,"income":10,"wealth":0,"tax":5},{"year":2025,"income":12,"wealth":0,"tax":6}],[])==(None,0,None)
     assert m.product(None,10) is None and m.product(1.1,10) is None and m.product(.5,10)==5
     assert m.graph_share(("1","X",2,10,20)) is None
     assert m.graph_share(("1","X",1,10,20))==.5
