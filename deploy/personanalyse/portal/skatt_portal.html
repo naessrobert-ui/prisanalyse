@@ -5,7 +5,7 @@ body{overflow-x:hidden}.pilot-banner{background:#132b37;border-bottom:1px solid 
 [hidden]{display:none!important}
 #results{max-width:none;display:block}
 #results .table-wrap{max-width:100%;margin-top:0}
-#results .person-table{min-width:1080px;width:100%;font-size:13px}
+#results .person-table{min-width:1220px;width:100%;font-size:13px}
 #results .person-table th{white-space:nowrap;vertical-align:middle;padding:0}
 #results .person-table th button{border:0;background:transparent;color:inherit;font:inherit;font-weight:650;padding:12px 9px;cursor:pointer;display:flex;gap:6px;align-items:center;width:100%;text-align:left;white-space:nowrap}
 #results .person-table th button:hover,#results .person-table th[aria-sort=ascending] button,#results .person-table th[aria-sort=descending] button{color:#72ddcc;background:#173448}
@@ -16,6 +16,8 @@ body{overflow-x:hidden}.pilot-banner{background:#132b37;border-bottom:1px solid 
 #results .person-table tbody tr:hover td{background:#1a3044;cursor:pointer}
 #results .person-table .num{white-space:nowrap;font-variant-numeric:tabular-nums}
 #results .person-table .value-model{color:#95e2d1}
+#results .person-table .wealth-model{color:#ffd38c;font-weight:600}
+#kpis{grid-template-columns:repeat(auto-fit,minmax(180px,1fr))}
 #results .table-footer{display:flex;align-items:center;gap:12px;margin-top:10px;flex-wrap:wrap}
 #results .table-footer p{margin:0 auto 0 0}
 </style></head><body><header class="top"><div class="top-inner">
@@ -133,7 +135,7 @@ function resultHTML(hit){
  const inside=`<span class="result-person"><span class="avatar" aria-hidden="true">${esc(initials(name))}</span><span class="result-text"><span class="result-title"><b style="font-size:17px">${esc(name)}</b><span class="tag muted-tag">${esc(kind)}</span></span><span class="small subtle">${esc([birth,label(hit.source)!=="–"?label(hit.source):""].filter(Boolean).join(" · "))}</span>${hit.match_note?'<span class="table-note">'+esc(label(hit.match_note))+'</span>':""}</span></span><span class="result-arrow" aria-hidden="true">${href?"→":""}</span>`;
  return href?`<a class="card person-hit" href="${esc(href)}">${inside}</a>`:`<div class="card person-hit">${inside}<span class="small subtle">Kan ikke åpnes</span></div>`;
 }
-const cols=[["name","Navn",false],["birth","Født",true],["occupation","Yrke / tilknytning",false],["wage","Lønn (est.)",true],["income","Nettoinntekt",true],["wealth","Skattbar formue",true],["tax","Skatt",true],["share_value","Aksjeverdi (modell)",true]];
+const cols=[["name","Navn",false],["birth","Født",true],["occupation","Yrke / tilknytning",false],["wage","Lønn (est.)",true],["income","Nettoinntekt",true],["wealth","Skattbar formue",true],["tax","Skatt",true],["share_value","Aksjeverdi (modell)",true],["real_wealth","Reell formue (est.)",true]];
 const tableKeys=new Set(cols.map(x=>x[0]));
 const krCell=v=>numeric(v)===null?"–":fmt.format(numeric(v));
 function renderPeople(data,term){
@@ -145,7 +147,7 @@ function renderPeople(data,term){
    const href=profileRoute(h),name=label(h.name),note=h.match_note||"",wage=krCell(h.wage),metric=h.metric_source||"";
    return '<tr'+(href?' data-href="'+esc(href)+'"':'')+'><td>'+(href?'<a class="link" href="'+esc(href)+'">'+esc(name)+'</a>':esc(name))+'<small class="table-note" title="'+esc(note)+'">'+esc(h.owner_candidates>1?"Flere eierkandidater":h.source||"")+'</small></td>'+
    '<td class="num">'+esc(label(h.birth))+'</td><td>'+esc(label(h.occupation))+'</td>'+
-   '<td class="num" title="Modellestimert lønn, ikke dokumentert lønnsutbetaling">'+wage+'</td><td class="num" title="'+esc(metric)+'">'+krCell(h.income)+'</td><td class="num" title="'+esc(metric)+'">'+krCell(h.wealth)+'</td><td class="num" title="'+esc(metric)+'">'+krCell(h.tax)+'</td><td class="num value-model" title="'+esc(h.coverage||"")+'">'+krCell(h.share_value)+'</td></tr>';
+   '<td class="num" title="Modellestimert lønn, ikke dokumentert lønnsutbetaling">'+wage+'</td><td class="num" title="'+esc(metric)+'">'+krCell(h.income)+'</td><td class="num" title="'+esc(metric)+'">'+krCell(h.wealth)+'</td><td class="num" title="'+esc(metric)+'">'+krCell(h.tax)+'</td><td class="num value-model" title="'+esc(h.coverage||"")+'">'+krCell(h.share_value)+'</td><td class="num wealth-model" title="'+esc(h.real_wealth_note||"Formueanslag")+'">'+krCell(h.real_wealth)+'</td></tr>';
  }).join("");
  $("results").innerHTML='<div class="table-wrap"><table class="person-table"><thead><tr>'+header+'</tr></thead><tbody>'+body+'</tbody></table></div><div class="table-footer"><p class="small subtle">Viser '+fmt.format(page*size+1)+'–'+fmt.format(page*size+hits.length)+' av '+fmt.format(total)+' · Beløp i kroner, 2025</p><button class="ghost" type="button" data-people-page="prev" '+(page===0?"disabled":"")+'>Forrige</button><button class="ghost" type="button" data-people-page="next" '+(data.more?"":"disabled")+'>Neste</button></div>';
  $("results").querySelectorAll("[data-people-sort]").forEach(b=>b.onclick=()=>{
@@ -154,7 +156,7 @@ function renderPeople(data,term){
  });
  $("results").querySelectorAll("[data-people-page]").forEach(b=>b.onclick=()=>setHash(route("personer",{q:term,sort,dir:direction,page:String(page+(b.dataset.peoplePage==="next"?1:-1))})));
  $("results").querySelectorAll("tr[data-href]").forEach(tr=>tr.onclick=e=>{if(!e.target.closest("a"))setHash(tr.dataset.href)});
- $("moreResults").textContent="Trykk på en kolonne for å sortere alle treff. Trykk på en person for detaljer. Lønn er estimert; aksjeverdi er modellverdi. Strek betyr ukjent, ikke null.";
+ $("moreResults").textContent="Trykk på en kolonne for å sortere alle treff. Trykk på en person for detaljer. Lønn er estimert. Reell formue er skattbar formue pluss beregnet merverdi av aksjene; uten kobling vises bare kjent grunnlag. Strek betyr ukjent, ikke null.";
 }
 async function searchPeople(term,g,signal,params=new URLSearchParams()){
  $("moreResults").textContent="";$("resultCount").textContent="Søkeresultater";
@@ -194,13 +196,13 @@ function renderProfile(p,kind){
  $("profileSource").textContent=label(p.source)==="–"?kindLabel[kind]:label(p.source);
  if(p.match_note)state($("profileMatch"),"notice",label(p.match_note));else $("profileMatch").replaceChildren();
  if(array(p.owner_candidates).length){const box=document.createElement("div");box.className="callout";const title=document.createElement("b");title.textContent="Eierkandidater med identisk navn – velg for å kontrollere";box.append(title);for(const [i,c] of p.owner_candidates.entries()){const a=document.createElement("a");a.className="link";a.style.cssText="display:block;margin-top:7px";a.href=profileRoute(c)||"#personer";a.textContent="Eierkandidat "+(i+1)+" → "+label(c.source);box.append(a);} $("profileMatch").append(box);}
- $("kpis").innerHTML=metric("Nettoinntekt",m.income,p.metric_source||"Kildetall 2025")+metric("Skattemessig formue",m.wealth,p.metric_source||"Kildetall 2025")+metric("Fastsatt skatt",m.tax,p.metric_source||"Kildetall 2025")+metric("Beregnet aksjeverdi",m.share_value,"Modellanslag · eierår 2025","estimate");
+ $("kpis").innerHTML=metric("Nettoinntekt",m.income,p.metric_source||"Kildetall 2025")+metric("Skattemessig formue",m.wealth,p.metric_source||"Kildetall 2025")+metric("Fastsatt skatt",m.tax,p.metric_source||"Kildetall 2025")+metric("Beregnet aksjeverdi",m.share_value,"Modellanslag · eierår 2025","estimate")+metric("Reell formue (est.)",m.real_wealth,(p.real_wealth_note||"").startsWith("Kun")?(p.real_wealth_note||"").split(";")[0]:"Rikekartets formuesmodell","estimate");
  $("companySummary").innerHTML=holdings.length?holdings.slice(0,5).map(c=>`<div><span>${esc(label(c.title))}<br><small class="subtle">Direkte andel: ${pct(c.share)}${c.model_note?" · "+esc(label(c.model_note)):""}</small></span><b>${money(c.owner_value)}</b></div>`).join(""):'<p class="subtle small">Ingen direkte eierposter knyttet til denne profilen.</p>';
  if(holdings.length>5||p.holdings_more){const note=document.createElement("p");note.className="small subtle";note.textContent=p.holdings_more?"Eierlisten er avkortet. Flere poster finnes i kilden.":"Viser fem av "+holdings.length+" tilgjengelige poster.";$("companySummary").append(note);}
  $("gotoTree").hidden=!holdings.length;
  renderOccupations(array(p.occupations));
  $("coverageSummary").innerHTML=coverageMarkup(p.coverage)+(p.match_note?'<p class="small subtle" style="margin-top:10px">'+esc(label(p.match_note))+'</p>':"");
- $("sourceDetail").innerHTML='<div class="coverage-box"><b>Profilkilde:</b> '+esc(label(p.source))+'<br><b>Dataversjon:</b> '+esc(label(p.version))+(p.match_note?'<br><b>Kobling:</b> '+esc(label(p.match_note)):"")+'</div>'+coverageMarkup(p.coverage);
+ $("sourceDetail").innerHTML='<div class="coverage-box"><b>Profilkilde:</b> '+esc(label(p.source))+'<br><b>Dataversjon:</b> '+esc(label(p.version))+(p.match_note?'<br><b>Kobling:</b> '+esc(label(p.match_note)):"")+'</div>'+coverageMarkup(p.coverage)+(p.real_wealth_note?'<p class="small subtle"><b>Reell formue:</b> '+esc(p.real_wealth_note)+'</p>':"");
  renderTax(historyRows);renderDirectHoldings(holdings,p);renderAccounts(holdings,p);
 }
 function renderTax(rows){
