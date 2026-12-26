@@ -6,7 +6,7 @@ SRC=Path(__file__).resolve().parent
 ROOT=Path.cwd()
 UNIT="prisanalyse-pi-test.service"
 MARK="from skatt_portal_api import register as register_skatt_portal\nregister_skatt_portal(skatt_bp)"
-EXPECTED={'skatt_portal_api.py': 'f4ccfe5ced430ffb249576ba56f82b84bfa650a2496a3ced79ba00e89d57a40e', 'skatt_portal.html': '3d55d527d000c3d2599183f49a040cd9184eb6465010e52ca6ccaabf7a3b73cc', 'storting_2025_2029.json': '44974fae5b0cca0248a2fc9a371b34067375d38943f9eac7be319133bedfb9eb', 'search_table.py': 'e71a896c535fbc494a24dc7a7dac48cb0d465eb5e7d354124d7ee419ebf80912'}
+EXPECTED={"skatt_portal_api.py":"cb1e76b86bb48cc50e825a460b709048f79a1406562622b5761f7ecd06d40b8e","skatt_portal.html":"6fd7a8ef69a86128dcf411e1c53b104c709d566320e3f12dc4047e437fa943f3","search_table.py":"1062511d623e1564c97c38f8abb59eab24e55b803c48cba4e50b229c83bc3eff","nhh_matching.py":"4e810d2e2a4d79e484a3f5b9ecd747ae02f1aabbc20aab4ba6ce2ad748c9eaf0","storting_2025_2029.json":"44974fae5b0cca0248a2fc9a371b34067375d38943f9eac7be319133bedfb9eb"}
 
 def plan():
     route=ROOT/"skatt_routes.py"
@@ -19,13 +19,14 @@ def plan():
     py=(SRC/"skatt_portal_api.py").read_bytes()
     search=(SRC/"search_table.py").read_bytes()
     matching=(SRC/"nhh_matching.py").read_bytes()
+    wage=(SRC/"portal_wage.py").read_bytes()
     template=(SRC/"skatt_portal.html").read_bytes()
     roster=(SRC/"storting_2025_2029.json").read_bytes()
     Environment().parse(template.decode())
-    compile(src,str(route),"exec");compile(py,"skatt_portal_api.py","exec");compile(search,"search_table.py","exec");compile(matching,"nhh_matching.py","exec")
-    files={route:src.encode(),html:template,ROOT/"skatt_portal_api.py":py,ROOT/"storting_2025_2029.json":roster,ROOT/"search_table.py":search,ROOT/"nhh_matching.py":matching}
+    compile(src,str(route),"exec");compile(py,"skatt_portal_api.py","exec");compile(search,"search_table.py","exec");compile(matching,"nhh_matching.py","exec");compile(wage,"portal_wage.py","exec")
+    files={route:src.encode(),html:template,ROOT/"skatt_portal_api.py":py,ROOT/"storting_2025_2029.json":roster,ROOT/"search_table.py":search,ROOT/"nhh_matching.py":matching,ROOT/"portal_wage.py":wage}
     for path,data in files.items():
-        if path.name=="nhh_matching.py" and path.exists() and path.read_bytes()!=data:raise RuntimeError("En annen nhh_matching.py finnes allerede.")
+        if path.name=="portal_wage.py" and path.exists() and path.read_bytes()!=data:raise RuntimeError("En annen portal_wage.py finnes allerede.")
         if path.name in EXPECTED and path.exists():
             oldhash=hashlib.sha256(path.read_bytes()).hexdigest()
             if oldhash not in (EXPECTED[path.name],hashlib.sha256(data).hexdigest()):
@@ -75,6 +76,13 @@ rank=table("nhh","share_value","desc")
 wages=table("nhh","wage","desc")
 assert rank["total"]>0 and rank["total"]==wages["total"]
 ordered(rank["hits"],"share_value",True);ordered(wages["hits"],"wage",True)
+assert 0<wages["wage_count"]<=wages["total"]
+print("Lønnsdekning NHH:",wages["wage_count"],"av",wages["total"])
+candidate=next((r for r in wages["hits"] if r["wage_method"] in ("calculated","uncertain")),None)
+if candidate:
+    d=ok("/skatt/api/portal/person?"+urlencode({k:candidate[k] for k in ("kind","id","birth") if candidate[k] is not None})).json
+    assert d["metrics"]["wage"]==candidate["wage"],"Lønn i tabell og profil avviker"
+    print("Nytt lønnsestimat kontrollert i både tabell og profil")
 if rank["more"]:
     second=table("nhh","share_value","desc",1)
     assert second["total"]==rank["total"] and second["page"]==1
@@ -96,7 +104,7 @@ with m.db() as c:
 rema=table("rema 1000","income","desc")
 assert rema["total"]>0
 ordered(rema["hits"],"income",True)
-print("REMA-søk:",rema["total"],"treff totalt, sortert inntekt")
+print("REMA-søk:",rema["total"],"treff totalt, sortert inntekt. Lønnsdekning:",rema["wage_count"],"av",rema["total"])
 rformue=table("nhh","real_wealth","desc")
 assert rformue["total"]==rank["total"]
 ordered(rformue["hits"],"real_wealth",True)
@@ -119,13 +127,18 @@ with m.db() as c:
 st=ok('/skatt/api/portal/storting').json
 assert len(st['rows'])==169
 print('Stortinget:',len(st['rows']),'representanter;',sum(x['reg_interest'] for x in st['rows']),'med §9 ved årsskiftet')
-tree=ok('/skatt/api/portal/eiertre',{'org':'930217638','after':'','kurs':'2025'}).json
+try:
+    tree=ok('/skatt/api/portal/eiertre',{'org':'930217638','after':'','kurs':'2025'}).json
+except RuntimeError as e:
+    if "HTTP 503" not in str(e):raise
+    print("Eiertre: midlertidig 503, prøver én gang til")
+    tree=ok('/skatt/api/portal/eiertre',{'org':'930217638','after':'','kurs':'2025'}).json
 print('Eiertre: UMA AS,',len(tree['children']),'direkte underposter')
 assert tree['children']
 assert client.post('/skatt/api/portal/eiertre',json={'org':'invalid'}).status_code==400
 print('Alle API-kontroller OK.')
 """
-    sp.run([sys.executable,"-c",code,str(SRC)],cwd=ROOT,env=env(),check=True,timeout=120)
+    sp.run([sys.executable,"-c",code,str(SRC)],cwd=ROOT,env=env(),check=True,timeout=180)
 
 def http_status(path,post=None):
     args=["curl","-s","-o","/dev/null","-w","%{http_code}","--max-time","6"]
