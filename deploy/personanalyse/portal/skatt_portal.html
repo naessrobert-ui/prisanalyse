@@ -3,6 +3,21 @@
 
 body{overflow-x:hidden}.pilot-banner{background:#132b37;border-bottom:1px solid #365465;color:#bfdbeb;padding:9px 20px;text-align:center;font-size:12px}.page-intro{font-size:16px;color:var(--muted);max-width:750px}.loading{padding:30px;text-align:center;color:var(--muted);border:1px dashed var(--line);border-radius:12px}.error{padding:18px;border:1px solid #705637;color:var(--gold);background:#30291f;border-radius:12px}.empty{padding:18px;border:1px solid var(--line);color:var(--muted);background:var(--panel);border-radius:12px}.panel-heading{display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap;margin-bottom:14px}.panel-heading h2{margin:0}.result-info{color:var(--muted);margin-top:13px;font-size:13px}.page-back{color:var(--blue);padding:0;font-weight:650;background:transparent;border:none;display:inline-flex;align-items:center;font-size:13px}.result-person{display:flex;gap:12px;align-items:center;min-width:0}.result-text{min-width:0;overflow-wrap:anywhere}.result-arrow{color:var(--blue);font-size:20px}.data-tree{min-width:760px}.tree-row{display:grid;grid-template-columns:minmax(210px,1.5fr) 100px 120px 145px 145px;align-items:center;gap:12px;padding:12px 14px;background:#142130;border-bottom:1px solid var(--line);font-size:13px}.tree-row>span:not(:first-child){text-align:right;font-variant-numeric:tabular-nums}.tree-row .name-button{border:none;background:transparent;text-align:left;padding:0;color:var(--blue);font-weight:700;font-size:14px;white-space:normal}.tree-row .tree-title{white-space:normal;overflow-wrap:anywhere}.tree-row .tree-meta{display:block;color:var(--muted);font-size:11px;padding-top:3px}.tree-row .mini-note{font-size:11px;color:var(--gold);display:block;text-align:right}.tree-branch{margin-left:18px;border-left:3px solid #3b647d}.tree-branch[hidden]{display:none}.tree-branch .tree-row{background:#172534}.tree-branch .tree-branch .tree-row{background:#193040}.tree-branch .tree-row .name-button{font-size:13px}.tree-row .name-button[aria-expanded=true] .arrow{display:inline-block;transform:rotate(90deg)}.tree-branch .status{margin:8px;padding:10px}.tree-note p{margin:0}.tree-notice{display:flex;gap:8px;align-items:start;justify-content:space-between;flex-wrap:wrap}.tree-notice button{padding:6px 10px;font-size:12px}.tree-detail{padding:12px 15px;font-size:12px;white-space:normal;color:var(--muted);background:#13283a;border-bottom:1px solid var(--line)}.tree-detail summary{cursor:pointer;color:var(--blue);font-weight:650}.tree-detail .table-wrap{margin-top:8px}.tree-detail .table-wrap td,.tree-detail .table-wrap th{padding:8px}.occupation-list{display:grid;gap:10px}.occupation-card{padding:13px;background:var(--panel2);border:1px solid var(--line);border-radius:11px}.occupation-card p,.occupation-card h3{margin:0}.occupation-card h3{font-size:15px}.occupation-card p{color:var(--muted);font-size:13px;margin-top:3px}.summary-target{font-size:13px;color:var(--blue);margin-top:14px;font-weight:700}.coverage-box{border-bottom:1px solid var(--line);padding:12px 0}.coverage-box:last-child{border:0}.hold-note{font-size:12px;line-height:1.35;max-width:760px;white-space:normal;overflow-wrap:anywhere}.nobr{white-space:nowrap}.sortbar{display:flex;gap:12px;flex-wrap:wrap;align-items:center;margin-bottom:10px}.sortbar select{padding:7px;background:var(--panel2);border:1px solid var(--line);border-radius:6px;color:inherit}.nowrap{white-space:nowrap}.table-note{display:block;max-width:330px;white-space:normal;color:var(--muted);font-size:12px}.section[aria-busy=true]{cursor:progress}.tree .tree-header{min-width:760px;grid-template-columns:minmax(210px,1.5fr) 100px 120px 145px 145px;gap:12px}.hero{isolation:isolate}.result-title{display:flex;align-items:center;gap:6px;flex-wrap:wrap}.person-hit .hit-money{white-space:normal}.info-panel h3{font-size:17px}.stats-sub{margin:0;font-size:13px;color:var(--muted)}.old-link{color:var(--blue);font-weight:650;display:inline-block;border:1px solid var(--line);border-radius:9px;padding:10px 14px;background:#192b40}.old-link:hover{border-color:var(--blue)}.tree detail{min-width:0}.wide-table{min-width:850px}.table-wrap td,.table-wrap th{white-space:nowrap}.table-wrap td.wrap{white-space:normal;min-width:160px}.table-wrap td.notes{white-space:normal;min-width:280px}.switches{display:flex;align-items:center;gap:9px;flex-wrap:wrap}.nowrap{white-space:nowrap}@media(max-width:650px){.person-hit{align-items:center}.result-person{gap:9px}.tree-row,.tree .tree-header{min-width:760px}.heading-row{flex-wrap:wrap}.title-main .avatar{width:44px;height:44px;flex-shrink:0}.top-inner{gap:10px}.pilot-banner{text-align:left;font-size:11px}.result-person .avatar{display:none}.tree-note{font-size:12px}.tab-panel .card{padding:12px}.tree-row{padding:11px}.panel-heading{gap:5px}}
 [hidden]{display:none!important}
+#results{max-width:none;display:block}
+#results .table-wrap{max-width:100%;margin-top:0}
+#results .person-table{min-width:1080px;width:100%;font-size:13px}
+#results .person-table th{white-space:nowrap;vertical-align:middle;padding:0}
+#results .person-table th button{border:0;background:transparent;color:inherit;font:inherit;font-weight:650;padding:12px 9px;cursor:pointer;display:flex;gap:6px;align-items:center;width:100%;text-align:left;white-space:nowrap}
+#results .person-table th button:hover,#results .person-table th[aria-sort=ascending] button,#results .person-table th[aria-sort=descending] button{color:#72ddcc;background:#173448}
+#results .person-table th.num button{justify-content:flex-end}
+#results .person-table td{vertical-align:top;padding:10px 9px}
+#results .person-table td:first-child{min-width:190px}
+#results .person-table td:nth-child(3){max-width:245px;white-space:normal;overflow-wrap:anywhere}
+#results .person-table tbody tr:hover td{background:#1a3044;cursor:pointer}
+#results .person-table .num{white-space:nowrap;font-variant-numeric:tabular-nums}
+#results .person-table .value-model{color:#95e2d1}
+#results .table-footer{display:flex;align-items:center;gap:12px;margin-top:10px;flex-wrap:wrap}
+#results .table-footer p{margin:0 auto 0 0}
 </style></head><body><header class="top"><div class="top-inner">
 <a class="brand" href="#hjem" aria-label="Skatt og eierskap, oversikt"><span class="logo"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 20V9M9 20V13M15 20V5M21 20V2" stroke="#6ce0c4" stroke-linecap="round"/></svg></span><span><b>Skatt &amp; eierskap</b><small>Prisanalyse</small></span></a>
 <nav class="nav" aria-label="Hovedmeny"><a href="#hjem">Oversikt</a><a href="#personer">Personer</a><a href="#statistikk">Statistikk og kart</a><a href="#yrker">Yrker og bransjer</a><a href="#stortinget">Stortinget</a></nav>
@@ -19,7 +34,7 @@ body{overflow-x:hidden}.pilot-banner{background:#132b37;border-bottom:1px solid 
 <a href="#yrker" class="card tile"><span class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="3" y="7" width="18" height="14" rx="2"/><path d="M8 7V4h8v3M3 13h18M10 13v3h4v-3"/></svg></span><h3>Yrker og bransjer</h3><p>Finn yrkesgrupper og sammenlign skattelistetall i dagens yrkesoversikt.</p><span class="more">Utforsk yrker →</span></a></div>
 <div class="band"><div><span class="eyebrow">Tematisk utvalg</span><h3>Stortingsrepresentantene</h3><p>Offisiell representantliste sammenholdt med eierkandidater, der identiteten kan kobles forsvarlig.</p></div><a href="#stortinget" class="old-link">Åpne representantoversikt →</a></div>
 </section>
-<section id="personer" class="section" aria-busy="false"><div class="crumb"><a href="#hjem">Oversikt</a>/Personer</div><h1 style="font-size:38px">Personer</h1><p class="page-intro">Finn kandidater i skattelistene, yrkeskilder og aksjonærdata. Sammenfall i navn og fødselsår er ikke alene et bevis på identitet.</p>
+<section id="personer" class="section" aria-busy="false"><div class="crumb"><a href="#hjem">Oversikt</a>/Personer</div><h1 style="font-size:38px">Personer</h1><p class="page-intro">Søk på person, yrke eller NHH. Samme navn og fødselsår vises samlet, med eventuelle usikre koblinger tydelig merket.</p>
 <form class="searchbox person-search" id="personSearch"><input type="search" name="q" aria-label="Søk etter person" placeholder="Skriv navn …" autocomplete="off"><button class="primary" type="submit">Søk</button></form>
 <div class="heading-row"><h3 id="resultCount">Søkeresultater</h3><span class="tag muted-tag" id="searchTag">Kildebelagte treff</span></div><div id="results" class="result-list" aria-live="polite"></div><p class="result-info" id="moreResults"></p>
 </section>
@@ -68,9 +83,9 @@ const pct=v=>share(v)===null?"–":pctfmt.format(share(v));
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const array=v=>Array.isArray(v)?v:[];
 function label(v){if(v==null||v==="")return "–";if(typeof v==="boolean")return v?"Ja":"Nei";if(Array.isArray(v))return v.map(label).filter(x=>x!=="–").join(", ")||"–";if(typeof v==="object")return Object.entries(v).map(([k,x])=>k.replaceAll("_"," ")+": "+label(x)).join(" · ")||"–";return String(v);}
-const kindLabel={owner:"Eierkandidat",tax:"Skatteliste",occupation:"Yrkesopplysning"};
+const kindLabel={group:"Person",owner:"Eierkandidat",tax:"Skatteliste",occupation:"Yrkesopplysning"};
 const validKinds=new Set(Object.keys(kindLabel));
-let routeController=null,routeGeneration=0,activeProfile=null,lastSearch="",mpRows=[],mpLoaded=false,treeGeneration=0;
+let routeController=null,routeGeneration=0,activeProfile=null,lastSearch="",lastSearchHash="#personer",mpRows=[],mpLoaded=false,treeGeneration=0;
 function query(input){return new URLSearchParams(input);}
 function route(kind,params={}){const qs=query(params).toString();return "#"+kind+(qs?"?"+qs:"");}
 function profileRoute(hit){const kind=String(hit.kind??"");const id=hit.id??(kind==="owner"?hit.owner_id:hit.tax_key);if(!validKinds.has(kind)||id==null||String(id)==="")return null;return route("person",{kind,id:String(id),...(hit.birth!=null?{birth:String(hit.birth)}:{})});}
@@ -81,7 +96,7 @@ function apiError(message,status){const e=new Error(message);e.status=status;ret
 async function requestJSON(path,opt={},signal){
  const settings={...opt,signal,credentials:"same-origin",cache:"no-store",headers:{Accept:"application/json",...(opt.headers||{})}};
  const response=await fetch(path,settings);
- if(!response.ok){if(response.status===401||response.status===403)throw apiError("Tilgangen er utløpt eller mangler. Logg inn i Prisanalyse på nytt.",response.status);if(response.status===404)throw apiError("Dette datagrunnlaget eller API-et er ikke tilgjengelig i installasjonen ennå.",404);if(response.status===429)throw apiError("For mange forespørsler. Vent litt og prøv igjen.",429);throw apiError("Datakilden svarte med feil ("+response.status+").",response.status);}
+ if(!response.ok){if(response.status===401||response.status===403)throw apiError("Tilgangen er utløpt eller mangler. Logg inn i Prisanalyse på nytt.",response.status);if(response.status===404)throw apiError("Dette datagrunnlaget eller API-et er ikke tilgjengelig i installasjonen ennå.",404);if(response.status===422)throw apiError("Søket har mer enn 20 000 treff. Avgrens med navn, yrke eller fødselsår.",422);if(response.status===429)throw apiError("For mange forespørsler. Vent litt og prøv igjen.",429);throw apiError("Datakilden svarte med feil ("+response.status+").",response.status);}
  let value;
  try{value=await response.json();}catch{throw apiError("Svar fra datakilden kunne ikke leses. Kontroller innlogging og installasjon.",response.status);}
  if(value==null||typeof value!=="object")throw apiError("Datakilden returnerte et uventet svar.",response.status);
@@ -104,8 +119,8 @@ function showPage(){
  if(!["hjem","personer","person","statistikk","yrker","stortinget"].includes(view))view="hjem";
  document.querySelectorAll(".section").forEach(s=>s.classList.toggle("active",s.id===view));
  document.querySelectorAll(".nav a").forEach(a=>{if(a.getAttribute("href")==="#"+(view==="person"?"personer":view))a.setAttribute("aria-current","page");else a.removeAttribute("aria-current");});
- if(view==="personer"){lastSearch=params.get("q")||"";$("personSearch").elements.namedItem("q").value=lastSearch;searchPeople(lastSearch,g,signal);}
- else if(view==="person"){const id=params.get("id"),kind=params.get("kind"),birth=params.get("birth")||"";$("returnToSearch").href=route("personer",lastSearch?{q:lastSearch}:{});loadProfile(kind,id,birth,params.get("tab"),g,signal);}
+ if(view==="personer"){lastSearch=params.get("q")||"";$("personSearch").elements.namedItem("q").value=lastSearch;lastSearchHash=route("personer",params);searchPeople(lastSearch,g,signal,params);}
+ else if(view==="person"){const id=params.get("id"),kind=params.get("kind"),birth=params.get("birth")||"";$("returnToSearch").href=lastSearchHash;loadProfile(kind,id,birth,params.get("tab"),g,signal);}
  else if(view==="stortinget"){loadMP(g,signal);}
  window.scrollTo(0,0);
 }
@@ -118,20 +133,42 @@ function resultHTML(hit){
  const inside=`<span class="result-person"><span class="avatar" aria-hidden="true">${esc(initials(name))}</span><span class="result-text"><span class="result-title"><b style="font-size:17px">${esc(name)}</b><span class="tag muted-tag">${esc(kind)}</span></span><span class="small subtle">${esc([birth,label(hit.source)!=="–"?label(hit.source):""].filter(Boolean).join(" · "))}</span>${hit.match_note?'<span class="table-note">'+esc(label(hit.match_note))+'</span>':""}</span></span><span class="result-arrow" aria-hidden="true">${href?"→":""}</span>`;
  return href?`<a class="card person-hit" href="${esc(href)}">${inside}</a>`:`<div class="card person-hit">${inside}<span class="small subtle">Kan ikke åpnes</span></div>`;
 }
-async function searchPeople(term,g,signal){
+const cols=[["name","Navn",false],["birth","Født",true],["occupation","Yrke / tilknytning",false],["wage","Lønn (est.)",true],["income","Nettoinntekt",true],["wealth","Skattbar formue",true],["tax","Skatt",true],["share_value","Aksjeverdi (modell)",true]];
+const tableKeys=new Set(cols.map(x=>x[0]));
+const krCell=v=>numeric(v)===null?"–":fmt.format(numeric(v));
+function renderPeople(data,term){
+ const hits=array(data.hits),total=numeric(data.total)??hits.length,size=numeric(data.page_size)??50,page=numeric(data.page)??0,sort=tableKeys.has(data.sort)?data.sort:"name",direction=data.direction==="desc"?"desc":"asc";
+ $("resultCount").textContent=fmt.format(total)+" treff";
+ if(!hits.length){state($("results"),"empty","Ingen treff i tilgjengelige kilder. Prøv en annen skrivemåte eller et yrke.");return;}
+ const header=cols.map(([key,title,isnum])=>'<th scope="col" class="'+(isnum?'num':'')+'" aria-sort="'+(sort===key?(direction==="asc"?"ascending":"descending"):"none")+'"><button type="button" data-people-sort="'+key+'">'+esc(title)+' <span aria-hidden="true">'+(sort===key?(direction==="asc"?"▲":"▼"):"↕")+'</span></button></th>').join("");
+ const body=hits.map(h=>{
+   const href=profileRoute(h),name=label(h.name),note=h.match_note||"",wage=krCell(h.wage),metric=h.metric_source||"";
+   return '<tr'+(href?' data-href="'+esc(href)+'"':'')+'><td>'+(href?'<a class="link" href="'+esc(href)+'">'+esc(name)+'</a>':esc(name))+'<small class="table-note" title="'+esc(note)+'">'+esc(h.owner_candidates>1?"Flere eierkandidater":h.source||"")+'</small></td>'+
+   '<td class="num">'+esc(label(h.birth))+'</td><td>'+esc(label(h.occupation))+'</td>'+
+   '<td class="num" title="Modellestimert lønn, ikke dokumentert lønnsutbetaling">'+wage+'</td><td class="num" title="'+esc(metric)+'">'+krCell(h.income)+'</td><td class="num" title="'+esc(metric)+'">'+krCell(h.wealth)+'</td><td class="num" title="'+esc(metric)+'">'+krCell(h.tax)+'</td><td class="num value-model" title="'+esc(h.coverage||"")+'">'+krCell(h.share_value)+'</td></tr>';
+ }).join("");
+ $("results").innerHTML='<div class="table-wrap"><table class="person-table"><thead><tr>'+header+'</tr></thead><tbody>'+body+'</tbody></table></div><div class="table-footer"><p class="small subtle">Viser '+fmt.format(page*size+1)+'–'+fmt.format(page*size+hits.length)+' av '+fmt.format(total)+' · Beløp i kroner, 2025</p><button class="ghost" type="button" data-people-page="prev" '+(page===0?"disabled":"")+'>Forrige</button><button class="ghost" type="button" data-people-page="next" '+(data.more?"":"disabled")+'>Neste</button></div>';
+ $("results").querySelectorAll("[data-people-sort]").forEach(b=>b.onclick=()=>{
+   const key=b.dataset.peopleSort,dir=key===sort?(direction==="asc"?"desc":"asc"):(key==="name"||key==="birth"||key==="occupation"?"asc":"desc");
+   setHash(route("personer",{q:term,sort:key,dir,page:"0"}));
+ });
+ $("results").querySelectorAll("[data-people-page]").forEach(b=>b.onclick=()=>setHash(route("personer",{q:term,sort,dir:direction,page:String(page+(b.dataset.peoplePage==="next"?1:-1))})));
+ $("results").querySelectorAll("tr[data-href]").forEach(tr=>tr.onclick=e=>{if(!e.target.closest("a"))setHash(tr.dataset.href)});
+ $("moreResults").textContent="Trykk på en kolonne for å sortere alle treff. Trykk på en person for detaljer. Lønn er estimert; aksjeverdi er modellverdi. Strek betyr ukjent, ikke null.";
+}
+async function searchPeople(term,g,signal,params=new URLSearchParams()){
  $("moreResults").textContent="";$("resultCount").textContent="Søkeresultater";
- if(term.trim().length<2){state($("results"),"empty","Skriv minst to tegn av et navn og trykk Søk.");busy("personer",false);return;}
- busy("personer",true);state($("results"),"loading","Søker etter "+term+" …");
+ if(term.trim().length<2){state($("results"),"empty","Skriv minst to tegn av et navn eller yrke og trykk Søk.");busy("personer",false);return;}
+ busy("personer",true);state($("results"),"loading","Henter og sorterer treff for "+term+" …");
+ const sort=tableKeys.has(params.get("sort"))?params.get("sort"):"name",dir=params.get("dir")==="desc"?"desc":"asc",page=/^\d{1,3}$/.test(params.get("page")||"")?params.get("page"):"0";
  try{
- const data=await requestJSON("/skatt/api/portal/sok?q="+encodeURIComponent(term),{},signal);if(!isCurrent(g))return;
- const hits=array(data.hits);if(!Array.isArray(data.hits))throw apiError("Søkeresultatet har et uventet format.");
- $("resultCount").textContent=hits.length+" "+(hits.length===1?"treff":"treff")+(data.more?" i første utvalg":"");
- if(!hits.length)state($("results"),"empty","Ingen treff i tilgjengelige kilder. Prøv en annen skrivemåte. Fravær av treff betyr ikke at personen mangler eierskap.");
- else $("results").innerHTML=hits.map(resultHTML).join("");
- $("moreResults").textContent=data.more?"Flere treff finnes. Begrens søket med mer av navnet.":"Treff fra ulike kilder kan være forskjellige personer eller uavklarte kandidater.";
+ const data=await requestJSON("/skatt/api/portal/sok?"+query({q:term,sort,dir,page}).toString(),{},signal);if(!isCurrent(g))return;
+ if(!Array.isArray(data.hits))throw apiError("Søkeresultatet har et uventet format.");
+ renderPeople(data,term);
  }catch(e){if(!isCurrent(g)||e.name==="AbortError")return;state($("results"),"error",errorText(e),showPage);}
  finally{if(isCurrent(g))busy("personer",false);}
 }
+
 async function loadProfile(kind,id,birth,tab,g,signal){
  activeProfile=null;$("profileContent").hidden=true;$("crumbName").textContent="Profil";
  if(!validKinds.has(kind)||!id){state($("profileStatus"),"error","Profilen mangler gyldig personreferanse.");busy("person",false);return;}
@@ -156,7 +193,8 @@ function renderProfile(p,kind){
  $("personName").textContent=label(p.name);$("crumbName").textContent=label(p.name);$("initials").textContent=initials(p.name);$("personMeta").textContent=[p.birth!=null?"Født "+label(p.birth):"",kindLabel[kind]].filter(Boolean).join(" · ");
  $("profileSource").textContent=label(p.source)==="–"?kindLabel[kind]:label(p.source);
  if(p.match_note)state($("profileMatch"),"notice",label(p.match_note));else $("profileMatch").replaceChildren();
- $("kpis").innerHTML=metric("Nettoinntekt",m.income,"Skatteliste")+metric("Skattemessig formue",m.wealth,"Skatteliste")+metric("Fastsatt skatt",m.tax,"Skatteliste")+metric("Beregnet aksjeverdi",m.share_value,"Modellanslag · eierår 2025","estimate");
+ if(array(p.owner_candidates).length){const box=document.createElement("div");box.className="callout";const title=document.createElement("b");title.textContent="Eierkandidater med identisk navn – velg for å kontrollere";box.append(title);for(const [i,c] of p.owner_candidates.entries()){const a=document.createElement("a");a.className="link";a.style.cssText="display:block;margin-top:7px";a.href=profileRoute(c)||"#personer";a.textContent="Eierkandidat "+(i+1)+" → "+label(c.source);box.append(a);} $("profileMatch").append(box);}
+ $("kpis").innerHTML=metric("Nettoinntekt",m.income,p.metric_source||"Kildetall 2025")+metric("Skattemessig formue",m.wealth,p.metric_source||"Kildetall 2025")+metric("Fastsatt skatt",m.tax,p.metric_source||"Kildetall 2025")+metric("Beregnet aksjeverdi",m.share_value,"Modellanslag · eierår 2025","estimate");
  $("companySummary").innerHTML=holdings.length?holdings.slice(0,5).map(c=>`<div><span>${esc(label(c.title))}<br><small class="subtle">Direkte andel: ${pct(c.share)}${c.model_note?" · "+esc(label(c.model_note)):""}</small></span><b>${money(c.owner_value)}</b></div>`).join(""):'<p class="subtle small">Ingen direkte eierposter knyttet til denne profilen.</p>';
  if(holdings.length>5||p.holdings_more){const note=document.createElement("p");note.className="small subtle";note.textContent=p.holdings_more?"Eierlisten er avkortet. Flere poster finnes i kilden.":"Viser fem av "+holdings.length+" tilgjengelige poster.";$("companySummary").append(note);}
  $("gotoTree").hidden=!holdings.length;
