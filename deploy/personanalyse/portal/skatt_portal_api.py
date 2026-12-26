@@ -13,6 +13,7 @@ import psycopg
 import sys
 import search_table
 import nhh_matching
+import portal_companies
 from portal_wage import select_wage
 from psycopg.rows import dict_row
 
@@ -501,3 +502,5 @@ def register(bp):
         with db() as c:
             start(c)
             return eiertre(c,org,offset,kurs,edges)
+
+    portal_companies.register(bp,sys.modules[__name__])
