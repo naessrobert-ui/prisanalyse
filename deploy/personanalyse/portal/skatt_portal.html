@@ -19,7 +19,7 @@ body{overflow-x:hidden}.pilot-banner{background:#132b37;border-bottom:1px solid 
 <a href="#yrker" class="card tile"><span class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="3" y="7" width="18" height="14" rx="2"/><path d="M8 7V4h8v3M3 13h18M10 13v3h4v-3"/></svg></span><h3>Yrker og bransjer</h3><p>Finn yrkesgrupper og sammenlign skattelistetall i dagens yrkesoversikt.</p><span class="more">Utforsk yrker →</span></a></div>
 <div class="band"><div><span class="eyebrow">Tematisk utvalg</span><h3>Stortingsrepresentantene</h3><p>Offisiell representantliste sammenholdt med eierkandidater, der identiteten kan kobles forsvarlig.</p></div><a href="#stortinget" class="old-link">Åpne representantoversikt →</a></div>
 </section>
-<section id="personer" class="section" aria-busy="false"><div class="crumb"><a href="#hjem">Oversikt</a>/Personer</div><h1 style="font-size:38px">Personer</h1><p class="page-intro">Finn kandidater i skattelistene, yrkeskilder og aksjonærdata. Sammenfall i navn og fødselsår er ikke alene et bevis på identitet.</p>
+<section id="personer" class="section" aria-busy="false"><div class="crumb"><a href="#hjem">Oversikt</a>/Personer</div><h1 style="font-size:38px">Personer</h1><p class="page-intro">Søk på person, yrke eller NHH. Samme navn og fødselsår vises samlet, med eventuelle usikre koblinger tydelig merket.</p>
 <form class="searchbox person-search" id="personSearch"><input type="search" name="q" aria-label="Søk etter person" placeholder="Skriv navn …" autocomplete="off"><button class="primary" type="submit">Søk</button></form>
 <div class="heading-row"><h3 id="resultCount">Søkeresultater</h3><span class="tag muted-tag" id="searchTag">Kildebelagte treff</span></div><div id="results" class="result-list" aria-live="polite"></div><p class="result-info" id="moreResults"></p>
 </section>
@@ -68,7 +68,7 @@ const pct=v=>share(v)===null?"–":pctfmt.format(share(v));
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const array=v=>Array.isArray(v)?v:[];
 function label(v){if(v==null||v==="")return "–";if(typeof v==="boolean")return v?"Ja":"Nei";if(Array.isArray(v))return v.map(label).filter(x=>x!=="–").join(", ")||"–";if(typeof v==="object")return Object.entries(v).map(([k,x])=>k.replaceAll("_"," ")+": "+label(x)).join(" · ")||"–";return String(v);}
-const kindLabel={owner:"Eierkandidat",tax:"Skatteliste",occupation:"Yrkesopplysning"};
+const kindLabel={group:"Person",owner:"Eierkandidat",tax:"Skatteliste",occupation:"Yrkesopplysning"};
 const validKinds=new Set(Object.keys(kindLabel));
 let routeController=null,routeGeneration=0,activeProfile=null,lastSearch="",mpRows=[],mpLoaded=false,treeGeneration=0;
 function query(input){return new URLSearchParams(input);}
@@ -128,7 +128,7 @@ async function searchPeople(term,g,signal){
  $("resultCount").textContent=hits.length+" "+(hits.length===1?"treff":"treff")+(data.more?" i første utvalg":"");
  if(!hits.length)state($("results"),"empty","Ingen treff i tilgjengelige kilder. Prøv en annen skrivemåte. Fravær av treff betyr ikke at personen mangler eierskap.");
  else $("results").innerHTML=hits.map(resultHTML).join("");
- $("moreResults").textContent=data.more?"Flere treff finnes. Begrens søket med mer av navnet.":"Treff fra ulike kilder kan være forskjellige personer eller uavklarte kandidater.";
+ $("moreResults").textContent=data.more?"Flere treff finnes. Begrens søket med mer av navnet.":"Én profil per identisk fullt navn og fødselsår. Eventuelle uavklarte kandidater vises inne i profilen.";
  }catch(e){if(!isCurrent(g)||e.name==="AbortError")return;state($("results"),"error",errorText(e),showPage);}
  finally{if(isCurrent(g))busy("personer",false);}
 }
@@ -156,7 +156,8 @@ function renderProfile(p,kind){
  $("personName").textContent=label(p.name);$("crumbName").textContent=label(p.name);$("initials").textContent=initials(p.name);$("personMeta").textContent=[p.birth!=null?"Født "+label(p.birth):"",kindLabel[kind]].filter(Boolean).join(" · ");
  $("profileSource").textContent=label(p.source)==="–"?kindLabel[kind]:label(p.source);
  if(p.match_note)state($("profileMatch"),"notice",label(p.match_note));else $("profileMatch").replaceChildren();
- $("kpis").innerHTML=metric("Nettoinntekt",m.income,"Skatteliste")+metric("Skattemessig formue",m.wealth,"Skatteliste")+metric("Fastsatt skatt",m.tax,"Skatteliste")+metric("Beregnet aksjeverdi",m.share_value,"Modellanslag · eierår 2025","estimate");
+ if(array(p.owner_candidates).length){const box=document.createElement("div");box.className="callout";const title=document.createElement("b");title.textContent="Eierkandidater med identisk navn – velg for å kontrollere";box.append(title);for(const [i,c] of p.owner_candidates.entries()){const a=document.createElement("a");a.className="link";a.style.cssText="display:block;margin-top:7px";a.href=profileRoute(c)||"#personer";a.textContent="Eierkandidat "+(i+1)+" → "+label(c.source);box.append(a);} $("profileMatch").append(box);}
+ $("kpis").innerHTML=metric("Nettoinntekt",m.income,p.metric_source||"Kildetall 2025")+metric("Skattemessig formue",m.wealth,p.metric_source||"Kildetall 2025")+metric("Fastsatt skatt",m.tax,p.metric_source||"Kildetall 2025")+metric("Beregnet aksjeverdi",m.share_value,"Modellanslag · eierår 2025","estimate");
  $("companySummary").innerHTML=holdings.length?holdings.slice(0,5).map(c=>`<div><span>${esc(label(c.title))}<br><small class="subtle">Direkte andel: ${pct(c.share)}${c.model_note?" · "+esc(label(c.model_note)):""}</small></span><b>${money(c.owner_value)}</b></div>`).join(""):'<p class="subtle small">Ingen direkte eierposter knyttet til denne profilen.</p>';
  if(holdings.length>5||p.holdings_more){const note=document.createElement("p");note.className="small subtle";note.textContent=p.holdings_more?"Eierlisten er avkortet. Flere poster finnes i kilden.":"Viser fem av "+holdings.length+" tilgjengelige poster.";$("companySummary").append(note);}
  $("gotoTree").hidden=!holdings.length;
