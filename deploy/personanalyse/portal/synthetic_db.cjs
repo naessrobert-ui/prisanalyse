@@ -1,0 +1,28 @@
+const {PGlite}=require('./testnode/node_modules/@electric-sql/pglite'),readline=require('readline');
+(async()=>{
+const db=new PGlite();
+await db.exec(`
+CREATE SCHEMA eierskap; CREATE SCHEMA skatt;
+CREATE TABLE eierskap.person_arsdata_2025(id integer,n text,ident text,posts integer,n_val integer,val numeric,taxmatch text,income numeric,wealth numeric,wage numeric);
+CREATE TABLE eierskap.utenaksjer_2025(LIKE eierskap.person_arsdata_2025);
+CREATE TABLE eierskap.merke_2025(id integer,merke text);
+CREATE TABLE skatt.skatt_personer(navn text,navn_sok text,fodselsaar integer,antall integer,siste_aar integer);
+CREATE TABLE skatt.yrkesoek_2025(navn text,navn_sok text,fodselsaar integer,yrke text,firma text,rolle text,kilder text,koblet boolean,avvik boolean,inntekt numeric,formue numeric,skatt numeric);
+CREATE TABLE skatt.skatt_vg(navn_sok text,fodselsaar integer,aar integer,inntekt numeric,formue numeric,skatt numeric,personinntekt_est numeric);
+CREATE TABLE skatt.skatt_ba(LIKE skatt.skatt_vg);
+INSERT INTO eierskap.person_arsdata_2025 SELECT i,'test '||lpad(i::text,3,'0'),'1970',1,1,i*100,'ok',i*100,i*100,i*1000 FROM generate_series(1,119)i;
+INSERT INTO eierskap.utenaksjer_2025 VALUES(120,'test 120','1970',0,0,NULL,NULL,12000,12000,120000);
+INSERT INTO eierskap.merke_2025 SELECT i,'NHH · Professor' FROM generate_series(1,120)i;
+INSERT INTO skatt.skatt_personer VALUES('Test 001','test 001',1970,1,2025);
+INSERT INTO skatt.skatt_vg VALUES('test 001',1970,2025,25,0,10,40);
+INSERT INTO skatt.skatt_ba VALUES('test 001',1970,2025,25,0,10,40);
+INSERT INTO skatt.yrkesoek_2025 VALUES('Test 001','test 001',1970,'Kjøpmann','REMA 1000',NULL,'E24',true,false,99,99,99);
+INSERT INTO skatt.yrkesoek_2025 VALUES('Ukjent Eier','ukjent eier',1980,'Kjøpmann','REMA 1000',NULL,'E24',false,false,700,800,200);
+INSERT INTO eierskap.person_arsdata_2025 VALUES(121,'test 002','1970',1,1,999999,NULL,100,100,999999);
+INSERT INTO eierskap.merke_2025 VALUES(121,'NHH');
+`);
+console.log(JSON.stringify({ready:true}));
+const rl=readline.createInterface({input:process.stdin,crlfDelay:Infinity});
+for await (const line of rl){try{const q=JSON.parse(line);const r=await db.query(q.sql,q.params);console.log(JSON.stringify({rows:r.rows},(k,v)=>typeof v==='bigint'?String(v):v));}catch(e){console.log(JSON.stringify({error:e.message}));}}
+await db.close();
+})().catch(e=>{console.error(e);process.exit(1)});
