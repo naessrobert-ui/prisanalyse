@@ -58,7 +58,7 @@
 <div id="osTable" class="table-wrap os-table"></div>
 <details class="card" style="margin-top:20px"><summary>Datagrunnlag og metode</summary>
 <p>År 2025. Datagrunnlaget er kandidatindeksen fra Prisanalyse, ikke hele Norges befolkning. En person kan ha flere kandidater. Usikre og fleksible koblinger er ikke tatt med. Aksjeverdi er modellanslag for personer med komplette direkte eierposter. Registrert adresse/poststed kan avvike fra faktisk bosted, og sier ikke hvor bedriften driver sin virksomhet. Tvetydige postnummer uten eksplisitt kommune plasseres i ukjent kommune.</p>
-<p>Skattbar formue og nettoinntekt summeres bare for rader med ordinær skattekobling. Fastsatt skatt kommer fra 2025-listene (VG/BA) når navn, fødselsår, inntekt og formue samsvarer og skattebeløpet er entydig. Manglende grunnlag settes ikke til null. For de sammenlignbare kandidatene med full verdidekning vises skattbar formue, modellert reell formue og avvik fra samme underutvalg. Avvik i % og skattbar andel vises bare når summert nevner er positiv.</p>
+<p>Skattbar formue og nettoinntekt summeres bare for rader med ordinær skattekobling. Fastsatt skatt kommer fra 2025-listene (VG/BA) når navn, fødselsår, inntekt og formue samsvarer og skattebeløpet er entydig. Reell formue (beste anslag) bruker skattbar formue pluss modellert merverdi for sammenlignbare kandidater, skattbar formue for skattekoblede kandidater uten direkte aksjer, eller bare full aksjeverdi når skattekoblingen mangler. Sistnevnte er ikke samlet privat formue. Skattekoblede kandidater med ufullstendig merverdigrunnlag utelates fra dette anslaget. Manglende grunnlag settes ikke til null. For de sammenlignbare kandidatene med full verdidekning vises skattbar formue, modellert reell formue og avvik fra samme underutvalg. Avvik i % og skattbar andel vises bare når summert nevner er positiv.</p>
 <p id="osPrivacy">Områder og måltall med færre enn 10 kandidater med grunnlag skjules. Totaler kan omfatte skjulte undergrupper; dette er ikke anonymiseringsgaranti.</p></details>
 </div>
 <script>
@@ -66,8 +66,8 @@
 "use strict";
 const $=id=>document.getElementById(id),scope=$("osScope"),county=$("osCounty"),town=$("osTown"),measure=$("osMeasure");
 const nf=new Intl.NumberFormat("nb-NO",{maximumFractionDigits:0}),pf=new Intl.NumberFormat("nb-NO",{maximumFractionDigits:1,minimumFractionDigits:1});
-const metrics={count:"Kandidater",owner_count:"Med direkte aksjer",share_value:"Aksjeverdi (modell)",wealth:"Skattbar formue",income:"Nettoinntekt",tax:"Fastsatt skatt",compare_wealth:"Skattbar (sammenlignbar)",compare_real:"Reell formue (est.)",gap:"Formuesavvik",gap_pct:"Avvik / skattbar (%)",taxable_share_pct:"Skattbar / reell (%)"};
-const moneyKeys=new Set(["share_value","wealth","income","tax","compare_wealth","compare_real","gap"]),pctKeys=new Set(["gap_pct","taxable_share_pct"]);
+const metrics={count:"Kandidater",owner_count:"Med direkte aksjer",share_value:"Aksjeverdi (modell)",real_wealth:"Reell formue (beste anslag)",wealth:"Skattbar formue",income:"Nettoinntekt",tax:"Fastsatt skatt",compare_wealth:"Skattbar (sammenlignbar)",compare_real:"Reell formue (est.)",gap:"Formuesavvik",gap_pct:"Avvik / skattbar (%)",taxable_share_pct:"Skattbar / reell (%)"};
+const moneyKeys=new Set(["share_value","real_wealth","wealth","income","tax","compare_wealth","compare_real","gap"]),pctKeys=new Set(["gap_pct","taxable_share_pct"]);
 let data=null,loadedAt=0,mapFeatures=null,generation=0,sort="share_value",direction="desc",signalNow=null;
 const e=x=>String(x??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const num=x=>x==null||x===""||!Number.isFinite(Number(x))?null:Number(x);
@@ -108,7 +108,7 @@ function renderSummary(){
  const a=area()||data.total;
  $("osArea").textContent=a.label;
  $("osCoverage").textContent=a.suppressed?"Område med færre enn "+data.min_cell+" kandidater; tallene vises ikke.":fmt(a.count,"count")+" kandidater · "+fmt(a.owner_count,"owner_count")+" med direkte aksjer · 2025.";
- kpi(["count","owner_count","share_value","wealth","income","tax"],a,$("osGeneral"));
+ kpi(["count","owner_count","share_value","real_wealth","wealth","income","tax"],a,$("osGeneral"));
  const n=a.n_gap;
  $("osCompareNote").textContent=(n===null?"Sammenligningsgrunnlaget er skjult.":fmt(n,"count")+" av "+fmt(a.count,"count")+" kandidater med sammenlignbare formuesverdier.")+" Fem tall bygger på samme underutvalg; skattbar andel er ikke en skattesats.";
  kpi(["compare_wealth","compare_real","gap","gap_pct","taxable_share_pct"],a,$("osCompare"),true);
@@ -132,7 +132,7 @@ function table(){
  });
  const level=town.value?"Postnummer":"Kommune";
  $("osTableTitle").textContent=town.value?"Postnumre i "+area()?.label:county.value?"Kommuner i "+area()?.label:"Alle kommuner";
- const cols=["label","count","owner_count","share_value","wealth","income","tax","compare_wealth","compare_real","gap","gap_pct","taxable_share_pct"];
+ const cols=["label","count","owner_count","share_value","real_wealth","wealth","income","tax","compare_wealth","compare_real","gap","gap_pct","taxable_share_pct"];
  const head=cols.map(k=>'<th class="'+(k==="label"?"":"num")+'" aria-sort="'+(sort===k?(direction==="asc"?"ascending":"descending"):"none")+'"><button type="button" data-os-sort="'+k+'">'+e(k==="label"?level:metrics[k])+(sort===k?(direction==="asc"?" ↑":" ↓"):"")+'</button></th>').join("");
  const body=rows.map((r,i)=>'<tr><td>'+(!town.value&&!r.suppressed?'<button type="button" class="os-area" data-os-row="'+i+'">'+e(r.label)+'</button>':e(r.label))+(r.suppressed?'<small>Skjult</small>':'')+'</td>'+cols.slice(1).map(k=>'<td class="num">'+e(fmt(r[k],k))+(moneyKeys.has(k)?'<small>'+e(r["n_"+k]===null?"Skjult":fmt(r["n_"+k],"count")+" med grunnlag")+'</small>':'')+'</td>').join("")+'</tr>').join("");
  $("osTable").innerHTML=rows.length?'<table><thead><tr>'+head+'</tr></thead><tbody>'+body+'</tbody></table>':'<p class="small subtle">Ingen grupperte treff for dette området.</p>';
