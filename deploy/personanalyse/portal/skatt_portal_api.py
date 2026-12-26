@@ -13,13 +13,14 @@ import psycopg
 import sys
 import search_table
 import nhh_matching
+from portal_wage import select_wage
 from psycopg.rows import dict_row
 
 ROOT=Path(__file__).resolve().parent
 YEAR=2025
 ORG=re.compile(r"^[0-9]{9}$")
 LIMIT=40
-OWNER_FIELDS="id,n,ident,posts,n_val,val,taxmatch,income,wealth,gain"
+OWNER_FIELDS="id,n,ident,posts,n_val,val,taxmatch,income,wealth,gain,wage"
 RANK_FIELDS="org,val,val_naa,modell,bors,sales,ebit,profit,equity,avg3,divs,enhetsjustert"
 REGISTRY_SOURCE="https://data.stortinget.no/dokumentasjon-og-hjelp/representanter/"
 
@@ -329,6 +330,13 @@ def person(c,kind,id_,b):
         if r.get("income") is not None or r.get("wealth") is not None:
             history.append(dict(year=YEAR,income=money(r.get("income")),wealth=money(r.get("wealth")),tax=None,source="NHH-merket personindeks"))
     income,wealth,tax=exact_metrics(history,[])
+    year_rows=[r for r in history if r["year"]==YEAR]
+    official=[r for r in year_rows if r["source"] in ("VG","BA")]
+    wage,wage_note,wage_method=select_wage(b,
+        [r.get("wage_est") for r in official],
+        [money(r.get("wage")) for r in ([selected] if separate_selected else people)],
+        official or year_rows,
+        ambiguous=not separate_selected and (len(candidates)>1 or len(trows)>1))
     hs,more=holdings(c,o) if o else ([],False)
     version=str(c.execute("SELECT updated FROM eierskap.status_2025").fetchone()["updated"])
     marks=sorted({m for r in people if not separate_selected or r["id"]==selected["id"] for m in r.get("marks",[])})
@@ -352,8 +360,8 @@ def person(c,kind,id_,b):
     if len({(r["income"],r["wealth"],r["tax"]) for r in history if r["year"]==2025})>1:metric_source += " · se eventuelle kildeavvik i tabellen"
     alternatives=[dict(name=display(r["n"]),birth=b,id=str(r["id"]),kind="owner",source="Aksjonærregisteret",match_note="Åpne bare denne eierkandidaten.") for r in candidates] if len(candidates)>1 and not separate_selected else []
     real,rnote=real_wealth([o] if separate_selected and o else candidates,people,wealth)
-    return dict(name=name,birth=b,source=" · ".join(dict.fromkeys(sources)),match_note=note,metric_source=metric_source,real_wealth_note=rnote,
-        metrics=dict(income=income,wealth=wealth,tax=tax,share_value=money(o["val"]) if o else None,real_wealth=real),
+    return dict(name=name,birth=b,source=" · ".join(dict.fromkeys(sources)),match_note=note,metric_source=metric_source,real_wealth_note=rnote,wage_note=wage_note,wage_method=wage_method,
+        metrics=dict(wage=wage,income=income,wealth=wealth,tax=tax,share_value=money(o["val"]) if o else None,real_wealth=real),
         tax_history=history,occupations=occupations,owner_candidates=alternatives,holdings=hs,holdings_more=more,version=version,coverage=coverage(o))
 
 def storting(c):
