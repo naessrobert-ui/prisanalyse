@@ -12,6 +12,7 @@ from werkzeug.exceptions import HTTPException
 import psycopg
 import sys
 import search_table
+import nhh_matching
 from psycopg.rows import dict_row
 
 ROOT=Path(__file__).resolve().parent
@@ -151,14 +152,18 @@ def occ_card(t):
     return dict(name=t["navn"],birth=birth(t["fodselsaar"]),id=t["navn_sok"],kind="occupation",
         owner_id=None,tax_key=None,source="Kildebelagt yrkesliste",match_note="Separat yrkeskilde; mulig personkobling må kontrolleres.")
 
-def groups(owners,taxes,occs):
-    """Display grouping only. Identical names/years do not become permanent identity links."""
+def groups(owners,taxes,occs,aliases=None):
+    """Display grouping, not a permanent merge of database identities."""
+    aliases=aliases or {}
     g=defaultdict(lambda:{"owner":[],"tax":[],"occ":[]})
-    for o in owners:g[key_owner(o)]["owner"].append(o)
-    for t in taxes:g[key_tax(t)]["tax"].append(t)
-    for y in occs:g[key_tax(y)]["occ"].append(y)
-    # Unknown birth year stays a separate candidate: do not assume it belongs to a known person.
+    def add(kind,row,key):
+        mapped=aliases.get(key,key)
+        g[mapped][kind].append({**row,"_alias_from":key[0]} if mapped!=key else row)
+    for o in owners:add("owner",o,key_owner(o))
+    for t in taxes:add("tax",t,key_tax(t))
+    for y in occs:add("occ",y,key_tax(y))
     return g
+
 
 def group_card(k,group):
     n,b=k;o,t,y=group["owner"],group["tax"],group["occ"]
@@ -173,9 +178,10 @@ def group_card(k,group):
     count=max([len(real_owner),*[r.get("key_count",1) for r in real_owner]])
     tax_count=max([len(t),*[r.get("key_count",1) for r in t]])
     if count>1 or tax_count>1:note="Flere kandidater med samme navn og fødselsår – åpne gruppen for kontroll."
+    elif any(r.get("_alias_from") for r in o+y+t):note="NHH-kildene har samsvarende navn, inntekt og formue i 2025. Fødselsår fra det kjente treffet."
     elif len(labels)>1:note="Samlet visning av identisk navn og fødselsår. Koblingens sikkerhet vises på profilen."
     else:note="Navn og fødselsår fra tilgjengelig kilde."
-    name=next((r.get("navn") for r in t+y if r.get("navn") and not r["navn"].isupper()),None) or display(n)
+    name=next((r.get("navn") for r in t+y if r.get("navn") and not r["navn"].isupper() and not r.get("_alias_from")),None) or display(n)
     return dict(name=name,birth=b,id=n,kind="group",owner_id=str(real_owner[0]["id"]) if count==1 and len(real_owner)==1 else None,
                 tax_key=n if t else None,source=" · ".join(dict.fromkeys(labels)),match_note=note,owner_candidates=count)
 
@@ -196,9 +202,11 @@ def indexed_people(c,n,b):
 
 
 def occupations_for(c,n,b,only_linked=False):
-    rows=c.execute("""SELECT yrke,firma,rolle,kilder,koblet,avvik,inntekt,formue,skatt
-         FROM skatt.yrkesoek_2025 WHERE navn_sok=%s AND fodselsaar=%s
-         ORDER BY yrke,firma""",(n,b)).fetchall()
+    where="fodselsaar=%s" if b is not None else "(fodselsaar IS NULL OR fodselsaar NOT BETWEEN 1800 AND 2025)"
+    params=(n,b) if b is not None else (n,)
+    rows=c.execute(f"""SELECT yrke,firma,rolle,kilder,koblet,avvik,inntekt,formue,skatt
+         FROM skatt.yrkesoek_2025 WHERE navn_sok=%s AND {where}
+         ORDER BY yrke,firma""",params).fetchall()
     if only_linked:rows=[r for r in rows if r["koblet"]]
     return rows
 
@@ -290,12 +298,20 @@ def person(c,kind,id_,b):
         if not selected:abort(404)
         n=norm(selected["n"])
     else:n=norm(id_)
+    aliases=nhh_matching.load(c,sys.modules[__name__])
+    canonical=aliases.get((n,b))
+    if canonical and selected is None:n,b=canonical
+    linked_aliases=[k for k,v in aliases.items() if v==(n,b)]
     people=indexed_people(c,n,b)
+    for an,ab in linked_aliases:
+        people.extend({**r,"_alias_from":an} for r in indexed_people(c,an,ab) if not r["from_owner"])
     candidates=[r for r in people if r["from_owner"]]
     # An owner chosen explicitly from an ambiguous group can be inspected, but other sources stay separate.
     o=next(iter(candidates)) if len(candidates)==1 else selected
     trows=tax_for(c,n,b) if b is not None else []
-    occ=occupations_for(c,n,b) if b is not None else []
+    occ=occupations_for(c,n,b)
+    for an,ab in linked_aliases:
+        occ.extend({**r,"_alias_from":an} for r in occupations_for(c,an,ab))
     if not people and not trows and not occ:abort(404)
     t=trows[0] if len(trows)==1 else None
     name=next((r["navn"] for r in trows if r["navn"] and not r["navn"].isupper()),None) or display(n)
@@ -328,6 +344,7 @@ def person(c,kind,id_,b):
     if not sources:sources.append("Personindeks 2025")
     if separate_selected:note="Valgt eierkandidat. Andre personer med identisk navn og fødselsår er ikke slått sammen."
     elif len(candidates)>1 or len(trows)>1:note="Flere kandidater med samme navn og fødselsår. Tall fra usikre eierposter summeres ikke; velg en eierkandidat nedenfor."
+    elif linked_aliases:note="NHH-oppføringer er samlet fordi navnevariant, inntekt og formue samsvarer i 2025. Fødselsåret kommer fra det kjente treffet; kildene er beholdt."
     elif len(sources)>1 and not (o and t and o["taxmatch"] not in (None,False,"")):note="Samlet visning basert på identisk fullt navn og fødselsår. Kildeidentiteten er ikke uavhengig bekreftet."
     else:note="Kildeopplysningene vises separat; beregnet aksjeverdi er ikke skattemessig formue."
     if b is None:note="Fødselsår mangler. Ikke slått sammen med personer med kjent fødselsår."
