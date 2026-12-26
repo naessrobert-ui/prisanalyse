@@ -13,6 +13,10 @@ EXPECTED.setdefault('skatt_portal_api.py',[]).append('aada2f740dbad45eb945ec334e
 EXPECTED.setdefault('search_table.py',[]).append('eadd740744f27894e267cbe7dfb5ca954e2a4aa4fc40c3daad2a6094c585829a')
 EXPECTED.setdefault('portal_advanced.html',[]).append('2ebf303a62228416ddee31aa9f2d8b57bf14c6d8581799e5725d63a232c5c472')
 
+EXPECTED.setdefault('portal_advanced.html',[]).append('faed105bf4660d94e03a2c9c1f07ff3a4d3d0bc02ac01a92e72a8b3a6fa6feb7')
+
+EXPECTED.setdefault('portal_advanced_rank.py',[]).append('18796c7431ba51ef58b8cd5170058fe74188bf9bbcb325c23f939cb211f0a7bf')
+
 def plan():
     route=ROOT/"skatt_routes.py"
     html=ROOT/"templates/skatt_portal.html"
@@ -40,7 +44,7 @@ def plan():
     compile(src,str(route),"exec");compile(py,"skatt_portal_api.py","exec");compile(search,"search_table.py","exec");compile(matching,"nhh_matching.py","exec");compile(wage,"portal_wage.py","exec")
     files={route:src.encode(),html:template,ROOT/"skatt_portal_api.py":py,ROOT/"storting_2025_2029.json":roster,ROOT/"search_table.py":search,ROOT/"nhh_matching.py":matching,ROOT/"portal_wage.py":wage,ROOT/"portal_companies.py":company_py,ROOT/"templates/portal_companies.html":company_html,ROOT/"templates/portal_advanced.html":advanced,ROOT/"portal_advanced_rank.py":advanced_rank}
     for path,data in files.items():
-        if path.name in ("portal_companies.py","portal_companies.html","portal_advanced_rank.py") and path.exists() and path.read_bytes()!=data:raise RuntimeError("En annen "+path.name+" finnes allerede.")
+        if path.name in ("portal_companies.py","portal_companies.html") and path.exists() and path.read_bytes()!=data:raise RuntimeError("En annen "+path.name+" finnes allerede.")
         if path.name in EXPECTED and path.exists():
             oldhash=hashlib.sha256(path.read_bytes()).hexdigest()
             if oldhash not in (*EXPECTED[path.name],hashlib.sha256(data).hexdigest()):
@@ -202,6 +206,18 @@ values=[float(x['gap_kr']) for x in national['rows'] if x['gap_kr'] is not None]
 assert values and values==sorted(values,reverse=True),"Nasjonal avviksrangering mangler sammenlignbare tall"
 print("Avansert formuesavvik: begge retninger, prosentfilter og vektet total kontrollert.")
 print("Nasjonal rangering: ",len(values),"første treff med sammenlignbare kroneavvik")
+from decimal import Decimal
+totals=ok('/skatt/api/portal/avansert',{'sort':'gap_kr','dir':'desc','page':0,'minimum':0,'kurs':'2025','oversikt':True}).json
+assert totals['sammenlignbare']>0
+taxable=Decimal(str(totals['grunnlag']));difference=Decimal(str(totals['avvik']))
+real=taxable+difference
+assert real>0 and taxable>0
+assert Decimal(str(totals['skattbar_formue']))==taxable
+assert Decimal(str(totals['reell_formue']))==real
+assert abs(Decimal(str(totals['avvik_pct']))-100*difference/taxable)<Decimal('0.00001')
+assert abs(Decimal(str(totals['skattbar_andel_pct']))-100*taxable/real)<Decimal('0.00001')
+print("Formuestotaler:",totals['sammenlignbare'],"treff; skattbar",round(taxable/Decimal(1e9),1),"mrd.; reell",round(real/Decimal(1e9),1),"mrd.; avvik",round(difference/Decimal(1e9),1),"mrd.; mer",round(100*difference/taxable,1),"%; skattbar andel",round(100*taxable/real,1),"%")
+
 
 companies=ok('/skatt/api/portal/bedrifter?q=930217638&scope=registry&sort=name&dir=asc&page=0').json
 assert any(x['org']=='930217638' for x in companies['hits']) and companies['total']>=1
