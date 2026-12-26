@@ -238,9 +238,16 @@ def gap_summary(c, source, key, cond, params):
         n = x["sammenlignbare"]
         absolute = x["avvik"] if n else None
         base = x["grunnlag"] if n else None
-        ratio = (100 * absolute / base) if key == "gap_pct" and n and base > 0 else None
+        # All five totals refer to exactly the rows included in this gap measure.
+        # For gap_pct the individual denominators are already positive; for
+        # gap_kr signed tax wealth is allowed, so ratios of sums are only shown
+        # when their aggregate denominator is positive.
+        real = base + absolute if n else None
+        ratio = 100 * absolute / base if n and base > 0 else None
+        share = 100 * base / real if n and real > 0 else None
         return dict(
             antall=x["antall"], sammenlignbare=n, avvik=absolute, grunnlag=base,
+            skattbar_formue=base, reell_formue=real, avvik_pct=ratio, skattbar_andel_pct=share,
             belop=ratio if key == "gap_pct" else absolute,
         )
 
