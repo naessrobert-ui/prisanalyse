@@ -25,7 +25,15 @@ EXPECTED.setdefault('portal_advanced.html',[]).append('9825b343eb7c58165a22e0e99
 
 EXPECTED.setdefault('portal_advanced_rank.py',[]).append('8da5d5e1d9e6ff38609d22c59cbe9b8fb32a71bc13a4c9394a296245b1306ff6')
 
+EXPECTED.setdefault('skatt_portal.html',[]).append('2f881b8c271729f92ecaedff8f5f59e9d8f5290dbf01573f60db25e3a5e4a9fa')
+EXPECTED.setdefault('skatt_portal_api.py',[]).append('88d985fcf0bd93dfe00f9819e76a2944de41bdb407fedb8fc5735d95bfa0ca3a')
+EXPECTED.setdefault('portal_advanced.html',[]).append('9b27e013c1e77f17caa33b70a23f493a894442db1d83c0554f1087175ea39dd3')
+EXPECTED.setdefault('portal_advanced_rank.py',[]).append('9d360293d3aab449e575fe428f88a2f81acb891a3119070c82d125c2db2e7260')
+
+STAT_FILES=('portal_company_stats.py','portal_company_stats.html','portal_owner_stats.py','portal_owner_stats.html')
+
 def plan():
+    if not (ROOT/"static/geo/Kommuner-S.geojson").is_file():raise RuntimeError("Mangler eksisterende kommunekart.")
     route=ROOT/"skatt_routes.py"
     html=ROOT/"templates/skatt_portal.html"
     src=route.read_text()
@@ -45,14 +53,22 @@ def plan():
     company_html=(SRC/"portal_companies.html").read_bytes()
     company_py=(SRC/"portal_companies.py").read_bytes()
     jinja=Environment(loader=FileSystemLoader(SRC))
-    for fname in ("skatt_portal.html","portal_advanced.html","portal_companies.html"):
+    for fname in ("skatt_portal.html","portal_advanced.html","portal_companies.html","portal_company_stats.html","portal_owner_stats.html"):
         jinja.get_template(fname)
     jinja.get_template("skatt_portal.html").render()
     compile(company_py,"portal_companies.py","exec")
     compile(src,str(route),"exec");compile(py,"skatt_portal_api.py","exec");compile(search,"search_table.py","exec");compile(matching,"nhh_matching.py","exec");compile(wage,"portal_wage.py","exec")
     files={route:src.encode(),html:template,ROOT/"skatt_portal_api.py":py,ROOT/"storting_2025_2029.json":roster,ROOT/"search_table.py":search,ROOT/"nhh_matching.py":matching,ROOT/"portal_wage.py":wage,ROOT/"portal_companies.py":company_py,ROOT/"templates/portal_companies.html":company_html,ROOT/"templates/portal_advanced.html":advanced,ROOT/"portal_advanced_rank.py":advanced_rank}
+    for fname in STAT_FILES:
+        data=(SRC/fname).read_bytes()
+        if fname.endswith(".py"):
+            compile(data,fname,"exec")
+            path=ROOT/fname
+        else:
+            path=ROOT/"templates"/fname
+        files[path]=data
     for path,data in files.items():
-        if path.name in ("portal_companies.py","portal_companies.html") and path.exists() and path.read_bytes()!=data:raise RuntimeError("En annen "+path.name+" finnes allerede.")
+        if path.name in ("portal_companies.py","portal_companies.html",*STAT_FILES) and path.exists() and path.read_bytes()!=data:raise RuntimeError("En annen "+path.name+" finnes allerede.")
         if path.name in EXPECTED and path.exists():
             oldhash=hashlib.sha256(path.read_bytes()).hexdigest()
             if oldhash not in (*EXPECTED[path.name],hashlib.sha256(data).hexdigest()):
@@ -87,7 +103,9 @@ def ok(url,json=None):
 page=ok('/skatt/portal').data
 assert b'id="avansert"' in page and b'id="bedrifter"' in page and b'id="bedrift"' in page
 assert b'PortalAdvanced.show' in page and b'PortalCompanies.show' in page
-print("Portal: begge nye innganger er rendret")
+assert b'id="bedriftskart"' in page and b'id="eierstatistikk"' in page
+assert b'portalCompanyStats.show' in page and b'PortalOwnerStats.show' in page
+print("Portal: person- og bedriftssøk samt begge nye statistikksider er rendret")
 a=ok('/skatt/api/portal/sok?q=kjell%20inge%20r%C3%B8kke').json
 print('Personsøk: ',len(a['hits']),'treff (Røkke-kontroll)')
 if not a['hits']:raise RuntimeError('Personsøk ga ingen treff')
@@ -291,9 +309,47 @@ child_org=tree['children'][0]['org']
 indirect=ok('/skatt/api/portal/bedrift/indirekte?org='+child_org).json
 assert isinstance(indirect['paths'],list)
 print("Indirekte eiere: oppslag OK,",len(indirect['paths']),"stier med kjent eierandel")
+# Aggregate maps: compare actual database cohort, selected area and shared model arithmetic.
+from decimal import Decimal
+def dd(x): return Decimal(str(x)) if x is not None else None
+co=ok('/skatt/api/portal/bedriftsstatistikk').json
+assert co['year']==2025 and co['scope']=='selskapsverdi_2025'
+assert sum(r['companies'] for r in co['rows'])==co['national']['companies']>0
+assert co['national']==co['totals']
+with m.db() as db:
+    m.start(db)
+    assert co['national']['companies']==db.execute("SELECT count(*) AS n FROM eierskap.selskapsverdi_2025").fetchone()['n']
+for r in (co['national'],*co['rows']):
+    assert all(0<=r[k]<=r['companies'] for k in ('metadata_n','sales_n','ebit_n','value_n','model_n','margin_n'))
+    if r['margin_n'] and r['margin_sales']>0:
+        assert abs(dd(r['margin'])-100*dd(r['margin_ebit'])/dd(r['margin_sales']))<Decimal('0.01')
+bc=ok('/skatt/api/portal/bedriftsstatistikk?county=46&municipality=4601&industry=68').json
+bergen=next(r for r in bc['rows'] if r['code']=='4601')
+assert bergen['companies']>0
+assert all(bc['totals'][k]==bergen[k] for k in bc['totals'])
+assert client.get('/skatt/api/portal/bedriftsstatistikk?industry=invalid').status_code==422
+print('Bedriftskart:',co['national']['companies'],'selskaper;',len(co['rows']),'geografiske grupper. Bergen/næringsfilter og vektet margin OK.')
+ow=ok('/skatt/api/portal/eierstatistikk?scope=owners').json
+assert ow['year']==2025 and ow['scope']=='owners'
+total=ow['total']
+assert total['count']==total['owner_count']>0 and total['n_real_wealth']<=total['count']
+assert any(r['key']=='4601' for r in ow['municipalities'])
+assert total['n_gap']==total['n_compare_real']==total['n_compare_wealth']>0
+assert dd(total['compare_real'])==dd(total['compare_wealth'])+dd(total['gap'])
+if dd(total['compare_wealth'])>0:
+    assert abs(dd(total['gap_pct'])-100*dd(total['gap'])/dd(total['compare_wealth']))<Decimal('0.00001')
+if dd(total['compare_real'])>0:
+    assert abs(dd(total['taxable_share_pct'])-100*dd(total['compare_wealth'])/dd(total['compare_real']))<Decimal('0.00001')
+for r in (*ow['municipalities'],*ow['counties'],*ow['other'],*(row for rows in ow['postcodes'].values() for row in rows)):
+    assert not {'id','n','ident','person','navn','address'} & set(r)
+    if r['suppressed']:
+        assert r['count'] is None and r['share_value'] is None and r['wealth'] is None
+    elif r['count'] is not None:
+        assert r['count']==0 or r['count']>=ow['min_cell']
+print('Eierkart:',total['count'],'eierkandidater;',len(ow['municipalities']),'kommuner;',total['n_gap'],'sammenlignbar formue. Formuesavvik, dekning og postnummergrupper OK.')
 print('Alle API-kontroller OK.')
 """
-    sp.run([sys.executable,"-c",code,str(SRC)],cwd=ROOT,env=env(),check=True,timeout=360)
+    sp.run([sys.executable,"-c",code,str(SRC)],cwd=ROOT,env=env(),check=True,timeout=480)
 
 def http_status(path,post=None):
     args=["curl","-s","-o","/dev/null","-w","%{http_code}","--max-time","6"]
@@ -308,6 +364,7 @@ def auth_check():
            ("/skatt/api/portal/avansert",'{"term":"uma","page":0}'),
            ("/skatt/api/portal/bedrifter?q=uma",None),("/skatt/api/portal/bedrift?org=930217638",None),
            ("/skatt/api/portal/bedrift/indirekte?org=930217638",None),
+           ("/skatt/api/portal/bedriftsstatistikk",None),("/skatt/api/portal/eierstatistikk",None),
            ("/skatt/api/portal/eiertre",'{"org":"930217638","after":"","kurs":"2025"}')]
     for path,post in paths:
         code=http_status(path,post)
@@ -332,7 +389,7 @@ def apply(files):
     legacy=ROOT/"templates/skatt.html";legacy_before=legacy.read_bytes()
     try:
         for p,data in files.items():put(p,data)
-        sp.run([sys.executable,"-c","import skatt_routes; from flask import Flask; a=Flask('t');a.register_blueprint(skatt_routes.skatt_bp); r={x.rule for x in a.url_map.iter_rules()}; assert '/skatt/' in r and '/skatt/portal' in r and '/skatt/api/portal/storting' in r and '/skatt/api/portal/bedrifter' in r and '/skatt/api/portal/bedrift' in r and '/skatt/api/portal/bedrift/indirekte' in r and '/skatt/api/portal/avansert' in r"],env=env(),cwd=ROOT,check=True)
+        sp.run([sys.executable,"-c","import skatt_routes; from flask import Flask; a=Flask('t');a.register_blueprint(skatt_routes.skatt_bp); r={x.rule for x in a.url_map.iter_rules()}; assert '/skatt/' in r and '/skatt/portal' in r and '/skatt/api/portal/storting' in r and '/skatt/api/portal/bedrifter' in r and '/skatt/api/portal/bedrift' in r and '/skatt/api/portal/bedrift/indirekte' in r and '/skatt/api/portal/avansert' in r and '/skatt/api/portal/bedriftsstatistikk' in r and '/skatt/api/portal/eierstatistikk' in r"],env=env(),cwd=ROOT,check=True)
         ctl("restart")
         for _ in range(35):
             time.sleep(1)
