@@ -6,7 +6,7 @@ SRC=Path(__file__).resolve().parent
 ROOT=Path.cwd()
 UNIT="prisanalyse-pi-test.service"
 MARK="from skatt_portal_api import register as register_skatt_portal\nregister_skatt_portal(skatt_bp)"
-EXPECTED={'skatt_portal_api.py': 'dedd2c3f50d490280003f0a38d32c201b29ac06bd74bf4deac4a117793201708', 'skatt_portal.html': '6d6c2d90085ec619230ca06972f3a04e393eeca8bf55f0d9af96e6880620c3e1', 'storting_2025_2029.json': '44974fae5b0cca0248a2fc9a371b34067375d38943f9eac7be319133bedfb9eb'}
+EXPECTED={'skatt_portal_api.py': '98149a430ee759835eed004a2e442f47d0eeb8c80decac720b094f38be84e33d', 'skatt_portal.html': '142a8f51fd0808afebc02c2caf6a1508851b55634ed8859fe5bc4d1b77c4413b', 'storting_2025_2029.json': '44974fae5b0cca0248a2fc9a371b34067375d38943f9eac7be319133bedfb9eb', 'search_table.py': 'db25ebc6fee0d62b74a3829ba498aca5cabbca58cf24d15268c09865fd9582fd'}
 
 def plan():
     route=ROOT/"skatt_routes.py"
@@ -24,7 +24,6 @@ def plan():
     compile(src,str(route),"exec");compile(py,"skatt_portal_api.py","exec");compile(search,"search_table.py","exec")
     files={route:src.encode(),html:template,ROOT/"skatt_portal_api.py":py,ROOT/"storting_2025_2029.json":roster,ROOT/"search_table.py":search}
     for path,data in files.items():
-        if path.name=="search_table.py" and path.exists() and path.read_bytes()!=data:raise RuntimeError("En annen search_table.py finnes allerede.")
         if path.name in EXPECTED and path.exists():
             oldhash=hashlib.sha256(path.read_bytes()).hexdigest()
             if oldhash not in (EXPECTED[path.name],hashlib.sha256(data).hexdigest()):
@@ -84,6 +83,18 @@ rema=table("rema 1000","income","desc")
 assert rema["total"]>0
 ordered(rema["hits"],"income",True)
 print("REMA-søk:",rema["total"],"treff totalt, sortert inntekt")
+rformue=table("nhh","real_wealth","desc")
+assert rformue["total"]==rank["total"]
+ordered(rformue["hits"],"real_wealth",True)
+# Compare calculation with the existing rikekart formula on identical owner IDs.
+ids=[int(r["owner_id"]) for r in rformue["hits"] if r["owner_id"] and r["real_wealth"] is not None]
+with m.db() as c:
+    m.start(c)
+    old=c.execute("SELECT id,CASE WHEN wealth IS NOT NULL THEN wealth+coalesce(gain,0) ELSE val END AS formue FROM eierskap.person_arsdata_2025 WHERE id=ANY(%s)",(ids,)).fetchall()
+    by={str(r["id"]):r["formue"] for r in old}
+    checks=[abs(float(by[r["owner_id"]])-r["real_wealth"])<=1 for r in rformue["hits"] if r["owner_id"] in by and by[r["owner_id"]] is not None and r["real_wealth"] is not None]
+    assert checks and all(checks),"Formuesanslag avviker fra rikekartet"
+print("Reell formue: sortering og eksisterende rikekartformel bekreftet for",len(checks),"eierkandidater")
 # Validate occupation fallback on a real unlinked REMA row without emitting its identity.
 with m.db() as c:
     m.start(c)
