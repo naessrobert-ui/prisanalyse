@@ -58,3 +58,6 @@ flask_session/
 *.bak-*
 I:*
 norges_eiere_post.json
+
+# Database, side og TMDB-nøkkel for /tv - aldri i git
+data/tv_privat/
