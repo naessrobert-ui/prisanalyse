@@ -21,7 +21,7 @@ ROOT=Path(__file__).resolve().parent
 YEAR=2025
 ORG=re.compile(r"^[0-9]{9}$")
 LIMIT=40
-OWNER_FIELDS="id,n,ident,posts,n_val,n_gain,val,taxmatch,usikker,income,wealth,gain,wage"
+OWNER_FIELDS="id,n,ident,posts,n_val,n_gain,val,taxmatch,income,wealth,gain,wage"
 RANK_FIELDS="org,val,val_naa,modell,bors,sales,ebit,profit,equity,avg3,divs,enhetsjustert"
 REGISTRY_SOURCE="https://data.stortinget.no/dokumentasjon-og-hjelp/representanter/"
 
@@ -530,3 +530,5 @@ def register(bp):
             return eiertre(c,org,offset,kurs,edges)
 
     portal_companies.register(bp,sys.modules[__name__])
+    from portal_advanced_rank import register as register_advanced_rank
+    register_advanced_rank(bp)
