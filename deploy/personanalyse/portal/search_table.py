@@ -5,7 +5,7 @@ import re
 
 MAX_KEYS=20000
 PAGE_SIZE=50
-SORTS=("name","birth","occupation","wage","income","wealth","tax","share_value")
+SORTS=("name","birth","occupation","wage","income","wealth","tax","share_value","real_wealth")
 
 def search_keys(c,m,words):
     can_mark=m.has_table(c,"eierskap.merke_2025")
@@ -88,7 +88,8 @@ def summarize(m,keys,owners,taxes,occupations,history):
         occs=sorted({str(x["yrke"])+(" · "+str(x["firma"]) if x.get("firma") else "") for x in g["occ"] if x.get("yrke")})
         marks=sorted({x for r in allowners for x in r.get("marks",[])})
         desc="; ".join(dict.fromkeys(marks+occs)) or None
-        c.update(occupation=desc,wage=wage,income=inc,wealth=wea,tax=tax,share_value=m.money(o["val"]) if o else None,
+        real,rnote=m.real_wealth(direct,allowners,wea)
+        c.update(occupation=desc,wage=wage,income=inc,wealth=wea,tax=tax,share_value=m.money(o["val"]) if o else None,real_wealth=real,real_wealth_note=rnote,
                  coverage=m.coverage(o),metric_source=metric_source)
         # Ambiguous ownership remains unknown, rather than add distinct candidates together.
         out.append(c)
