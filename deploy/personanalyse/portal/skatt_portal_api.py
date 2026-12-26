@@ -532,3 +532,6 @@ def register(bp):
     portal_companies.register(bp,sys.modules[__name__])
     from portal_advanced_rank import register as register_advanced_rank
     register_advanced_rank(bp)
+    import portal_company_stats, portal_owner_stats
+    portal_company_stats.register(bp,sys.modules[__name__])
+    portal_owner_stats.register(bp,sys.modules[__name__])
