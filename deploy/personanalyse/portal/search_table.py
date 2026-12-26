@@ -1,5 +1,6 @@
 """Full-cohort, read-only portal search summary and stable global sorting."""
 from collections import defaultdict
+import nhh_matching
 from flask import abort
 import re
 
@@ -41,8 +42,8 @@ def matched_rows(c,m,keys):
         CASE WHEN p.ident::text ~ '^(18|19|20)[0-9]{{2}}$' THEN p.ident::text ELSE '' END=k.b""",params).fetchall()
     owner=m.marked(c,owner)
     common="WITH k AS (SELECT * FROM unnest(%s::text[],%s::text[]) AS x(n,b)) "
-    tax=c.execute(common+"""SELECT p.navn,p.navn_sok,p.fodselsaar FROM skatt.skatt_personer p JOIN k ON p.navn_sok=k.n AND coalesce(p.fodselsaar::text,'')=k.b""",params).fetchall()
-    occ=c.execute(common+"""SELECT p.navn,p.navn_sok,p.fodselsaar,p.yrke,p.firma,p.rolle,p.kilder,p.koblet,p.avvik,p.inntekt,p.formue,p.skatt FROM skatt.yrkesoek_2025 p JOIN k ON p.navn_sok=k.n AND coalesce(p.fodselsaar::text,'')=k.b""",params).fetchall()
+    tax=c.execute(common+"""SELECT p.navn,p.navn_sok,p.fodselsaar FROM skatt.skatt_personer p JOIN k ON p.navn_sok=k.n AND (CASE WHEN p.fodselsaar BETWEEN 1800 AND 2025 THEN p.fodselsaar::text ELSE '' END)=k.b""",params).fetchall()
+    occ=c.execute(common+"""SELECT p.navn,p.navn_sok,p.fodselsaar,p.yrke,p.firma,p.rolle,p.kilder,p.koblet,p.avvik,p.inntekt,p.formue,p.skatt FROM skatt.yrkesoek_2025 p JOIN k ON p.navn_sok=k.n AND (CASE WHEN p.fodselsaar BETWEEN 1800 AND 2025 THEN p.fodselsaar::text ELSE '' END)=k.b""",params).fetchall()
     hist=[]
     for table,label in (("skatt_vg","VG"),("skatt_ba","BA")):
         rows=c.execute(common+f"""SELECT DISTINCT p.navn_sok,p.fodselsaar,p.inntekt,p.formue,p.skatt,p.personinntekt_est
@@ -54,10 +55,12 @@ def unique(values):
     a={v for v in values if v is not None}
     return next(iter(a)) if len(a)==1 else None
 
-def summarize(m,keys,owners,taxes,occupations,history):
-    groups=m.groups(owners,taxes,occupations)
+def summarize(m,keys,owners,taxes,occupations,history,aliases=None):
+    aliases=aliases or {}
+    groups=m.groups(owners,taxes,occupations,aliases)
     hx=defaultdict(list)
-    for r in history:hx[m.key_tax(r)].append(r)
+    for r in history:
+        k=m.key_tax(r);hx[aliases.get(k,k)].append(r)
     out=[]
     for key in keys:
         g=groups.get(key,{"owner":[],"tax":[],"occ":[]})
@@ -106,7 +109,9 @@ def sort_rows(rows,col,direction):
 def table(c,m,words,sort,dir_,page):
     keys=search_keys(c,m,words)
     if not keys:return dict(hits=[],total=0,page=0,page_size=PAGE_SIZE,more=False,sort=sort,direction=dir_)
-    result=sort_rows(summarize(m,keys,*matched_rows(c,m,keys)),sort,dir_)
+    aliases=nhh_matching.load(c,m)
+    visible,lookup=nhh_matching.canonical_keys(keys,aliases)
+    result=sort_rows(summarize(m,visible,*matched_rows(c,m,lookup),aliases=aliases),sort,dir_)
     total=len(result)
     page=min(page,max(0,(total-1)//PAGE_SIZE))
     return dict(hits=result[page*PAGE_SIZE:(page+1)*PAGE_SIZE],total=total,page=page,page_size=PAGE_SIZE,
