@@ -6,7 +6,7 @@ SRC=Path(__file__).resolve().parent
 ROOT=Path.cwd()
 UNIT="prisanalyse-pi-test.service"
 MARK="from skatt_portal_api import register as register_skatt_portal\nregister_skatt_portal(skatt_bp)"
-EXPECTED={'skatt_portal_api.py': '98149a430ee759835eed004a2e442f47d0eeb8c80decac720b094f38be84e33d', 'skatt_portal.html': '142a8f51fd0808afebc02c2caf6a1508851b55634ed8859fe5bc4d1b77c4413b', 'storting_2025_2029.json': '44974fae5b0cca0248a2fc9a371b34067375d38943f9eac7be319133bedfb9eb', 'search_table.py': 'db25ebc6fee0d62b74a3829ba498aca5cabbca58cf24d15268c09865fd9582fd'}
+EXPECTED={'skatt_portal_api.py': 'f4ccfe5ced430ffb249576ba56f82b84bfa650a2496a3ced79ba00e89d57a40e', 'skatt_portal.html': '3d55d527d000c3d2599183f49a040cd9184eb6465010e52ca6ccaabf7a3b73cc', 'storting_2025_2029.json': '44974fae5b0cca0248a2fc9a371b34067375d38943f9eac7be319133bedfb9eb', 'search_table.py': 'e71a896c535fbc494a24dc7a7dac48cb0d465eb5e7d354124d7ee419ebf80912'}
 
 def plan():
     route=ROOT/"skatt_routes.py"
@@ -18,12 +18,14 @@ def plan():
         src+="\n"+MARK+"\n"
     py=(SRC/"skatt_portal_api.py").read_bytes()
     search=(SRC/"search_table.py").read_bytes()
+    matching=(SRC/"nhh_matching.py").read_bytes()
     template=(SRC/"skatt_portal.html").read_bytes()
     roster=(SRC/"storting_2025_2029.json").read_bytes()
     Environment().parse(template.decode())
-    compile(src,str(route),"exec");compile(py,"skatt_portal_api.py","exec");compile(search,"search_table.py","exec")
-    files={route:src.encode(),html:template,ROOT/"skatt_portal_api.py":py,ROOT/"storting_2025_2029.json":roster,ROOT/"search_table.py":search}
+    compile(src,str(route),"exec");compile(py,"skatt_portal_api.py","exec");compile(search,"search_table.py","exec");compile(matching,"nhh_matching.py","exec")
+    files={route:src.encode(),html:template,ROOT/"skatt_portal_api.py":py,ROOT/"storting_2025_2029.json":roster,ROOT/"search_table.py":search,ROOT/"nhh_matching.py":matching}
     for path,data in files.items():
+        if path.name=="nhh_matching.py" and path.exists() and path.read_bytes()!=data:raise RuntimeError("En annen nhh_matching.py finnes allerede.")
         if path.name in EXPECTED and path.exists():
             oldhash=hashlib.sha256(path.read_bytes()).hexdigest()
             if oldhash not in (EXPECTED[path.name],hashlib.sha256(data).hexdigest()):
@@ -79,6 +81,18 @@ if rank["more"]:
     assert not ({(r["id"],r["birth"]) for r in rank["hits"]}&{(r["id"],r["birth"]) for r in second["hits"]})
     ordered(rank["hits"]+second["hits"],"share_value",True)
 print("NHH:",rank["total"],"treff totalt, sortert aksjeverdi og estimert lønn (hele søkeutvalget)")
+with m.db() as c:
+    m.start(c)
+    aliases=m.nhh_matching.load(c,m)
+    oldkeys=m.search_table.search_keys(c,m,["nhh"])
+    visible,lookup=m.nhh_matching.canonical_keys(oldkeys,aliases)
+    assert aliases and len(visible)<len(oldkeys),"Ingen sikre NHH-dubletter identifisert"
+    assert rank["total"]==len(visible),"Antall avviker fra kanoniske grupper"
+    print("NHH-navnevarianter:",len(oldkeys),"rader før,",len(visible),"grupper etter.",len(oldkeys)-len(visible),"ekstra rader fjernet fra visningen.")
+    aa,bb=next(iter(aliases.items()))
+    prof=m.person(c,"group",bb[0],bb[1])
+    assert prof["occupations"] and "navnevariant" in prof["match_note"]
+    print("Sammenslått NHH-profil kontrollert; opprinnelige kilder beholdt")
 rema=table("rema 1000","income","desc")
 assert rema["total"]>0
 ordered(rema["hits"],"income",True)
