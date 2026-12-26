@@ -21,6 +21,9 @@ try:
     first=t.table(c,m,["nhh"],"share_value","desc",0)
     assert first["total"]==120 and len(first["hits"])==50 and first["more"]
     assert first["hits"][0]["name"]=="Test 119"
+    assert first["hits"][0]["real_wealth"]==17850
+    real=t.table(c,m,["nhh"],"real_wealth","desc",0)
+    assert real["hits"][0]["name"]=="Test 119" and real["total"]==120
     second=t.table(c,m,["nhh"],"share_value","desc",1)
     assert second["hits"][0]["name"]=="Test 069"
     last=t.table(c,m,["nhh"],"share_value","asc",2)
@@ -32,6 +35,6 @@ try:
     x=t.table(c,m,["test","001"],"name","asc",0)
     assert x["hits"][0]["income"]==25 and x["hits"][0]["wealth"]==0 and x["hits"][0]["tax"]==10 and x["hits"][0]["wage"]==40
     x=t.table(c,m,["test","002"],"name","asc",0)
-    assert x["total"]==1 and x["hits"][0]["share_value"] is None and x["hits"][0]["owner_candidates"]==2
+    assert x["total"]==1 and x["hits"][0]["share_value"] is None and x["hits"][0]["owner_candidates"]==2 and x["hits"][0]["real_wealth"] is None
     print("Real PostgreSQL (PGlite): 120 rows, globally sorted across 50-row pages, NHH no-share, REMA occupation, official source precedence, ambiguity and null/zero passed.")
 finally:c.close()
