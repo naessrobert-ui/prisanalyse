@@ -16,8 +16,23 @@ class Conn:
         if "error" in result:raise RuntimeError(result["error"]+"\n"+sql)
         return Cursor(result["rows"])
     def close(self):self.p.stdin.close();self.p.wait(timeout=20)
+import os
 c=Conn()
 try:
+    if os.environ.get("NHH_FIXTURES"):
+        import nhh_matching
+        aliases=nhh_matching.load(c,m)
+        assert aliases=={("kari m. andersen",None):("kari marie andersen",1980)},aliases
+        rows=t.table(c,m,["kari","andersen"],"name","asc",0)
+        assert rows["total"]==2,rows
+        merged=[r for r in rows["hits"] if r["birth"]==1980][0]
+        assert merged["name"]=="Kari Marie Andersen" and merged["tax"]==10000 and merged["share_value"]==200000 and merged["real_wealth"]==540000
+        assert "NHH-kildene" in merged["match_note"]
+        rows=t.table(c,m,["kari","m."],"name","asc",0)
+        assert rows["total"]==1 and rows["hits"][0]["birth"]==1980
+        print("NHH SQL: verified amount + name alias merged, mismatch and ambiguous initials retained.")
+        raise SystemExit(0)
+
     first=t.table(c,m,["nhh"],"share_value","desc",0)
     assert first["total"]==120 and len(first["hits"])==50 and first["more"]
     assert first["hits"][0]["name"]=="Test 119"
