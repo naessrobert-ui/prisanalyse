@@ -1,3 +1,10 @@
+# Limes inn i skatt_routes.py av koble.py. Navnene under finnes der allerede,
+# så importen er bare for kodesjekk og kjøres aldri.
+from typing import TYPE_CHECKING
+if TYPE_CHECKING:
+    from flask import abort,jsonify,request
+    from skatt_routes import _sporring,skatt_bp
+
 
 def _yrke_eierdata(rows,job):
     import sqlite3
