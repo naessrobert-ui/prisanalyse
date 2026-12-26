@@ -13,7 +13,7 @@ from psycopg.rows import dict_row
 from flask import request, abort, jsonify
 
 from norges_eiere_2025 import (
-    source25, postcodes, areas, COUNTIES, formue_sql, oversikt,
+    source25, postcodes, areas, COUNTIES, formue_sql,
     PERSONFELT, ALDRI_NEGATIV, kursdato,
 )
 
@@ -209,7 +209,14 @@ def predicate(args, stats, fam, key, term, level, minimum, bounds, aksjer, land,
 
 
 def gap_summary(c, source, key, cond, params):
-    """Comparable count; absolute gap sum, or weighted percentage on positive baselines."""
+    """One grouped query for ranking totals and the matched wealth-comparison subset.
+
+    Ordinary rankings retain their original sum/count over the full WHERE result.
+    Gap percentage still uses positive individual taxable baselines for ranking.
+    Every comparison aggregate uses the same subset of those filtered rows.
+    """
+    comparison = "gap_pct" if key == "gap_pct" else "gap_kr"
+    ranking_sum = "0::numeric" if key in GAPS else f"sum({key})"
     by_post = {p: k for k, (_, posts) in areas().items() for p in posts}
     c.execute("SET LOCAL work_mem='32MB'")
     c.execute("SET LOCAL enable_sort=off")
@@ -218,21 +225,23 @@ def gap_summary(c, source, key, cond, params):
            CASE WHEN kommunenr IS NOT NULL THEN 'k'||kommunenr
                 WHEN country='NO' THEN left(place,4) END post,
            count(*) FILTER(WHERE posts=0) uten, count(*) antall,
-           count({key}) sammenlignbare,
-           sum(gap_kr) FILTER(WHERE {key} IS NOT NULL) avvik,
-           sum(wealth) FILTER(WHERE {key} IS NOT NULL) grunnlag
+           {ranking_sum} rangsum,
+           count({comparison}) sammenlignbare,
+           sum(gap_kr) FILTER(WHERE {comparison} IS NOT NULL) avvik,
+           sum(wealth) FILTER(WHERE {comparison} IS NOT NULL) grunnlag
            FROM {source} WHERE {cond} GROUP BY 1,2""",
         params,
     ).fetchall()
 
     def empty():
-        return dict(antall=0, sammenlignbare=0, avvik=Decimal(0), grunnlag=Decimal(0))
+        return dict(antall=0, sammenlignbare=0, avvik=Decimal(0), grunnlag=Decimal(0), rangsum=Decimal(0))
 
     def add(dst, row):
         dst["antall"] += row["antall"]
         dst["sammenlignbare"] += row["sammenlignbare"]
         dst["avvik"] += Decimal(row["avvik"] or 0)
         dst["grunnlag"] += Decimal(row["grunnlag"] or 0)
+        dst["rangsum"] += Decimal(row["rangsum"] or 0)
 
     def finish(x):
         n = x["sammenlignbare"]
@@ -248,7 +257,7 @@ def gap_summary(c, source, key, cond, params):
         return dict(
             antall=x["antall"], sammenlignbare=n, avvik=absolute, grunnlag=base,
             skattbar_formue=base, reell_formue=real, avvik_pct=ratio, skattbar_andel_pct=share,
-            belop=ratio if key == "gap_pct" else absolute,
+            belop=ratio if key == "gap_pct" else absolute if key == "gap_kr" else x["rangsum"],
         )
 
     steder, land, post = {}, {}, {}
@@ -297,7 +306,7 @@ def register(bp):
             sqlkey = "val_naa" if naa and key == "val" else key
             cond, params = predicate(args, stats, fam, sqlkey, term, level, minimum, bounds, aksjer, land, codes)
             if args.get("oversikt") is True:
-                summary = gap_summary(c, source, key, cond, params) if key in GAPS else oversikt(c, source, sqlkey, cond, params)
+                summary = gap_summary(c, source, sqlkey, cond, params)
                 return private(summary)
             rows = c.execute(
                 f"""SELECT * FROM {source} WHERE {cond}
