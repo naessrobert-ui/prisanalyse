@@ -16,7 +16,7 @@ ROOT=Path(__file__).resolve().parent
 YEAR=2025
 ORG=re.compile(r"^[0-9]{9}$")
 LIMIT=40
-OWNER_FIELDS="id,n,ident,posts,n_val,val,taxmatch"
+OWNER_FIELDS="id,n,ident,posts,n_val,val,taxmatch,income,wealth"
 RANK_FIELDS="org,val,val_naa,modell,bors,sales,ebit,profit,equity,avg3,divs,enhetsjustert"
 REGISTRY_SOURCE="https://data.stortinget.no/dokumentasjon-og-hjelp/representanter/"
 
@@ -74,17 +74,38 @@ def birth(x):
 def tokens(q):
     return [x for x in norm(q[:100]).split() if len(x)>=2][:6]
 
+def has_table(c,t):
+    return c.execute("SELECT to_regclass(%s) AS t",(t,)).fetchone()["t"] is not None
+
+def people_source(c):
+    """One existing database: include the supplemental no-direct-share cohort."""
+    a=f"SELECT {OWNER_FIELDS},true from_owner FROM eierskap.person_arsdata_2025"
+    if has_table(c,"eierskap.utenaksjer_2025"):
+        a+=f" UNION ALL SELECT {OWNER_FIELDS},false from_owner FROM eierskap.utenaksjer_2025"
+    return "("+a+") p"
+
+def marked(c,rows):
+    if not rows or not has_table(c,"eierskap.merke_2025"):return rows
+    ids=list({r["id"] for r in rows})
+    by=defaultdict(list)
+    for r in c.execute("SELECT id,merke FROM eierskap.merke_2025 WHERE id=ANY(%s)",(ids,)).fetchall():
+        if r["merke"] and r["merke"] not in by[r["id"]]:by[r["id"]].append(r["merke"])
+    return [{**r,"marks":by[r["id"]]} for r in rows]
+
 def owner_hits(c,words):
-    # Search name and optional birth year, no address on result cards.
+    source=people_source(c);can_mark=has_table(c,"eierskap.merke_2025")
     where=[];args=[]
     for w in words:
         if re.fullmatch(r"(18|19|20)\d\d",w):
             where.append("ident::text=%s");args.append(w)
         else:
-            where.append("strpos(n,%s)>0");args.append(w)
-    return c.execute(f"""SELECT {OWNER_FIELDS},count(*) OVER(PARTITION BY n,ident) AS key_count FROM eierskap.person_arsdata_2025
+            where.append("(strpos(n,%s)>0"+(" OR id IN (SELECT id FROM eierskap.merke_2025 WHERE strpos(lower(merke),%s)>0)" if can_mark else "")+")")
+            args.append(w)
+            if can_mark:args.append(w)
+    rows=c.execute(f"""SELECT p.*,count(*) OVER(PARTITION BY n,ident,from_owner) AS key_count FROM {source}
         WHERE {' AND '.join(where)} ORDER BY (n=%s) DESC,n,id LIMIT %s""",
         (*args," ".join(w for w in words if not re.fullmatch(r"(18|19|20)\d\d",w)),LIMIT+1)).fetchall()
+    return marked(c,rows)
 
 def tax_hits(c,words):
     where=[];args=[]
@@ -126,30 +147,49 @@ def occ_card(t):
     return dict(name=t["navn"],birth=birth(t["fodselsaar"]),id=t["navn_sok"],kind="occupation",
         owner_id=None,tax_key=None,source="Kildebelagt yrkesliste",match_note="Separat yrkeskilde; mulig personkobling må kontrolleres.")
 
+def groups(owners,taxes,occs):
+    """Display grouping only. Identical names/years do not become permanent identity links."""
+    g=defaultdict(lambda:{"owner":[],"tax":[],"occ":[]})
+    for o in owners:g[key_owner(o)]["owner"].append(o)
+    for t in taxes:g[key_tax(t)]["tax"].append(t)
+    for y in occs:g[key_tax(y)]["occ"].append(y)
+    # Unknown birth year stays a separate candidate: do not assume it belongs to a known person.
+    return g
+
+def group_card(k,group):
+    n,b=k;o,t,y=group["owner"],group["tax"],group["occ"]
+    real_owner=[r for r in o if r.get("from_owner",True)]
+    marks=sorted({m for r in o for m in r.get("marks",[])})
+    labels=[]
+    if t:labels.append("Skatt")
+    if real_owner:labels.append("Eierskap")
+    if y:labels.append("Yrke")
+    if marks:labels.extend(marks)
+    if o and not real_owner and not marks:labels.append("Personindeks 2025")
+    count=max([len(real_owner),*[r.get("key_count",1) for r in real_owner]])
+    tax_count=max([len(t),*[r.get("key_count",1) for r in t]])
+    if count>1 or tax_count>1:note="Flere kandidater med samme navn og fødselsår – åpne gruppen for kontroll."
+    elif len(labels)>1:note="Samlet visning av identisk navn og fødselsår. Koblingens sikkerhet vises på profilen."
+    else:note="Navn og fødselsår fra tilgjengelig kilde."
+    name=next((r.get("navn") for r in t+y if r.get("navn") and not r["navn"].isupper()),None) or display(n)
+    return dict(name=name,birth=b,id=n,kind="group",owner_id=str(real_owner[0]["id"]) if count==1 and len(real_owner)==1 else None,
+                tax_key=n if t else None,source=" · ".join(dict.fromkeys(labels)),match_note=note,owner_candidates=count)
+
 def combine(owners,taxes,occs):
-    og=defaultdict(list);tg=defaultdict(list)
-    for o in owners:
-        if key_owner(o)[1] is not None:og[key_owner(o)].append(o)
-    for t in taxes:
-        if key_tax(t)[1] is not None:tg[key_tax(t)].append(t)
-    result=[];merged=set()
-    for o in owners:
-        k=key_owner(o)
-        if k[1] is None:continue
-        group=tg.get(k,[])
-        t=group[0] if len(group)==1 and len(og[k])==1 and o.get("key_count",1)==1 and group[0].get("key_count",1)==1 and o["taxmatch"] not in (None,False,"") else None
-        if t:merged.add(k)
-        result.append(owner_card(o,t))
-    result.extend(tax_card(t) for t in taxes if key_tax(t)[1] and key_tax(t) not in merged)
-    result.extend(occ_card(t) for t in occs if key_tax(t)[1] and not (t["linked"] and key_tax(t) in tg))
-    # Best exact matches first, not highest fortune.
-    return result
+    return [group_card(k,g) for k,g in groups(owners,taxes,occs).items() if k[0]]
 
 def tax_for(c,n,b):
     return c.execute("SELECT navn,navn_sok,fodselsaar FROM skatt.skatt_personer WHERE navn_sok=%s AND fodselsaar=%s",(n,b)).fetchall()
 
 def owners_for(c,n,b):
-    return c.execute(f"SELECT {OWNER_FIELDS} FROM eierskap.person_arsdata_2025 WHERE n=%s AND ident::text=%s",(n,str(b))).fetchall()
+    return c.execute(f"SELECT {OWNER_FIELDS},true from_owner FROM eierskap.person_arsdata_2025 WHERE n=%s AND ident::text=%s",(n,str(b))).fetchall()
+
+def indexed_people(c,n,b):
+    source=people_source(c)
+    where="p.n=%s AND ident::text=%s" if b is not None else "p.n=%s AND coalesce(ident::text,'') !~ '^(18|19|20)[0-9]{2}$'"
+    params=(n,str(b)) if b is not None else (n,)
+    return marked(c,c.execute(f"SELECT p.* FROM {source} WHERE {where} ORDER BY from_owner DESC,id",params).fetchall())
+
 
 def occupations_for(c,n,b,only_linked=False):
     rows=c.execute("""SELECT yrke,firma,rolle,kilder,koblet,avvik,inntekt,formue,skatt
@@ -176,12 +216,18 @@ def tax_history(c,n,b):
     return sorted(unique.values(),key=lambda r:(r["year"],r["source"]))
 
 def exact_metrics(history,occ_rows):
-    relevant=[(r["income"],r["wealth"],r["tax"]) for r in history if r["year"]==YEAR]
-    if not relevant:
-        relevant=[(money(r["inntekt"]),money(r["formue"]),money(r["skatt"])) for r in occ_rows if not r["avvik"]]
-    # Disagreeing sources are shown in history, not silently collapsed.
-    unique=set(relevant)
-    return next(iter(unique)) if len(unique)==1 else (None,None,None)
+    relevant=[r for r in history if r["year"]==YEAR]
+    # Published tax-list values take precedence, and disagreements within the same
+    # evidence tier remain unknown. Null is never treated as zero.
+    official=[r for r in relevant if r.get("source") in ("VG","BA")]
+    used=official or relevant
+    if used:
+        def unique(field):
+            values={r[field] for r in used if r.get(field) is not None}
+            return next(iter(values)) if len(values)==1 else None
+        return tuple(unique(k) for k in ("income","wealth","tax"))
+    relevant=[(money(r["inntekt"]),money(r["formue"]),money(r["skatt"])) for r in occ_rows if not r["avvik"]]
+    return next(iter(set(relevant))) if len(set(relevant))==1 else (None,None,None)
 
 def valuation_note(r):
     if not r or r.get("val") is None:return "Mangler verdigrunnlag"
@@ -210,44 +256,59 @@ def holdings(c,o):
     return result,len(rows)>500
 
 def person(c,kind,id_,b):
-    o=None;t=None;occ=[];history=[];name="";note=""
+    selected=None
     if kind=="owner":
-        o=c.execute(f"SELECT {OWNER_FIELDS} FROM eierskap.person_arsdata_2025 WHERE id=%s AND ident::text=%s",(int(id_),str(b))).fetchone()
-        if not o:abort(404)
-        n=norm(o["n"]);name=display(n)
-        matches=tax_for(c,n,b)
-        if o["taxmatch"] not in (None,False,"") and len(matches)==1 and len(owners_for(c,n,b))==1:t=matches[0]
-        note="Eierkandidat; skattehistorikk kobles kun ved entydig navn/år og eksisterende skattekobling."
-    else:
-        n=norm(id_)
-        if kind=="tax":
-            matches=tax_for(c,n,b)
-            if len(matches)!=1:abort(404)
-            t=matches[0];name=t["navn"]
-            candidates=owners_for(c,n,b)
-            if len(candidates)==1 and candidates[0]["taxmatch"] not in (None,False,""):o=candidates[0]
-            note="Skattelistetreff; eierposter vises kun ved eksisterende, entydig kobling."
-        else:
-            occ=occupations_for(c,n,b)
-            if not occ:abort(404)
-            name=n.title()
-            note="Yrkesliste – ikke en bekreftet kobling til aksjonærregisteret."
-    if t:
-        name=t["navn"];n=t["navn_sok"]
-        history=tax_history(c,n,b)
-        occ=occupations_for(c,n,b,only_linked=True)
-    if kind=="occupation":
-        history=[dict(year=2025,income=money(x["inntekt"]),wealth=money(x["formue"]),tax=money(x["skatt"]),source=x["kilder"] or "Yrkesliste") for x in occ if not x["avvik"]]
-    income,wealth,tax=exact_metrics(history,occ)
-    if not t and kind=="owner":
-        # Do not silently borrow tax figures from a different name/year candidate.
-        income=wealth=tax=None
+        selected=c.execute(f"SELECT {OWNER_FIELDS},true from_owner FROM eierskap.person_arsdata_2025 WHERE id=%s AND ident::text=%s",(int(id_),str(b))).fetchone()
+        if not selected:abort(404)
+        n=norm(selected["n"])
+    else:n=norm(id_)
+    people=indexed_people(c,n,b)
+    candidates=[r for r in people if r["from_owner"]]
+    # An owner chosen explicitly from an ambiguous group can be inspected, but other sources stay separate.
+    o=next(iter(candidates)) if len(candidates)==1 else selected
+    trows=tax_for(c,n,b) if b is not None else []
+    occ=occupations_for(c,n,b) if b is not None else []
+    if not people and not trows and not occ:abort(404)
+    t=trows[0] if len(trows)==1 else None
+    name=next((r["navn"] for r in trows if r["navn"] and not r["navn"].isupper()),None) or display(n)
+    separate_selected=selected is not None and len(candidates)>1
+    history=tax_history(c,n,b) if t and not separate_selected else []
+    # Keep all media-list values distinct, preserving source and year.
+    active_occ=occ if not separate_selected else []
+    for x in active_occ:
+        if not x["avvik"] and any(x[k] is not None for k in ("inntekt","formue","skatt")):
+            history.append(dict(year=2025,income=money(x["inntekt"]),wealth=money(x["formue"]),tax=money(x["skatt"]),source=x["kilder"] or "Yrkesliste"))
+    # An NHH-only input contains published income/wealth but not necessarily assessed tax.
+    supplemental=[r for r in people if any("nhh" in m.casefold() for m in r.get("marks",[]))]
+    if not any(r["year"]==YEAR for r in history) and len(supplemental)==1 and not separate_selected:
+        r=supplemental[0]
+        if r.get("income") is not None or r.get("wealth") is not None:
+            history.append(dict(year=YEAR,income=money(r.get("income")),wealth=money(r.get("wealth")),tax=None,source="NHH-merket personindeks"))
+    income,wealth,tax=exact_metrics(history,[])
     hs,more=holdings(c,o) if o else ([],False)
     version=str(c.execute("SELECT updated FROM eierskap.status_2025").fetchone()["updated"])
-    return dict(name=name,birth=b,source=("Aksjonærregisteret · skattelister" if o and t else "Aksjonærregisteret" if o else "Skattelister" if t else "Yrkesliste"),
-        match_note=note,metrics=dict(income=income,wealth=wealth,tax=tax,share_value=money(o["val"]) if o else None),
-        tax_history=history,occupations=[dict(occupation=x["yrke"],firm=x["firma"],role=x["rolle"],source=x["kilder"],conflict=bool(x["avvik"])) for x in occ],
-        holdings=hs,holdings_more=more,version=version,coverage=coverage(o))
+    marks=sorted({m for r in people if not separate_selected or r["id"]==selected["id"] for m in r.get("marks",[])})
+    occupations=[dict(occupation=x["yrke"],firm=x["firma"],role=x["rolle"],source=x["kilder"],conflict=bool(x["avvik"])) for x in active_occ]
+    for mark in marks:
+        parts=mark.split(" · ",1)
+        occupations.append(dict(occupation=parts[-1],firm=parts[0] if len(parts)>1 else None,role=None,source="NHH / K7-listen" if "nhh" in mark.casefold() else "Kildemerke i Prisanalyse",conflict=False))
+    sources=[]
+    if t:sources.append("Skattelister")
+    if candidates:sources.append("Aksjonærregisteret")
+    if active_occ:sources.append("Yrkesopplysninger")
+    if marks:sources.extend(marks)
+    if not sources:sources.append("Personindeks 2025")
+    if separate_selected:note="Valgt eierkandidat. Andre personer med identisk navn og fødselsår er ikke slått sammen."
+    elif len(candidates)>1 or len(trows)>1:note="Flere kandidater med samme navn og fødselsår. Tall fra usikre eierposter summeres ikke; velg en eierkandidat nedenfor."
+    elif len(sources)>1 and not (o and t and o["taxmatch"] not in (None,False,"")):note="Samlet visning basert på identisk fullt navn og fødselsår. Kildeidentiteten er ikke uavhengig bekreftet."
+    else:note="Kildeopplysningene vises separat; beregnet aksjeverdi er ikke skattemessig formue."
+    if b is None:note="Fødselsår mangler. Ikke slått sammen med personer med kjent fødselsår."
+    metric_source="Skattelister 2025 (VG/BA)" if any(r["year"]==2025 and r["source"] in ("VG","BA") for r in history) else "Kildebelagte personopplysninger 2025" if any(r["year"]==2025 for r in history) else "Ingen skatteoppføring for 2025"
+    if len({(r["income"],r["wealth"],r["tax"]) for r in history if r["year"]==2025})>1:metric_source += " · se eventuelle kildeavvik i tabellen"
+    alternatives=[dict(name=display(r["n"]),birth=b,id=str(r["id"]),kind="owner",source="Aksjonærregisteret",match_note="Åpne bare denne eierkandidaten.") for r in candidates] if len(candidates)>1 and not separate_selected else []
+    return dict(name=name,birth=b,source=" · ".join(dict.fromkeys(sources)),match_note=note,metric_source=metric_source,
+        metrics=dict(income=income,wealth=wealth,tax=tax,share_value=money(o["val"]) if o else None),
+        tax_history=history,occupations=occupations,owner_candidates=alternatives,holdings=hs,holdings_more=more,version=version,coverage=coverage(o))
 
 def storting(c):
     data=json.loads((ROOT/"storting_2025_2029.json").read_text())
@@ -353,14 +414,14 @@ def register(bp):
             o,t,y=owner_hits(c,words),tax_hits(c,words),occupation_hits(c,words)
         hits=combine(o[:LIMIT],t[:LIMIT],y[:LIMIT])
         exact=" ".join(w for w in words if not re.fullmatch(r"(18|19|20)\d\d",w))
-        hits.sort(key=lambda r:(norm(r["name"])!=exact,norm(r["name"]),r["birth"],r["kind"]))
+        hits.sort(key=lambda r:(norm(r["name"])!=exact,norm(r["name"]),r["birth"] or 0,r["kind"]))
         return dict(hits=hits[:LIMIT],more=len(hits)>LIMIT or any(len(v)>LIMIT for v in (o,t,y)))
 
     @bp.get("/api/portal/person")
     @guard
     def portal_person():
         kind=request.args.get("kind");id_=request.args.get("id","");b=birth(request.args.get("birth"))
-        if kind not in ("owner","tax","occupation") or not b or not 1<=len(id_)<=125 or (kind=="owner" and not re.fullmatch(r"[1-9][0-9]{0,8}",id_)):abort(400)
+        if kind not in ("owner","tax","occupation","group") or (not b and kind!="group") or not 1<=len(id_)<=125 or (kind=="owner" and not re.fullmatch(r"[1-9][0-9]{0,8}",id_)):abort(400)
         with db() as c:
             start(c)
             return person(c,kind,id_,b)
