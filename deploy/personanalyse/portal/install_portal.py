@@ -1,11 +1,12 @@
 """Separate test portal installation. No writes to PostgreSQL; legacy /skatt/ unchanged."""
 from pathlib import Path
-import argparse, os, subprocess as sp, sys, tempfile,time
+import argparse, os, subprocess as sp, sys, tempfile,time,hashlib
 from jinja2 import Environment
 SRC=Path(__file__).resolve().parent
 ROOT=Path.cwd()
 UNIT="prisanalyse-pi-test.service"
 MARK="from skatt_portal_api import register as register_skatt_portal\nregister_skatt_portal(skatt_bp)"
+EXPECTED={'skatt_portal_api.py': 'dedd2c3f50d490280003f0a38d32c201b29ac06bd74bf4deac4a117793201708', 'skatt_portal.html': '6d6c2d90085ec619230ca06972f3a04e393eeca8bf55f0d9af96e6880620c3e1', 'storting_2025_2029.json': '44974fae5b0cca0248a2fc9a371b34067375d38943f9eac7be319133bedfb9eb'}
 
 def plan():
     route=ROOT/"skatt_routes.py"
@@ -16,11 +17,19 @@ def plan():
         if "register_skatt_portal" in src:raise RuntimeError("Ufullstendig tidligere installasjon")
         src+="\n"+MARK+"\n"
     py=(SRC/"skatt_portal_api.py").read_bytes()
+    search=(SRC/"search_table.py").read_bytes()
     template=(SRC/"skatt_portal.html").read_bytes()
     roster=(SRC/"storting_2025_2029.json").read_bytes()
     Environment().parse(template.decode())
-    compile(src,str(route),"exec");compile(py,"skatt_portal_api.py","exec")
-    return {route:src.encode(),html:template,ROOT/"skatt_portal_api.py":py,ROOT/"storting_2025_2029.json":roster}
+    compile(src,str(route),"exec");compile(py,"skatt_portal_api.py","exec");compile(search,"search_table.py","exec")
+    files={route:src.encode(),html:template,ROOT/"skatt_portal_api.py":py,ROOT/"storting_2025_2029.json":roster,ROOT/"search_table.py":search}
+    for path,data in files.items():
+        if path.name=="search_table.py" and path.exists() and path.read_bytes()!=data:raise RuntimeError("En annen search_table.py finnes allerede.")
+        if path.name in EXPECTED and path.exists():
+            oldhash=hashlib.sha256(path.read_bytes()).hexdigest()
+            if oldhash not in (EXPECTED[path.name],hashlib.sha256(data).hexdigest()):
+                raise RuntimeError("Testportalen er endret siden forrige versjon: "+path.name+". Avbrutt.")
+    return files
 
 def ctl(*args,check=True):return sp.run(["systemctl","--user",*args,UNIT],check=check)
 
@@ -53,6 +62,28 @@ for hit in a['hits'][:3]:
     u='/skatt/api/portal/person?'+urlencode({k:hit[k] for k in ('kind','id','birth')})
     detail=ok(u).json
     print('Personvisning:',hit['kind'],len(detail['tax_history']),'skatterader,',len(detail['holdings']),'eierposter')
+# Check real NHH search across all pages, including numeric sort and stable total.
+from urllib.parse import urlencode
+def table(q,sort,direction,page=0):
+    return ok("/skatt/api/portal/sok?"+urlencode({"q":q,"sort":sort,"dir":direction,"page":page})).json
+def ordered(rows,key,reverse):
+    values=[r[key] for r in rows if r[key] is not None]
+    assert values==sorted(values,reverse=reverse), "Sortering avviker"
+    assert all(r[key] is None for r in rows[len(values):]), "Ukjente verdier må ligge sist"
+rank=table("nhh","share_value","desc")
+wages=table("nhh","wage","desc")
+assert rank["total"]>0 and rank["total"]==wages["total"]
+ordered(rank["hits"],"share_value",True);ordered(wages["hits"],"wage",True)
+if rank["more"]:
+    second=table("nhh","share_value","desc",1)
+    assert second["total"]==rank["total"] and second["page"]==1
+    assert not ({(r["id"],r["birth"]) for r in rank["hits"]}&{(r["id"],r["birth"]) for r in second["hits"]})
+    ordered(rank["hits"]+second["hits"],"share_value",True)
+print("NHH:",rank["total"],"treff totalt, sortert aksjeverdi og estimert lønn (hele søkeutvalget)")
+rema=table("rema 1000","income","desc")
+assert rema["total"]>0
+ordered(rema["hits"],"income",True)
+print("REMA-søk:",rema["total"],"treff totalt, sortert inntekt")
 # Validate occupation fallback on a real unlinked REMA row without emitting its identity.
 with m.db() as c:
     m.start(c)
