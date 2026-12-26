@@ -1,6 +1,7 @@
 """Full-cohort, read-only portal search summary and stable global sorting."""
 from collections import defaultdict
 import nhh_matching
+from portal_wage import select_wage
 from flask import abort
 import re
 
@@ -35,7 +36,7 @@ def search_keys(c,m,words):
 def matched_rows(c,m,keys):
     ns,bs=zip(*sorted(((n,str(b) if b is not None else "") for n,b in keys)))
     params=(list(ns),list(bs))
-    source=m.people_source(c).replace(m.OWNER_FIELDS,m.OWNER_FIELDS+",wage")
+    source=m.people_source(c)
     # Name and year use exactly the same key as the existing individual profile.
     owner=c.execute(f"""WITH k AS (SELECT * FROM unnest(%s::text[],%s::text[]) AS x(n,b))
         SELECT p.* FROM {source} JOIN k ON p.n=k.n AND
@@ -72,11 +73,9 @@ def summarize(m,keys,owners,taxes,occupations,history,aliases=None):
         # If no ordinary 2025 tax source exists, keep source-specific values.
         if taxrows:
             relevant=[dict(year=2025,income=m.money(x["inntekt"]),wealth=m.money(x["formue"]),tax=m.money(x["skatt"]),source=x["source"]) for x in taxrows]
-            wage=unique(m.money(r["personinntekt_est"]) for r in taxrows)
             metric_source="VG/BA 2025"
         else:
             relevant=[dict(year=2025,income=m.money(x["inntekt"]),wealth=m.money(x["formue"]),tax=m.money(x["skatt"]),source=x["kilder"] or "Yrkesliste") for x in g["occ"] if not x["avvik"]]
-            wage=None
             metric_source="Yrkesliste 2025" if relevant else None
         if not relevant:
             nhh=[r for r in allowners if any("nhh" in x.casefold() for x in r.get("marks",[]))]
@@ -84,15 +83,15 @@ def summarize(m,keys,owners,taxes,occupations,history,aliases=None):
                 r=nhh[0];relevant=[dict(year=2025,income=m.money(r.get("income")),wealth=m.money(r.get("wealth")),tax=None,source="NHH-merket personindeks")]
                 metric_source="NHH-merket personindeks"
         inc,wea,tax=m.exact_metrics(relevant,[])
-        # Wage is an estimate in the existing model. Do not conflate earnings or owner result with wages.
-        if wage is None and not any(r.get("personinntekt_est") is not None for r in taxrows) and len(direct)<=1:
-            vset=[m.money(r.get("wage")) for r in allowners]
-            wage=unique(vset)
+        wage,wage_note,wage_method=select_wage(key[1],
+            [m.money(r["personinntekt_est"]) for r in taxrows],
+            [m.money(r.get("wage")) for r in allowners],relevant,
+            ambiguous=len(direct)>1 or len(g["tax"])>1)
         occs=sorted({str(x["yrke"])+(" · "+str(x["firma"]) if x.get("firma") else "") for x in g["occ"] if x.get("yrke")})
         marks=sorted({x for r in allowners for x in r.get("marks",[])})
         desc="; ".join(dict.fromkeys(marks+occs)) or None
         real,rnote=m.real_wealth(direct,allowners,wea)
-        c.update(occupation=desc,wage=wage,income=inc,wealth=wea,tax=tax,share_value=m.money(o["val"]) if o else None,real_wealth=real,real_wealth_note=rnote,
+        c.update(occupation=desc,wage=wage,wage_note=wage_note,wage_method=wage_method,income=inc,wealth=wea,tax=tax,share_value=m.money(o["val"]) if o else None,real_wealth=real,real_wealth_note=rnote,
                  coverage=m.coverage(o),metric_source=metric_source)
         # Ambiguous ownership remains unknown, rather than add distinct candidates together.
         out.append(c)
@@ -108,11 +107,11 @@ def sort_rows(rows,col,direction):
 
 def table(c,m,words,sort,dir_,page):
     keys=search_keys(c,m,words)
-    if not keys:return dict(hits=[],total=0,page=0,page_size=PAGE_SIZE,more=False,sort=sort,direction=dir_)
+    if not keys:return dict(hits=[],total=0,wage_count=0,page=0,page_size=PAGE_SIZE,more=False,sort=sort,direction=dir_)
     aliases=nhh_matching.load(c,m)
     visible,lookup=nhh_matching.canonical_keys(keys,aliases)
     result=sort_rows(summarize(m,visible,*matched_rows(c,m,lookup),aliases=aliases),sort,dir_)
     total=len(result)
     page=min(page,max(0,(total-1)//PAGE_SIZE))
-    return dict(hits=result[page*PAGE_SIZE:(page+1)*PAGE_SIZE],total=total,page=page,page_size=PAGE_SIZE,
+    return dict(hits=result[page*PAGE_SIZE:(page+1)*PAGE_SIZE],total=total,wage_count=sum(r['wage'] is not None for r in result),page=page,page_size=PAGE_SIZE,
                 more=(page+1)*PAGE_SIZE<total,sort=sort,direction=dir_)
