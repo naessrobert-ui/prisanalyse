@@ -1,0 +1,275 @@
+<style>
+#bedriftskart .cs-controls{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));align-items:end;gap:13px;margin-top:20px}
+#bedriftskart label{display:block;font-size:13px;color:var(--muted)}
+#bedriftskart select,#bedriftskart input{display:block;width:100%;min-width:0;margin-top:5px;padding:10px;background:var(--panel2);border:1px solid var(--line);border-radius:9px;color:var(--text)}
+#bedriftskart .cs-actions{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:15px}
+#bedriftskart .cs-totals{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px;margin:14px 0}
+#bedriftskart .cs-kpi{background:var(--panel);border:1px solid var(--line);padding:14px;border-radius:12px;min-width:0}
+#bedriftskart .cs-kpi small{color:var(--muted);font-size:12px;display:block}
+#bedriftskart .cs-kpi b{display:block;margin:6px 0;font-size:clamp(18px,2vw,25px);color:var(--text);overflow-wrap:anywhere}
+#bedriftskart .cs-mapgrid{display:grid;grid-template-columns:minmax(0,1.8fr) minmax(250px,1fr);gap:14px;margin:18px 0}
+#bedriftskart .cs-map{background:#101c29;border:1px solid var(--line);border-radius:12px;padding:12px;min-height:320px;display:flex;align-items:center;justify-content:center}
+#bedriftskart .cs-map svg{display:block;width:100%;height:auto;max-height:630px}
+#bedriftskart .cs-map svg path{stroke:#0c1724;stroke-width:.65;cursor:pointer;vector-effect:non-scaling-stroke}
+#bedriftskart .cs-map svg path:hover,#bedriftskart .cs-map svg path:focus,#bedriftskart .cs-map svg path[aria-pressed="true"]{stroke:#fff;stroke-width:2;outline:0}
+#bedriftskart .cs-detail{padding:18px}
+#bedriftskart .cs-detail h3{margin:0 0 12px}
+#bedriftskart .cs-detail dl{display:grid;grid-template-columns:1fr auto;gap:10px;margin:12px 0}
+#bedriftskart .cs-detail dt{color:var(--muted);font-size:13px}
+#bedriftskart .cs-detail dd{margin:0;font-size:14px;font-weight:700;text-align:right}
+#bedriftskart .cs-legend{display:flex;gap:12px;flex-wrap:wrap;align-items:center;font-size:12px;color:var(--muted);margin-top:16px}
+#bedriftskart .cs-legend span{display:flex;gap:6px;align-items:center}
+#bedriftskart .cs-legend i{display:block;width:18px;height:12px;border:1px solid var(--line);border-radius:2px}
+#bedriftskart .cs-table{max-height:660px;overflow:auto;border:1px solid var(--line);border-radius:10px}
+#bedriftskart table{width:100%;border-collapse:collapse}
+#bedriftskart th,#bedriftskart td{padding:11px 12px;border-bottom:1px solid var(--line);white-space:nowrap;text-align:right;font-variant-numeric:tabular-nums}
+#bedriftskart th:first-child,#bedriftskart td:first-child{text-align:left}
+#bedriftskart th{position:sticky;top:0;z-index:1;background:var(--panel2);color:var(--muted);font-size:12px}
+#bedriftskart th button{color:inherit;background:none;border:0;padding:0;cursor:pointer;font-weight:700;white-space:nowrap}
+#bedriftskart th button[aria-pressed="true"]{color:var(--teal)}
+#bedriftskart tr.cs-selected{background:rgba(45,212,191,.12)}
+#bedriftskart .cs-name{font-weight:650;color:var(--text)}
+#bedriftskart .cs-sub{font-size:11px;color:var(--muted);display:block;margin-top:3px}
+#bedriftskart .cs-notice{border-left:3px solid var(--teal);padding:7px 12px;margin-top:15px;color:var(--muted);font-size:13px;background:var(--panel)}
+#bedriftskart .cs-toolbar{display:flex;gap:12px;flex-wrap:wrap;justify-content:space-between;align-items:center;margin:20px 0 10px}
+#bedriftskart .cs-toolbar h2{margin:0}
+@media(max-width:1050px){#bedriftskart .cs-controls{grid-template-columns:repeat(2,minmax(0,1fr))}#bedriftskart .cs-totals{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-width:760px){#bedriftskart .cs-mapgrid{grid-template-columns:1fr}#bedriftskart .cs-totals{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:490px){#bedriftskart .cs-controls{grid-template-columns:1fr}#bedriftskart .cs-totals{grid-template-columns:1fr 1fr}#bedriftskart .cs-kpi{padding:10px}#bedriftskart .cs-map{padding:3px}}
+</style>
+<section id="bedriftskart" class="section" aria-busy="false">
+  <div class="crumb"><a href="#hjem">Oversikt</a>/<a href="#statistikk">Statistikk og kart</a>/Bedriftene</div>
+  <h1>Bedriftene</h1>
+  <p class="page-intro">Hvor hører selskapene hjemme? Sammenlign registrert selskapsgeografi, regnskap og brutto selskapsverdier på tvers av kommuner og fylker.</p>
+  <form id="csForm" class="card">
+    <div class="cs-controls">
+      <label>Fylke<select name="county" id="csCounty"><option value="">Hele Norge / alle</option></select></label>
+      <label>Kommune<select name="town" id="csTown"><option value="">Alle kommuner</option></select></label>
+      <label>Bransje<select name="sector" id="csSector"><option value="">Alle næringer</option></select></label>
+      <label>Mer presis næringskode (valgfri)<input name="industry" id="csIndustry" maxlength="8" placeholder="F.eks. 03, 47.11 eller 68"></label>
+    </div>
+    <div class="cs-actions">
+      <button class="primary" type="submit">Vis statistikk</button>
+      <button class="ghost" type="button" id="csReset">Nullstill</button>
+      <span class="small subtle">Verdigrunnlag 2025 · Selskaper i eksisterende modellutvalg</span><a class="link small" href="#eierstatistikk">Se eiernes geografi →</a>
+    </div>
+  </form>
+  <div id="csStatus" class="result-info" aria-live="polite"></div>
+  <div id="csData" hidden>
+    <h2 id="csScope">Hele utvalget</h2>
+    <div id="csTotals" class="cs-totals"></div>
+    <div class="cs-toolbar">
+      <h2>Kommunekart</h2>
+      <label>Farge etter
+        <select id="csMetric">
+          <option value="companies">Antall selskaper</option>
+          <option value="sales">Omsetning</option>
+          <option value="ebit">Driftsresultat</option>
+          <option value="margin">Vektet driftsmargin</option>
+          <option value="value">Brutto selskapsverdi</option>
+        </select>
+      </label>
+    </div>
+    <div class="cs-legend">
+      <span><i style="background:#293b4d"></i>Mangler</span>
+      <span><i style="background:#456278"></i>Null</span>
+      <span><i style="background:#245c69"></i>Lav</span>
+      <span><i style="background:#51dfbf"></i>Høy</span>
+      <span><i style="background:#bc724c"></i>Negativ</span>
+      <span id="csScale">Fargeintensitet etter beløpets størrelse.</span>
+    </div>
+    <div class="cs-mapgrid">
+      <div id="csMap" class="cs-map">Henter kommunegrenser …</div>
+      <aside id="csDetail" class="card cs-detail" aria-live="polite"></aside>
+    </div>
+    <div id="csMapNote" class="small subtle"></div>
+    <div class="cs-toolbar">
+      <h2>Regiontabell</h2>
+      <label>Grupper etter <select id="csLevel"><option value="town">Kommuner</option><option value="county">Fylker</option></select></label>
+    </div>
+    <p class="small subtle" id="csTableNote"></p>
+    <div id="csTable" class="cs-table"></div>
+    <p class="cs-notice"><strong>Om tallene:</strong> Registrert kommune er ikke nødvendigvis stedet der varer og tjenester produseres. Tallene er bruttosummer av juridiske enheter i verdigrunnlaget for 2025, ikke regionalt BNP eller konsernkonsoliderte summer. Konserninterne omsetninger og modellverdier gjennom eierkjeder kan overlappe; brutto selskapsverdi er derfor ikke summen av private eieres formue. Driftsmarginen er samlet driftsresultat delt på samlet omsetning for selskapene som har begge tall og positiv omsetning. Manglende tall inngår ikke som null. Kartet bruker eksisterende kommunegrenser; ukjente og eldre kommunenummer kan mangle kartflate.</p>
+  </div>
+</section>
+<script>
+(function(){
+"use strict";
+const $=id=>document.getElementById(id);
+const BY=$("bedriftskart"),form=$("csForm"),panel=$("csData"),status=$("csStatus");
+const METRICS={companies:"Antall selskaper",sales:"Omsetning",ebit:"Driftsresultat",margin:"Vektet driftsmargin",value:"Brutto selskapsverdi"};
+const COLUMNS=["companies","sales","ebit","margin","value"];
+const LABELS={...METRICS,name:"Region"};
+const nf=new Intl.NumberFormat("nb-NO",{maximumFractionDigits:0});
+const df=new Intl.NumberFormat("nb-NO",{maximumFractionDigits:1});
+const collator=new Intl.Collator("nb-NO",{numeric:true});
+const num=x=>x!==null&&x!==undefined&&x!==""&&Number.isFinite(Number(x))?Number(x):null;
+const kr=x=>num(x)===null?"–":nf.format(Number(x));
+const pct=x=>num(x)===null?"–":df.format(Number(x))+" %";
+const compact=x=>{const v=num(x);if(v===null)return "–";const a=Math.abs(v);return a>=1e12?df.format(v/1e12)+" bill.":a>=1e9?df.format(v/1e9)+" mrd.":a>=1e6?df.format(v/1e6)+" mill.":kr(v)};
+const display=(x,k)=>k==="companies"?kr(x):k==="margin"?pct(x):compact(x);
+const detailValue=(x,k)=>k==="companies"?kr(x):k==="margin"?pct(x):num(x)===null?"–":kr(x)+" kr";
+const esc=x=>String(x??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const empty=()=>({companies:0,metadata_n:0,sales_n:0,ebit_n:0,value_n:0,model_n:0,margin_n:0,sales:null,ebit:null,value:null,margin:null});
+let state={},data=null,geo=null,cache=null,generation=0;
+function parsed(params){
+    const p=params instanceof URLSearchParams?params:new URLSearchParams(params||{});
+    const sort=p.get("sort"),metric=p.get("metric"),county=p.get("county"),town=p.get("town");
+    return {industry:(p.get("industry")||"").slice(0,8),
+      county:/^\d{2}$/.test(county||"")||county==="unknown"?county:"",
+      town:/^\d{4}$/.test(town||"")?town:"",
+      metric:Object.hasOwn(METRICS,metric)?metric:"sales",
+      sort:Object.hasOwn(LABELS,sort)?sort:"sales",dir:p.get("dir")==="asc"?"asc":"desc",
+      level:p.get("level")==="county"?"county":"town"};
+}
+function go(next){
+    const p=new URLSearchParams();
+    for(const [k,v] of Object.entries({...state,...next}))if(v)p.set(k,v);
+    location.hash="#bedriftskart?"+p.toString();
+}
+function options(select,values,chosen,first){
+    select.replaceChildren(new Option(first,""),...values.map(([k,v])=>new Option(v,k)));
+    select.value=values.some(([k])=>k===chosen)?chosen:"";
+}
+function sortedNames(arr){return [...arr].sort((a,b)=>collator.compare(a.name,b.name)||String(a.code).localeCompare(String(b.code)))}
+function countyRows(){
+    return state.county?data.rows.filter(r=>r.county===state.county):data.rows;
+}
+function setTown(chosen){
+    const county=$("csCounty").value,rows=county?data.rows.filter(r=>r.county===county):data.rows;
+    options($("csTown"),sortedNames(rows).filter(r=>r.code).map(r=>[r.code,r.name+" ("+r.code+")"]),chosen,"Alle kommuner");
+}
+function populate(){
+    const towns=data.rows,county=data.counties;
+    if(state.town){const t=towns.find(r=>r.code===state.town);if(!t){state.town=""}else if(state.county&&state.county!==t.county)state.county=t.county}
+    if(state.county&&!Object.hasOwn(county,state.county))state.county="";
+    options($("csCounty"),Object.entries(county).sort((a,b)=>collator.compare(a[1],b[1])),state.county,"Hele Norge / alle");
+    setTown(state.town);
+    const isSector=/^[A-U]$/i.test(state.industry);
+    options($("csSector"),Object.entries(data.industries),isSector?state.industry.toUpperCase():"","Alle næringer");
+    $("csIndustry").value=isSector?"":state.industry;
+    $("csMetric").value=state.metric;$("csLevel").value=state.level;
+}
+function selection(){
+    if(state.town){return data.rows.find(r=>r.code===state.town)||empty()}
+    if(state.county)return data.county_rows.find(r=>r.code===state.county)||empty();
+    return data.national;
+}
+function scopeName(){
+    if(state.town)return data.rows.find(r=>r.code===state.town)?.name||state.town;
+    return state.county?data.counties[state.county]||state.county:"Hele utvalget";
+}
+function coverage(r,key){
+    if(key==="companies")return kr(r.metadata_n)+" med registerkobling";
+    const n=r[key+"_n"];
+    return kr(n)+" av "+kr(r.companies)+" med grunnlag";
+}
+function renderTotals(){
+    const r=selection(),name=scopeName();
+    $("csScope").textContent=name+" · "+data.industry_name;
+    $("csTotals").innerHTML=COLUMNS.map(k=>'<div class="cs-kpi"><small>'+esc(METRICS[k])+'</small><b title="'+esc(detailValue(r[k],k))+'">'+esc(display(r[k],k))+(["sales","ebit","value"].includes(k)&&num(r[k])!==null?' kr':'')+'</b><small>'+esc(coverage(r,k))+'</small></div>').join("");
+    $("csDetail").innerHTML='<h3>'+esc(name)+'</h3><p class="small subtle">'+esc(state.town?"Valgt kommune. Trykk på en annen kommune for å sammenligne.":state.county?"Valgt fylke. Velg en kommune i kartet for å se nøkkeltall.":"Velg en kommune i kartet for å se områdets nøkkeltall.")+'</p><dl>'+COLUMNS.map(k=>'<dt>'+esc(METRICS[k])+'</dt><dd>'+esc(detailValue(r[k],k))+'</dd>').join("")+'<dt>Med modellberegnet verdi</dt><dd>'+esc(kr(r.model_n))+'</dd><dt>Med marginberegning</dt><dd>'+esc(kr(r.margin_n))+'</dd></dl>'+(state.town?'<button class="ghost" type="button" id="csClearTown">Vis hele '+esc(state.county?"fylket":"utvalget")+'</button>':'')+'<p class="small subtle">Bruttoverdier kan overlappe mellom holdinger og datterselskaper.</p>';
+    if(state.town)$("csClearTown").onclick=()=>go({town:""});
+}
+function renderTable(){
+    const rows=state.level==="county"?data.county_rows:countyRows();
+    const compare=(a,b)=>{
+        const k=state.sort,sign=state.dir==="asc"?1:-1;
+        if(k==="name")return sign*collator.compare(a.name,b.name);
+        const x=num(a[k]),y=num(b[k]);if(x===null)return y===null?collator.compare(a.name,b.name):1;if(y===null)return -1;
+        return (x-y)*sign||collator.compare(a.name,b.name);
+    };
+    const filtered=(state.level==="county"&&state.county)?rows.filter(r=>r.code===state.county):rows;
+    const ordered=[...filtered].sort(compare);
+    $("csTableNote").textContent=kr(ordered.length)+" "+(state.level==="county"?"fylkesgrupper":"kommuner / kommunegrupper")+" · "+(state.town?"Valgt kommune er markert. ":"")+"Trykk på en kolonne for å sortere hele tabellen.";
+    const heading=k=>'<th scope="col"><button type="button" data-cs-sort="'+k+'" aria-pressed="'+(state.sort===k)+'">'+esc(LABELS[k])+(state.sort===k?(state.dir==="asc"?" ↑":" ↓"):" ↕")+'</button></th>';
+    const body=ordered.map(r=>'<tr'+(state.town===r.code&&state.town?' class="cs-selected"':'')+'><td>'+(r.code?'<button type="button" class="link cs-region" data-k="'+esc(r.code)+'">'+esc(r.name)+'</button>':'<span class="cs-name">'+esc(r.name)+'</span>')+'<span class="cs-sub">'+esc(r.code||"Uten geografisk kode")+'</span></td>'+COLUMNS.map(k=>'<td title="'+esc(detailValue(r[k],k))+'">'+esc(display(r[k],k))+(k!=="companies"?'<span class="cs-sub">'+esc(kr(r[k+"_n"]))+'/'+esc(kr(r.companies))+'</span>':'')+'</td>').join("")+'</tr>').join("");
+    $("csTable").innerHTML='<table><thead><tr>'+["name",...COLUMNS].map(heading).join("")+'</tr></thead><tbody>'+(body||'<tr><td colspan="6">Ingen treff i valgt utvalg.</td></tr>')+'</tbody></table>';
+    $("csTable").querySelectorAll("[data-cs-sort]").forEach(b=>b.onclick=()=>go({sort:b.dataset.csSort,dir:state.sort===b.dataset.csSort&&state.dir==="desc"?"asc":"desc"}));
+    $("csTable").querySelectorAll(".cs-region").forEach(b=>b.onclick=()=>state.level==="county"?go({county:b.dataset.k,town:"",level:"town"}):go({town:state.town===b.dataset.k?"":b.dataset.k}));
+}
+function polygons(f){
+    const t=f.geometry?.type,c=f.geometry?.coordinates;
+    return t==="Polygon"&&Array.isArray(c)?[c]:t==="MultiPolygon"&&Array.isArray(c)?c:[];
+}
+function color(v,max,linear){
+    if(v===null)return "#293b4d";
+    if(v===0)return "#456278";
+    let t=max>0?(linear?Math.abs(v)/max:Math.log1p(Math.abs(v))/Math.log1p(max)):1;
+    t=Math.min(1,Math.max(0.12,t));
+    const a=[36,64,78],b=v<0?[204,116,66]:[81,223,191];
+    return "rgb("+a.map((x,i)=>Math.round(x+(b[i]-x)*t)).join(",")+")";
+}
+function renderMap(){
+    const canvas=$("csMap"),mapNote=$("csMapNote");
+    if(!geo){canvas.textContent="Henter kommunegrenser …";return;}
+    const by=new Map(countyRows().map(r=>[r.code,r]));
+    const selected=state.county==="unknown"?"!":state.county;
+    const valid=geo.filter(f=>/^\d{4}$/.test(String(f.properties?.kommunenummer??""))&&(!selected||String(f.properties.kommunenummer).startsWith(selected)));
+    const mapCodes=new Set(valid.map(f=>String(f.properties.kommunenummer)));
+    const unplotted=countyRows().filter(r=>!mapCodes.has(r.code)).reduce((n,r)=>n+r.companies,0);
+    mapNote.textContent=unplotted?kr(unplotted)+" selskaper har kommune som ikke kan tegnes i valgt kartgrunnlag. De inngår fortsatt i regiontabellen og totalsummene.":"Alle selskaper i valgt geografisk kartutvalg har kartflate.";
+    if(!valid.length){canvas.textContent="Ingen kartflater for dette området. Tallene kan leses i tabellen.";return;}
+    const projected=(x,y)=>[x*Math.cos(64*Math.PI/180),-y];
+    let x0=Infinity,y0=Infinity,x1=-Infinity,y1=-Infinity;
+    for(const f of valid)for(const poly of polygons(f))for(const ring of poly)for(const xy of ring){
+        if(!Number.isFinite(+xy[0])||!Number.isFinite(+xy[1]))continue;
+        const [x,y]=projected(+xy[0],+xy[1]);x0=Math.min(x0,x);y0=Math.min(y0,y);x1=Math.max(x1,x);y1=Math.max(y1,y);
+    }
+    if(!Number.isFinite(x0)||x1<=x0||y1<=y0){canvas.textContent="Kartgrunnlaget kunne ikke tegnes.";return;}
+    const W=870,H=625,pad=15,scale=Math.min((W-pad*2)/(x1-x0),(H-pad*2)/(y1-y0));
+    const px=(x,y)=>{const z=projected(x,y);return [(z[0]-(x1+x0)/2)*scale+W/2,(z[1]-(y1+y0)/2)*scale+H/2]};
+    const ns="http://www.w3.org/2000/svg",svg=document.createElementNS(ns,"svg");
+    svg.setAttribute("viewBox","0 0 "+W+" "+H);svg.setAttribute("role","group");svg.setAttribute("aria-label","Aggregert kart over registrert selskapsgeografi");
+    const measure=state.metric,max=Math.max(0,...valid.map(f=>Math.abs(num(by.get(String(f.properties.kommunenummer))?.[measure])??0)));
+    $("csScale").textContent=(measure==="margin"?"Lineær fargeskala":"Logaritmisk fargeskala")+(max?" · største utslag: "+display(max,measure):"");
+    for(const f of valid){
+        const k=String(f.properties.kommunenummer),r=by.get(k),name=r?.name||f.properties.kommunenavn||k,v=num(r?.[measure]);let d="";
+        for(const poly of polygons(f))for(const ring of poly){let first=true;for(const xy of ring){if(!Number.isFinite(+xy[0])||!Number.isFinite(+xy[1]))continue;const [x,y]=px(+xy[0],+xy[1]);d+=(first?"M":"L")+x.toFixed(1)+","+y.toFixed(1);first=false}if(!first)d+="Z"}
+        if(!d)continue;
+        const path=document.createElementNS(ns,"path");
+        path.setAttribute("d",d);path.setAttribute("fill",color(v,max,measure==="margin"));path.setAttribute("fill-rule","evenodd");
+        path.setAttribute("role","button");path.setAttribute("tabindex","0");path.setAttribute("aria-pressed",String(state.town===k));
+        const label=name+": "+METRICS[measure]+" "+detailValue(v,measure)+(r?" · "+kr(r.companies)+" selskaper":" · ingen treff");
+        const title=document.createElementNS(ns,"title");title.textContent=label;path.setAttribute("aria-label",label);path.append(title);
+        const select=()=>{if(r)go({town:state.town===k?"":k});else status.textContent=name+": ingen selskaper i valgt utvalg."};
+        path.addEventListener("click",select);path.addEventListener("keydown",e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();select()}});
+        svg.append(path);
+    }
+    canvas.replaceChildren(svg);
+}
+async function show(params,signal){
+    const g=++generation;state=parsed(params);BY.setAttribute("aria-busy","true");status.textContent="Henter aggregerte selskapsdata …";panel.hidden=true;
+    try{
+        const key=state.industry.trim().toUpperCase();
+        if(!cache||cache.key!==key||Date.now()-cache.time>90000){
+            const query=new URLSearchParams();if(key)query.set("industry",key);
+            const r=await fetch("/skatt/api/portal/bedriftsstatistikk?"+query,{credentials:"same-origin",signal});
+            const j=await r.json().catch(()=>null);if(!r.ok||!j)throw Error(j?.error||"Kunne ikke hente selskapsstatistikken.");
+            if(g!==generation||signal?.aborted)return;cache={key,time:Date.now(),value:j};
+        }
+        data=cache.value;
+        if(g!==generation||signal?.aborted)return;
+        populate();renderTotals();renderTable();panel.hidden=false;status.textContent=kr(data.national.companies)+" selskaper i valgt næringsutvalg (2025).";
+        if(!geo){
+            $("csMap").textContent="Henter kommunegrenser …";
+            try{
+                const r=await fetch("/static/geo/Kommuner-S.geojson",{credentials:"same-origin",signal});
+                if(!r.ok)throw Error("Kommunegrenser kunne ikke hentes.");
+                const j=await r.json();if(!Array.isArray(j.features))throw Error("Ukjent kartformat.");
+                if(g!==generation||signal?.aborted)return;geo=j.features;
+            }catch(e){if(g===generation&&!signal?.aborted)$("csMap").textContent=(e.message||"Kartet er utilgjengelig.")+" Bruk regiontabellen."}
+        }
+        if(g===generation&&!signal?.aborted&&geo)renderMap();
+    }catch(e){if(g===generation&&!signal?.aborted){panel.hidden=true;status.textContent=e.message||"Kunne ikke hente selskapsstatistikk."}}
+    finally{if(g===generation)BY.setAttribute("aria-busy","false")}
+}
+form.onsubmit=e=>{e.preventDefault();go({industry:$("csIndustry").value.trim()||$("csSector").value,county:$("csCounty").value,town:$("csTown").value})};
+$("csCounty").onchange=()=>{if(data)setTown("")};
+$("csSector").onchange=()=>{$("csIndustry").value=""};
+$("csMetric").onchange=()=>go({metric:$("csMetric").value});
+$("csLevel").onchange=()=>go({level:$("csLevel").value});
+$("csReset").onclick=()=>{state={};location.hash="#bedriftskart";};
+window.portalCompanyStats={show};
+})();
+</script>
