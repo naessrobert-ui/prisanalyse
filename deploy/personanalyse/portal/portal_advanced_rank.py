@@ -253,147 +253,7 @@ def wage_candidates(c, source, cond, params, aliases):
         FROM {source} WHERE ({cond}) AND wage IS NULL AND NOT adv_family
     )
     SELECT p.* FROM candidates p JOIN evidence e ON p.n=e.n
-      AND CASE WHEN p.ident::text ~ '^(18|19|20)[0-9]{{2}}c, source, key, cond, params):
-    """One grouped query for ranking totals and the matched wealth-comparison subset.
-
-    Ordinary rankings retain their original sum/count over the full WHERE result.
-    Gap percentage still uses positive individual taxable baselines for ranking.
-    Every comparison aggregate uses the same subset of those filtered rows.
-    """
-    comparison = "gap_pct" if key == "gap_pct" else "gap_kr"
-    ranking_sum = "0::numeric" if key in GAPS else f"sum({key})"
-    by_post = {p: k for k, (_, posts) in areas().items() for p in posts}
-    c.execute("SET LOCAL work_mem='32MB'")
-    c.execute("SET LOCAL enable_sort=off")
-    rows = c.execute(
-        f"""SELECT coalesce(country,'') land,
-           CASE WHEN kommunenr IS NOT NULL THEN 'k'||kommunenr
-                WHEN country='NO' THEN left(place,4) END post,
-           count(*) FILTER(WHERE posts=0) uten, count(*) antall,
-           {ranking_sum} rangsum,
-           count({comparison}) sammenlignbare,
-           sum(gap_kr) FILTER(WHERE {comparison} IS NOT NULL) avvik,
-           sum(wealth) FILTER(WHERE {comparison} IS NOT NULL) grunnlag
-           FROM {source} WHERE {cond} GROUP BY 1,2""",
-        params,
-    ).fetchall()
-
-    def empty():
-        return dict(antall=0, sammenlignbare=0, avvik=Decimal(0), grunnlag=Decimal(0), rangsum=Decimal(0))
-
-    def add(dst, row):
-        dst["antall"] += row["antall"]
-        dst["sammenlignbare"] += row["sammenlignbare"]
-        dst["avvik"] += Decimal(row["avvik"] or 0)
-        dst["grunnlag"] += Decimal(row["grunnlag"] or 0)
-        dst["rangsum"] += Decimal(row["rangsum"] or 0)
-
-    def finish(x):
-        n = x["sammenlignbare"]
-        absolute = x["avvik"] if n else None
-        base = x["grunnlag"] if n else None
-        # All five totals refer to exactly the rows included in this gap measure.
-        # For gap_pct the individual denominators are already positive; for
-        # gap_kr signed tax wealth is allowed, so ratios of sums are only shown
-        # when their aggregate denominator is positive.
-        real = base + absolute if n else None
-        ratio = 100 * absolute / base if n and base > 0 else None
-        share = 100 * base / real if n and real > 0 else None
-        return dict(
-            antall=x["antall"], sammenlignbare=n, avvik=absolute, grunnlag=base,
-            skattbar_formue=base, reell_formue=real, avvik_pct=ratio, skattbar_andel_pct=share,
-            belop=ratio if key == "gap_pct" else absolute if key == "gap_kr" else x["rangsum"],
-        )
-
-    steder, land, post = {}, {}, {}
-    samlet = empty()
-    uten = 0
-    for r in rows:
-        uten += r["uten"]
-        fast = r["post"][1:] if r["post"] and r["post"][:1] == "k" and r["post"][1:] in areas() else None
-        k = (fast or by_post.get(r["post"]) or "ukjent") if r["land"] == "NO" else "utland" if r["land"] else "ukjent"
-        add(samlet, r)
-        add(steder.setdefault(k, empty()), r)
-        add(land.setdefault(r["land"], empty()), r)
-        if k[:1].isdigit() and not fast:
-            add(post.setdefault(r["post"], empty()), r)
-    n = samlet["antall"]
-    flere = 0
-    if n <= 50000:
-        flere = n - c.execute(
-            f"SELECT count(*) k FROM (SELECT DISTINCT n,ident FROM {source} WHERE {cond}) x",
-            params,
-        ).fetchone()["k"]
-    return dict(
-        **finish(samlet), uten=uten, flere=flere, metric=key,
-        aggregation="weighted_pct" if key == "gap_pct" else "sum_kr",
-        land={k: finish(v) for k, v in land.items()},
-        steder={k: finish(v) for k, v in steder.items()},
-        post={k: v["antall"] for k, v in post.items()},
-        postbelop={k: finish(v)["belop"] for k, v in post.items()},
-    )
-
-
-def register(bp):
-    @bp.post("/api/portal/avansert")
-    def portal_advanced_rank():
-        args = request.get_json(silent=True)
-        level, key, direction, term, page, minimum, bounds, aksjer, land, codes = parse_args(args)
-        url = next(
-            os.environ[k] for k in ("SKATT_DATABASE_URL", "REGNSKAP_DATABASE_URL", "DATABASE_URL_REGNSKAP")
-            if os.environ.get(k)
-        )
-        with psycopg.connect(url, connect_timeout=5, row_factory=dict_row) as c:
-            c.read_only = True
-            c.isolation_level = psycopg.IsolationLevel.REPEATABLE_READ
-            c.execute("SET LOCAL statement_timeout='12s'")
-            source, stats, naa, fam = rank_source(c, level, args.get("kurs") == "naa", args.get("familie") is True)
-            sqlkey = "val_naa" if naa and key == "val" else key
-            calculated, source_params = None, []
-            ranked = key in WAGE_RANKS
-            if ranked:
-                # Candidate filter deliberately omits the not-yet-computed rank value.
-                base_cond, base_params = predicate(args, stats, fam, key, term, level, minimum, bounds, aksjer, land, codes, rank_value=False)
-                calculated = cached_missing_wages(c, source, base_cond, base_params, stats, args, level)
-                source, source_params = wage_source(source, calculated)
-                sqlkey = "adv_wage" if key == "wage" else "adv_wageplus"
-            cond, params = predicate(args, stats, fam, sqlkey, term, level, minimum, bounds, aksjer, land, codes)
-            params = [*source_params, *params]
-            if args.get("oversikt") is True:
-                summary = gap_summary(c, source, sqlkey, cond, params)
-                return private(summary)
-            rows = c.execute(
-                f"""SELECT * FROM {source} WHERE {cond}
-                    ORDER BY {sqlkey} {direction.upper()} NULLS LAST,id LIMIT 51 OFFSET %s""",
-                (*params, page * 50),
-            ).fetchall()
-            enrich_page(c,rows[:50],level,ranked,calculated)
-            if stats["uten"] and rows:
-                merker = {
-                    r["id"]: r["merke"] for r in c.execute(
-                        "SELECT id,merke FROM eierskap.merke_2025 WHERE id=ANY(%s)",
-                        ([r["id"] for r in rows],),
-                    )
-                }
-                for r in rows:
-                    r["merke"] = merker.get(r["id"])
-            if naa:
-                for r in rows:
-                    for k in ("val", "company_val", "n_val"):
-                        if r.get(k + "_naa") is not None:
-                            r[k] = r[k + "_naa"]
-            stats["kursdato"] = kursdato() if stats["naa"] else None
-            geo = None
-            if args.get("areas") is True:
-                geo = dict(
-                    counties=COUNTIES, towns={k: v[0] for k, v in areas().items()},
-                    poster={k: v[1] for k, v in areas().items()},
-                )
-            return private(dict(
-                areas=geo, stats=stats, version=str(stats["updated"]),
-                rows=rows[:50], more=len(rows) > 50, sort=key, direction=direction,
-            ))
- THEN p.ident::text ELSE '' END=e.b
+      AND CASE WHEN p.ident::text ~ '^(18|19|20)[0-9]{{2}}$' THEN p.ident::text ELSE '' END=e.b
     LIMIT {MAX_WAGE_CANDIDATES+1}"""
     rows = c.execute(sql, (names, births, *params)).fetchall()
     if len(rows) > MAX_WAGE_CANDIDATES:
@@ -608,7 +468,16 @@ def register(bp):
             c.execute("SET LOCAL statement_timeout='12s'")
             source, stats, naa, fam = rank_source(c, level, args.get("kurs") == "naa", args.get("familie") is True)
             sqlkey = "val_naa" if naa and key == "val" else key
+            calculated, source_params = None, []
+            ranked = key in WAGE_RANKS
+            if ranked:
+                # Candidate filter deliberately omits the not-yet-computed rank value.
+                base_cond, base_params = predicate(args, stats, fam, key, term, level, minimum, bounds, aksjer, land, codes, rank_value=False)
+                calculated = cached_missing_wages(c, source, base_cond, base_params, stats, args, level)
+                source, source_params = wage_source(source, calculated)
+                sqlkey = "adv_wage" if key == "wage" else "adv_wageplus"
             cond, params = predicate(args, stats, fam, sqlkey, term, level, minimum, bounds, aksjer, land, codes)
+            params = [*source_params, *params]
             if args.get("oversikt") is True:
                 summary = gap_summary(c, source, sqlkey, cond, params)
                 return private(summary)
@@ -617,6 +486,7 @@ def register(bp):
                     ORDER BY {sqlkey} {direction.upper()} NULLS LAST,id LIMIT 51 OFFSET %s""",
                 (*params, page * 50),
             ).fetchall()
+            enrich_page(c,rows[:50],level,ranked,calculated)
             if stats["uten"] and rows:
                 merker = {
                     r["id"]: r["merke"] for r in c.execute(
