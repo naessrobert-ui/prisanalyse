@@ -21,7 +21,7 @@ ROOT=Path(__file__).resolve().parent
 YEAR=2025
 ORG=re.compile(r"^[0-9]{9}$")
 LIMIT=40
-OWNER_FIELDS="id,n,ident,posts,n_val,val,taxmatch,income,wealth,gain,wage"
+OWNER_FIELDS="id,n,ident,posts,n_val,n_gain,val,taxmatch,usikker,income,wealth,gain,wage"
 RANK_FIELDS="org,val,val_naa,modell,bors,sales,ebit,profit,equity,avg3,divs,enhetsjustert"
 REGISTRY_SOURCE="https://data.stortinget.no/dokumentasjon-og-hjelp/representanter/"
 
@@ -267,6 +267,23 @@ def real_wealth(owners,people,tax_wealth):
         return tax_wealth,"Kun skattbar formue; ingen sikker aksjeverdi."
     return None,"Mangler tilstrekkelig grunnlag for formuesanslag."
 
+def wealth_gap(owners,people,tax_wealth,real,ambiguous=False):
+    """Compare only when the model has the same tax baseline and an actual gain.
+    Percent is points relative to positive tax wealth, not a ratio. Missing
+    share valuation must not look like a confirmed zero discrepancy.
+    """
+    r=owners[0] if len(owners)==1 else (people[0] if not owners and len(people)==1 else None)
+    if ambiguous or r is None or len(owners)!=1 or tax_wealth is None or real is None or not r.get("posts") or r.get("n_val")!=r.get("posts") or r.get("n_gain")!=r.get("posts"):
+        return None,None,"Mangler sammenlignbart skatte- og verdigrunnlag."
+    if r.get("usikker") or str(r.get("taxmatch") or "").lower() in ("","false","f","0") or number(r.get("val")) is None or money(r.get("wealth"))!=tax_wealth or number(r.get("gain")) is None:
+        return None,None,"Skattekobling, skattegrunnlag eller beregnet merverdi mangler, er usikkert eller avviker."
+    gap=real-tax_wealth
+    pct=round(100*gap/tax_wealth,6) if tax_wealth>0 else None
+    note="Reell formue (est.) minus skattbar formue. Prosent av positiv skattbar formue."
+    if r.get("posts") and r.get("n_val")!=r.get("posts"):note+=" Ufullstendig verdidekning."
+    if pct is None:note+=" Prosent er ikke definert ved null eller negativ skattbar formue."
+    return gap,pct,note
+
 def valuation_note(r):
     if not r or r.get("val") is None:return "Mangler verdigrunnlag"
     if r.get("bors"):return "Børsverdi ved årsskiftet"
@@ -361,8 +378,9 @@ def person(c,kind,id_,b):
     if len({(r["income"],r["wealth"],r["tax"]) for r in history if r["year"]==2025})>1:metric_source += " · se eventuelle kildeavvik i tabellen"
     alternatives=[dict(name=display(r["n"]),birth=b,id=str(r["id"]),kind="owner",source="Aksjonærregisteret",match_note="Åpne bare denne eierkandidaten.") for r in candidates] if len(candidates)>1 and not separate_selected else []
     real,rnote=real_wealth([o] if separate_selected and o else candidates,people,wealth)
+    gap,gap_pct,gap_note=wealth_gap([o] if separate_selected and o else candidates,people,wealth,real,ambiguous=separate_selected or len(trows)>1)
     return dict(name=name,birth=b,source=" · ".join(dict.fromkeys(sources)),match_note=note,metric_source=metric_source,real_wealth_note=rnote,wage_note=wage_note,wage_method=wage_method,
-        metrics=dict(wage=wage,income=income,wealth=wealth,tax=tax,share_value=money(o["val"]) if o else None,real_wealth=real),
+        metrics=dict(wage=wage,income=income,wealth=wealth,tax=tax,share_value=money(o["val"]) if o else None,real_wealth=real,wealth_gap=gap,wealth_gap_pct=gap_pct),wealth_gap_note=gap_note,
         tax_history=history,occupations=occupations,owner_candidates=alternatives,holdings=hs,holdings_more=more,version=version,coverage=coverage(o))
 
 def storting(c):
@@ -467,11 +485,19 @@ def register(bp):
         try:page=int(request.args.get("page","0"))
         except ValueError:abort(400)
         if sort not in search_table.SORTS or dir_ not in ("asc","desc") or not 0<=page<=400:abort(400)
+        filters={}
+        for k in ("gap_min","gap_max","pct_min","pct_max"):
+            raw=request.args.get(k,"")
+            if raw:
+                v=number(raw)
+                if v is None or abs(v)>1e16:abort(400)
+                filters[k]=v
+        if any(filters.get(a,-math.inf)>filters.get(b,math.inf) for a,b in (("gap_min","gap_max"),("pct_min","pct_max"))):abort(400)
         if not words or all(re.fullmatch(r"(18|19|20)\d\d",w) for w in words):
             return dict(hits=[],total=0,page=0,page_size=search_table.PAGE_SIZE,more=False,sort=sort,direction=dir_)
         with db() as c:
             start(c)
-            return search_table.table(c,sys.modules[__name__],words,sort,dir_,page)
+            return search_table.table(c,sys.modules[__name__],words,sort,dir_,page,filters)
     
     @bp.get("/api/portal/person")
     @guard
