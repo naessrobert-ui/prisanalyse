@@ -12,6 +12,11 @@
 #avansert .adv-tabs button[aria-pressed=true]{border-color:#419f8f;background:#17483f;color:var(--teal)}
 #avansert .adv-total{display:flex;gap:8px;align-items:baseline;flex-wrap:wrap;margin:14px 0;color:var(--muted)}
 #avansert .adv-total strong{font-size:24px;color:var(--text)}
+#avansert .adv-gap-totals{flex-basis:100%;display:grid;grid-template-columns:repeat(auto-fit,minmax(155px,1fr));gap:9px;margin-top:4px}
+#avansert .adv-gap-totals div{padding:11px 12px;background:var(--panel);border:1px solid var(--line);border-radius:9px;min-width:0}
+#avansert .adv-gap-totals small{display:block;color:var(--muted);font-size:12px;margin-bottom:3px}
+#avansert .adv-gap-totals b{display:block;font-size:18px;line-height:1.25;color:var(--text);overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+#avansert .adv-gap-totals .adv-gap-value{color:var(--teal)}
 #avansert .adv-results{position:relative;min-height:40px}
 #avansert .table-wrap{max-height:min(64vh,740px)}
 #avansert .adv-person{min-width:180px;max-width:340px;white-space:normal}
@@ -180,8 +185,17 @@ function active(g,signal){return g===generation&&!signal?.aborted}
 function updateTotal(o){
     if(!o)return;
     const gap=o.metric==="gap_kr"||o.metric==="gap_pct";
-    const measure=o.metric==="gap_pct"?"vektet avvik "+pctPts(o.belop)+(o.avvik==null?"":" · samlet avvik "+compact(o.avvik)):o.metric==="gap_kr"?"samlet avvik "+compact(o.belop):"samlet "+compact(o.belop);
-    total.innerHTML='<strong>'+kr(o.antall)+'</strong><span>treff · '+esc(measure)+'</span>'+(gap?'<span>· '+kr(o.sammenlignbare)+' sammenlignbare</span>':'')+(num(o.uten)>0?'<span>· '+kr(o.uten)+' uten direkte aksjer</span>':'')+(num(o.flere)>0?'<span class="adv-warn">· '+kr(o.flere)+' mulige dobbeltkandidater med ulike adresser</span>':'');
+    total.innerHTML='<strong>'+kr(o.antall)+'</strong><span>treff'+(gap?'':' · samlet '+esc(compact(o.belop)))+'</span>'+(gap?'<span>· '+kr(o.sammenlignbare)+' med sammenlignbare verdier</span>':'')+(num(o.uten)>0?'<span>· '+kr(o.uten)+' uten direkte aksjer</span>':'')+(num(o.flere)>0?'<span class="adv-warn">· '+kr(o.flere)+' mulige dobbeltkandidater med ulike adresser</span>':'');
+    if(gap){
+        const items=[
+            ["Skattbar formue",o.skattbar_formue,false,""],
+            ["Reell formue (est.)",o.reell_formue,false,""],
+            ["Formuesavvik",o.avvik,false,"adv-gap-value"],
+            ["Avvik / skattbar formue",o.avvik_pct,true,"adv-gap-value"],
+            ["Skattbar / reell formue",o.skattbar_andel_pct,true,""]
+        ];
+        total.insertAdjacentHTML("beforeend",'<div class="adv-gap-totals" aria-label="Totalsummer for sammenlignbare treff">'+items.map(([label,value,isPct,cls])=>'<div><small>'+esc(label)+'</small><b class="'+cls+'" title="'+esc(isPct?pctPts(value):kr(value)+' kr')+'">'+esc(isPct?pctPts(value):compact(value))+'</b></div>').join("")+'</div><span class="small subtle">Alle fem tall gjelder de samme '+kr(o.sammenlignbare)+' sammenlignbare treffene. Prosent er forholdet mellom summer, og vises bare ved positiv nevner.</span>');
+    }
     countryOptions(el("land").value,o);
 }
 function updateCaps(a,params){
