@@ -11,7 +11,7 @@ body{overflow-x:hidden}.pilot-banner{background:#132b37;border-bottom:1px solid 
 #results .person-table th button:hover,#results .person-table th[aria-sort=ascending] button,#results .person-table th[aria-sort=descending] button{color:#72ddcc;background:#173448}
 #results .person-table th.num button{justify-content:flex-end}
 #results .person-table td{vertical-align:top;padding:10px 9px}
-#results .person-table td:first-child{min-width:190px}
+#results .person-table td:first-child{min-width:190px;position:sticky;left:0;background:#0d1521;z-index:1}#results .person-table th:first-child{position:sticky;left:0;z-index:3;background:#1b2b3e}
 #results .person-table td:nth-child(3){max-width:245px;white-space:normal;overflow-wrap:anywhere}
 #results .person-table tbody tr:hover td{background:#1a3044;cursor:pointer}
 #results .person-table .num{white-space:nowrap;font-variant-numeric:tabular-nums}
@@ -40,6 +40,13 @@ body{overflow-x:hidden}.pilot-banner{background:#132b37;border-bottom:1px solid 
 <section id="personer" class="section" aria-busy="false"><div class="crumb"><a href="#hjem">Oversikt</a>/Personer</div><h1 style="font-size:38px">Personer</h1><p class="page-intro">Søk på person, yrke eller NHH. Samme navn og fødselsår vises samlet. NHH-navnevarianter samles bare når inntekt og formue også stemmer.</p>
 <div class="scope" style="margin-top:17px"><a class="old-link" href="#personer" aria-current="page">Enkelt søk</a><a class="old-link" href="#avansert">Avansert søk og rangering →</a></div>
 <form class="searchbox person-search" id="personSearch"><input type="search" name="q" aria-label="Søk etter person" placeholder="Skriv navn …" autocomplete="off"><button class="primary" type="submit">Søk</button></form>
+<details id="wealthGapFilters" style="margin:0 0 18px"><summary class="small subtle">Filtrer formuesavvik</summary><div class="filter-row">
+<label>Avvik fra (kr)<input form="personSearch" name="gap_min" type="number" step="any"></label>
+<label>Avvik til (kr)<input form="personSearch" name="gap_max" type="number" step="any"></label>
+<label>Avvik fra (%)<input form="personSearch" name="pct_min" type="number" step="any"></label>
+<label>Avvik til (%)<input form="personSearch" name="pct_max" type="number" step="any"></label>
+<button type="submit" form="personSearch">Bruk filtre</button><button type="button" id="clearGapFilters">Nullstill avvik</button>
+</div><p class="small subtle">Prosent av skattbar formue, når positiv. Manglende eller ikke sammenlignbare tall utelates med filter.</p></details>
 <div class="heading-row"><h3 id="resultCount">Søkeresultater</h3><span class="tag muted-tag" id="searchTag">Kildebelagte treff</span></div><div id="results" class="result-list" aria-live="polite"></div><p class="result-info" id="moreResults"></p>
 </section>
 <section id="person" class="section" aria-busy="false"><div class="crumb"><a href="#hjem">Oversikt</a>/<a href="#personer" id="returnToSearch">Personer</a>/<span id="crumbName">Profil</span></div>
@@ -125,7 +132,7 @@ function showPage(){
  if(!["hjem","personer","avansert","person","bedrifter","bedrift","statistikk","yrker","stortinget"].includes(view))view="hjem";
  document.querySelectorAll(".section").forEach(s=>s.classList.toggle("active",s.id===view));
  document.querySelectorAll(".nav a").forEach(a=>{if(a.getAttribute("href")==="#"+(["person","avansert"].includes(view)?"personer":view==="bedrift"?"bedrifter":view))a.setAttribute("aria-current","page");else a.removeAttribute("aria-current");});
- if(view==="personer"){lastSearch=params.get("q")||"";$("personSearch").elements.namedItem("q").value=lastSearch;lastSearchHash=route("personer",params);searchPeople(lastSearch,g,signal,params);}
+ if(view==="personer"){lastSearch=params.get("q")||"";$("personSearch").elements.namedItem("q").value=lastSearch;for(const k of gapKeys)$("personSearch").elements.namedItem(k).value=params.get(k)||"";if(gapKeys.some(k=>params.has(k)))$("wealthGapFilters").open=true;lastSearchHash=route("personer",params);searchPeople(lastSearch,g,signal,params);}
  else if(view==="avansert"){lastSearchHash=route("avansert",params);window.PortalAdvanced.show(params,signal);}
  else if(view==="person"){const id=params.get("id"),kind=params.get("kind"),birth=params.get("birth")||"";
  if(lastView!=="person") lastProfileOrigin=lastView==="bedrift"||lastView==="bedrifter"?lastCompanyHash:lastView==="stortinget"?"#stortinget":lastSearchHash;
@@ -137,35 +144,40 @@ function showPage(){
 }
 function runSearch(q){const term=String(q??"").trim();lastSearch=term;setHash(route("personer",term?{q:term}:{}));}
 $("homeSearch").addEventListener("submit",e=>{e.preventDefault();runSearch(e.currentTarget.elements.namedItem("q").value);});
-$("personSearch").addEventListener("submit",e=>{e.preventDefault();runSearch(e.currentTarget.elements.namedItem("q").value);});
+const gapKeys=["gap_min","gap_max","pct_min","pct_max"];
+const currentGap=()=>Object.fromEntries(gapKeys.map(k=>[k,$("personSearch").elements.namedItem(k).value]).filter(([k,v])=>v!==""));
+$("personSearch").addEventListener("submit",e=>{e.preventDefault();const q=e.currentTarget.elements.namedItem("q").value.trim(),f=currentGap();if((f.gap_min!==undefined&&f.gap_max!==undefined&&Number(f.gap_min)>Number(f.gap_max))||(f.pct_min!==undefined&&f.pct_max!==undefined&&Number(f.pct_min)>Number(f.pct_max))){state($("results"),"error","Fra kan ikke være større enn til.");return;}setHash(route("personer",{q,...f}));});
+$("clearGapFilters").onclick=()=>{for(const k of gapKeys)$("personSearch").elements.namedItem(k).value="";$("personSearch").requestSubmit();};
 function initials(name){return String(name||"").trim().split(/\s+/).filter(Boolean).slice(0,2).map(s=>s.slice(0,1)).join("").toUpperCase()||"–";}
 function resultHTML(hit){
  const href=profileRoute(hit),name=label(hit.name),kind=kindLabel[hit.kind]||"Kandidat",birth=hit.birth==null?"": "Født "+label(hit.birth);
  const inside=`<span class="result-person"><span class="avatar" aria-hidden="true">${esc(initials(name))}</span><span class="result-text"><span class="result-title"><b style="font-size:17px">${esc(name)}</b><span class="tag muted-tag">${esc(kind)}</span></span><span class="small subtle">${esc([birth,label(hit.source)!=="–"?label(hit.source):""].filter(Boolean).join(" · "))}</span>${hit.match_note?'<span class="table-note">'+esc(label(hit.match_note))+'</span>':""}</span></span><span class="result-arrow" aria-hidden="true">${href?"→":""}</span>`;
  return href?`<a class="card person-hit" href="${esc(href)}">${inside}</a>`:`<div class="card person-hit">${inside}<span class="small subtle">Kan ikke åpnes</span></div>`;
 }
-const cols=[["name","Navn",false],["birth","Født",true],["occupation","Yrke / tilknytning",false],["wage","Lønn (est.)",true],["income","Nettoinntekt",true],["wealth","Skattbar formue",true],["tax","Skatt",true],["share_value","Aksjeverdi (modell)",true],["real_wealth","Reell formue (est.)",true]];
+const cols=[["name","Navn",false],["birth","Født",true],["occupation","Yrke / tilknytning",false],["wage","Lønn (est.)",true],["income","Nettoinntekt",true],["wealth","Skattbar formue",true],["tax","Skatt",true],["share_value","Aksjeverdi (modell)",true],["real_wealth","Reell formue (est.)",true],["wealth_gap","Avvik (kr)",true],["wealth_gap_pct","Avvik (%)",true]];
 const tableKeys=new Set(cols.map(x=>x[0]));
 const krCell=v=>numeric(v)===null?"–":fmt.format(numeric(v));
+const gapPercent=v=>numeric(v)===null?"–":new Intl.NumberFormat("nb-NO",{maximumFractionDigits:1}).format(numeric(v))+" %";
 function renderPeople(data,term){
  const hits=array(data.hits),total=numeric(data.total)??hits.length,size=numeric(data.page_size)??50,page=numeric(data.page)??0,sort=tableKeys.has(data.sort)?data.sort:"name",direction=data.direction==="desc"?"desc":"asc";
  $("resultCount").textContent=fmt.format(total)+" treff";
  if(!hits.length){state($("results"),"empty","Ingen treff i tilgjengelige kilder. Prøv en annen skrivemåte eller et yrke.");return;}
+ const gapSummary=numeric(data.gap_total)!==null?'<p class="small subtle">Samlet avvik: <b>'+krCell(data.gap_total)+' kr</b> · '+fmt.format(numeric(data.gap_count)??0)+' sammenlignbare treff'+(numeric(data.gap_pct_total)!==null?' · '+gapPercent(data.gap_pct_total)+' (vektet, positiv skattbar formue)':'')+'</p>':"";
  const header=cols.map(([key,title,isnum])=>'<th scope="col" class="'+(isnum?'num':'')+'" aria-sort="'+(sort===key?(direction==="asc"?"ascending":"descending"):"none")+'"><button type="button" data-people-sort="'+key+'">'+esc(title)+' <span aria-hidden="true">'+(sort===key?(direction==="asc"?"▲":"▼"):"↕")+'</span></button></th>').join("");
  const body=hits.map(h=>{
    const href=profileRoute(h),name=label(h.name),note=h.match_note||"",wage=krCell(h.wage)+(h.wage_method==="uncertain"?" *":""),metric=h.metric_source||"";
    return '<tr'+(href?' data-href="'+esc(href)+'"':'')+'><td>'+(href?'<a class="link" href="'+esc(href)+'">'+esc(name)+'</a>':esc(name))+'<small class="table-note" title="'+esc(note)+'">'+esc(h.owner_candidates>1?"Flere eierkandidater":h.source||"")+'</small></td>'+
    '<td class="num">'+esc(label(h.birth))+'</td><td>'+esc(label(h.occupation))+'</td>'+
-   '<td class="num" title="'+esc(h.wage_note||"Modellestimert lønn, ikke dokumentert lønnsutbetaling")+'">'+wage+'</td><td class="num" title="'+esc(metric)+'">'+krCell(h.income)+'</td><td class="num" title="'+esc(metric)+'">'+krCell(h.wealth)+'</td><td class="num" title="'+esc(metric)+'">'+krCell(h.tax)+'</td><td class="num value-model" title="'+esc(h.coverage||"")+'">'+krCell(h.share_value)+'</td><td class="num wealth-model" title="'+esc(h.real_wealth_note||"Formueanslag")+'">'+krCell(h.real_wealth)+'</td></tr>';
+   '<td class="num" title="'+esc(h.wage_note||"Modellestimert lønn, ikke dokumentert lønnsutbetaling")+'">'+wage+'</td><td class="num" title="'+esc(metric)+'">'+krCell(h.income)+'</td><td class="num" title="'+esc(metric)+'">'+krCell(h.wealth)+'</td><td class="num" title="'+esc(metric)+'">'+krCell(h.tax)+'</td><td class="num value-model" title="'+esc(h.coverage||"")+'">'+krCell(h.share_value)+'</td><td class="num wealth-model" title="'+esc(h.real_wealth_note||"Formueanslag")+'">'+krCell(h.real_wealth)+'</td><td class="num" title="'+esc(h.wealth_gap_note||"")+'">'+krCell(h.wealth_gap)+'</td><td class="num" title="'+esc(h.wealth_gap_note||"")+'">'+gapPercent(h.wealth_gap_pct)+'</td></tr>';
  }).join("");
- $("results").innerHTML='<div class="table-wrap"><table class="person-table"><thead><tr>'+header+'</tr></thead><tbody>'+body+'</tbody></table></div><div class="table-footer"><p class="small subtle">Viser '+fmt.format(page*size+1)+'–'+fmt.format(page*size+hits.length)+' av '+fmt.format(total)+' · Beløp i kroner, 2025</p><button class="ghost" type="button" data-people-page="prev" '+(page===0?"disabled":"")+'>Forrige</button><button class="ghost" type="button" data-people-page="next" '+(data.more?"":"disabled")+'>Neste</button></div>';
+ $("results").innerHTML=gapSummary+'<div class="table-wrap"><table class="person-table"><thead><tr>'+header+'</tr></thead><tbody>'+body+'</tbody></table></div><div class="table-footer"><p class="small subtle">Viser '+fmt.format(page*size+1)+'–'+fmt.format(page*size+hits.length)+' av '+fmt.format(total)+' · Beløp i kroner, 2025</p><button class="ghost" type="button" data-people-page="prev" '+(page===0?"disabled":"")+'>Forrige</button><button class="ghost" type="button" data-people-page="next" '+(data.more?"":"disabled")+'>Neste</button></div>';
  $("results").querySelectorAll("[data-people-sort]").forEach(b=>b.onclick=()=>{
    const key=b.dataset.peopleSort,dir=key===sort?(direction==="asc"?"desc":"asc"):(key==="name"||key==="birth"||key==="occupation"?"asc":"desc");
-   setHash(route("personer",{q:term,sort:key,dir,page:"0"}));
+   setHash(route("personer",{q:term,sort:key,dir,page:"0",...currentGap()}));
  });
- $("results").querySelectorAll("[data-people-page]").forEach(b=>b.onclick=()=>setHash(route("personer",{q:term,sort,dir:direction,page:String(page+(b.dataset.peoplePage==="next"?1:-1))})));
+ $("results").querySelectorAll("[data-people-page]").forEach(b=>b.onclick=()=>setHash(route("personer",{q:term,sort,dir:direction,page:String(page+(b.dataset.peoplePage==="next"?1:-1)),...currentGap()})));
  $("results").querySelectorAll("tr[data-href]").forEach(tr=>tr.onclick=e=>{if(!e.target.closest("a"))setHash(tr.dataset.href)});
- $("moreResults").textContent="Lønnsestimat for "+fmt.format(numeric(data.wage_count)??0)+" av "+fmt.format(total)+". * = usikkert anslag. Lønn er estimert personinntekt (inkl. eventuell pensjon). Trykk på en kolonne for å sortere alle treff. Reell formue er skattbar formue pluss beregnet merverdi av aksjene; uten kobling vises bare kjent grunnlag. Strek betyr ukjent, ikke null.";
+ $("moreResults").textContent="Lønnsestimat for "+fmt.format(numeric(data.wage_count)??0)+" av "+fmt.format(total)+". * = usikkert anslag. Lønn er estimert personinntekt (inkl. eventuell pensjon). Trykk på en kolonne for å sortere alle treff. Reell formue er skattbar formue pluss beregnet merverdi av aksjene; uten kobling vises bare kjent grunnlag. Avvik beregnet for "+fmt.format(numeric(data.gap_count)??0)+" av "+fmt.format(total)+" (sammenlignbart og fullt verdigrunnlag). Avvik % = (reell − skattbar) / skattbar formue. Strek betyr ukjent, ikke null.";
 }
 async function searchPeople(term,g,signal,params=new URLSearchParams()){
  $("moreResults").textContent="";$("resultCount").textContent="Søkeresultater";
@@ -173,7 +185,7 @@ async function searchPeople(term,g,signal,params=new URLSearchParams()){
  busy("personer",true);state($("results"),"loading","Henter og sorterer treff for "+term+" …");
  const sort=tableKeys.has(params.get("sort"))?params.get("sort"):"name",dir=params.get("dir")==="desc"?"desc":"asc",page=/^\d{1,3}$/.test(params.get("page")||"")?params.get("page"):"0";
  try{
- const data=await requestJSON("/skatt/api/portal/sok?"+query({q:term,sort,dir,page}).toString(),{},signal);if(!isCurrent(g))return;
+ const data=await requestJSON("/skatt/api/portal/sok?"+query({q:term,sort,dir,page,...currentGap()}).toString(),{},signal);if(!isCurrent(g))return;
  if(!Array.isArray(data.hits))throw apiError("Søkeresultatet har et uventet format.");
  renderPeople(data,term);
  }catch(e){if(!isCurrent(g)||e.name==="AbortError")return;state($("results"),"error",errorText(e),showPage);}
@@ -205,13 +217,13 @@ function renderProfile(p,kind){
  $("profileSource").textContent=label(p.source)==="–"?kindLabel[kind]:label(p.source);
  if(p.match_note)state($("profileMatch"),"notice",label(p.match_note));else $("profileMatch").replaceChildren();
  if(array(p.owner_candidates).length){const box=document.createElement("div");box.className="callout";const title=document.createElement("b");title.textContent="Eierkandidater med identisk navn – velg for å kontrollere";box.append(title);for(const [i,c] of p.owner_candidates.entries()){const a=document.createElement("a");a.className="link";a.style.cssText="display:block;margin-top:7px";a.href=profileRoute(c)||"#personer";a.textContent="Eierkandidat "+(i+1)+" → "+label(c.source);box.append(a);} $("profileMatch").append(box);}
- $("kpis").innerHTML=metric("Lønn (est.)",m.wage,p.wage_method==="uncertain"?"Usikkert anslag · personinntekt":"Beregnet personinntekt (lønn/pensjon)","estimate")+metric("Nettoinntekt",m.income,p.metric_source||"Kildetall 2025")+metric("Skattemessig formue",m.wealth,p.metric_source||"Kildetall 2025")+metric("Fastsatt skatt",m.tax,p.metric_source||"Kildetall 2025")+metric("Beregnet aksjeverdi",m.share_value,"Modellanslag · eierår 2025","estimate")+metric("Reell formue (est.)",m.real_wealth,(p.real_wealth_note||"").startsWith("Kun")?(p.real_wealth_note||"").split(";")[0]:"Rikekartets formuesmodell","estimate");
+ $("kpis").innerHTML=metric("Lønn (est.)",m.wage,p.wage_method==="uncertain"?"Usikkert anslag · personinntekt":"Beregnet personinntekt (lønn/pensjon)","estimate")+metric("Nettoinntekt",m.income,p.metric_source||"Kildetall 2025")+metric("Skattemessig formue",m.wealth,p.metric_source||"Kildetall 2025")+metric("Fastsatt skatt",m.tax,p.metric_source||"Kildetall 2025")+metric("Beregnet aksjeverdi",m.share_value,"Modellanslag · eierår 2025","estimate")+metric("Reell formue (est.)",m.real_wealth,(p.real_wealth_note||"").startsWith("Kun")?(p.real_wealth_note||"").split(";")[0]:"Rikekartets formuesmodell","estimate")+metric("Formuesavvik (est.)",m.wealth_gap,numeric(m.wealth_gap_pct)===null?"Kroneavvik, prosent ikke tilgjengelig":gapPercent(m.wealth_gap_pct)+" avvik fra skattbar formue","estimate");
  $("companySummary").innerHTML=holdings.length?holdings.slice(0,5).map(c=>`<div><span>${companyProfileLink(c)}<br><small class="subtle">Direkte andel: ${pct(c.share)}${c.model_note?" · "+esc(label(c.model_note)):""}</small></span><b>${money(c.owner_value)}</b></div>`).join(""):'<p class="subtle small">Ingen direkte eierposter knyttet til denne profilen.</p>';
  if(holdings.length>5||p.holdings_more){const note=document.createElement("p");note.className="small subtle";note.textContent=p.holdings_more?"Eierlisten er avkortet. Flere poster finnes i kilden.":"Viser fem av "+holdings.length+" tilgjengelige poster.";$("companySummary").append(note);}
  $("gotoTree").hidden=!holdings.length;
  renderOccupations(array(p.occupations));
  $("coverageSummary").innerHTML=coverageMarkup(p.coverage)+(p.match_note?'<p class="small subtle" style="margin-top:10px">'+esc(label(p.match_note))+'</p>':"");
- $("sourceDetail").innerHTML='<div class="coverage-box"><b>Profilkilde:</b> '+esc(label(p.source))+'<br><b>Dataversjon:</b> '+esc(label(p.version))+(p.match_note?'<br><b>Kobling:</b> '+esc(label(p.match_note)):"")+'</div>'+coverageMarkup(p.coverage)+(p.wage_note?'<p class="small subtle"><b>Lønnsestimat:</b> '+esc(p.wage_note)+'</p>':"")+(p.real_wealth_note?'<p class="small subtle"><b>Reell formue:</b> '+esc(p.real_wealth_note)+'</p>':"");
+ $("sourceDetail").innerHTML='<div class="coverage-box"><b>Profilkilde:</b> '+esc(label(p.source))+'<br><b>Dataversjon:</b> '+esc(label(p.version))+(p.match_note?'<br><b>Kobling:</b> '+esc(label(p.match_note)):"")+'</div>'+coverageMarkup(p.coverage)+(p.wage_note?'<p class="small subtle"><b>Lønnsestimat:</b> '+esc(p.wage_note)+'</p>':"")+(p.real_wealth_note?'<p class="small subtle"><b>Reell formue:</b> '+esc(p.real_wealth_note)+'</p>':"")+(p.wealth_gap_note?'<p class="small subtle"><b>Formuesavvik:</b> '+esc(p.wealth_gap_note)+'</p>':"");
  renderTax(historyRows);renderDirectHoldings(holdings,p);renderAccounts(holdings,p);
 }
 function renderTax(rows){
