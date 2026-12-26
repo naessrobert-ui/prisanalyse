@@ -17,6 +17,10 @@ EXPECTED.setdefault('portal_advanced.html',[]).append('faed105bf4660d94e03a2c9c1
 
 EXPECTED.setdefault('portal_advanced_rank.py',[]).append('18796c7431ba51ef58b8cd5170058fe74188bf9bbcb325c23f939cb211f0a7bf')
 
+EXPECTED.setdefault('portal_advanced.html',[]).append('80fab1dca3c46c01599ce11858cba2c45fecf31b0d768530ba25b43f76db7b00')
+
+EXPECTED.setdefault('portal_advanced_rank.py',[]).append('8696770d06c37bbff2ab92582913c1710a45fed67d77f5012e3a2fafdf40e588')
+
 def plan():
     route=ROOT/"skatt_routes.py"
     html=ROOT/"templates/skatt_portal.html"
@@ -183,6 +187,9 @@ advanced=ok('/skatt/api/portal/avansert',payload).json
 assert isinstance(advanced['rows'],list) and advanced['areas']['counties']
 overview=ok('/skatt/api/portal/avansert',{**payload,'oversikt':True}).json
 assert overview['antall']>=len(advanced['rows']) and 'steder' in overview
+oldoverview=ok('/skatt/api/norges-eiere-2025',{**payload,'oversikt':True}).json
+assert overview['antall']==oldoverview['antall'] and abs(float(overview['belop'])-float(oldoverview['belop']))<=1,"Vanlig rangering må gi samme antall og verdi som før"
+
 print("Avansert personsøk: filtrert rangering, fylkesvalg og geografisk oversikt OK")
 
 # Confirm new ranking, filtering and weighted totals against known real owner samples.
@@ -217,6 +224,20 @@ assert Decimal(str(totals['reell_formue']))==real
 assert abs(Decimal(str(totals['avvik_pct']))-100*difference/taxable)<Decimal('0.00001')
 assert abs(Decimal(str(totals['skattbar_andel_pct']))-100*taxable/real)<Decimal('0.00001')
 print("Formuestotaler:",totals['sammenlignbare'],"treff; skattbar",round(taxable/Decimal(1e9),1),"mrd.; reell",round(real/Decimal(1e9),1),"mrd.; avvik",round(difference/Decimal(1e9),1),"mrd.; mer",round(100*difference/taxable,1),"%; skattbar andel",round(100*taxable/real,1),"%")
+# Reproduce the exact filtered view from the user screenshot, not a gap ranking.
+filtered_totals=ok('/skatt/api/portal/avansert',{'sort':'formue','dir':'desc','page':0,'minimum':0,'kurs':'2025','oversikt':True,'belop_min':100000000}).json
+assert filtered_totals['antall']>=filtered_totals['sammenlignbare']>0
+legacy_filtered=ok('/skatt/api/norges-eiere-2025',{'sort':'formue','dir':'desc','page':0,'minimum':0,'kurs':'2025','oversikt':True,'belop_min':100000000}).json
+assert filtered_totals['antall']==legacy_filtered['antall'] and abs(Decimal(str(filtered_totals['belop']))-Decimal(str(legacy_filtered['belop'])))<=1
+
+ft=Decimal(str(filtered_totals['skattbar_formue']))
+fr=Decimal(str(filtered_totals['reell_formue']))
+fd=Decimal(str(filtered_totals['avvik']))
+assert fr-ft==fd
+if ft>0:assert abs(Decimal(str(filtered_totals['avvik_pct']))-100*fd/ft)<Decimal('0.00001')
+if fr>0:assert abs(Decimal(str(filtered_totals['skattbar_andel_pct']))-100*ft/fr)<Decimal('0.00001')
+print("Reell formue over 100 mill.:",filtered_totals['antall'],"treff;",filtered_totals['sammenlignbare'],"sammenlignbare. Skattbar",round(ft/Decimal(1e9),1),"mrd.; reell",round(fr/Decimal(1e9),1),"mrd.")
+
 
 
 companies=ok('/skatt/api/portal/bedrifter?q=930217638&scope=registry&sort=name&dir=asc&page=0').json
