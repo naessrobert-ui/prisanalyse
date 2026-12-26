@@ -20,23 +20,25 @@ body{overflow-x:hidden}.pilot-banner{background:#132b37;border-bottom:1px solid 
 #kpis{grid-template-columns:repeat(auto-fit,minmax(180px,1fr))}
 #results .table-footer{display:flex;align-items:center;gap:12px;margin-top:10px;flex-wrap:wrap}
 #results .table-footer p{margin:0 auto 0 0}
-</style></head><body><header class="top"><div class="top-inner">
+.main:has(#avansert.active),.main:has(#bedrifter.active),.main:has(#bedrift.active){max-width:1650px}.company-profile-link{color:var(--blue);font-weight:650}.company-profile-link:hover{text-decoration:underline}.tree-meta .company-profile-link{margin-left:7px}@media(max-width:650px){.home-grid{grid-template-columns:1fr}}</style></head><body><header class="top"><div class="top-inner">
 <a class="brand" href="#hjem" aria-label="Skatt og eierskap, oversikt"><span class="logo"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 20V9M9 20V13M15 20V5M21 20V2" stroke="#6ce0c4" stroke-linecap="round"/></svg></span><span><b>Skatt &amp; eierskap</b><small>Prisanalyse</small></span></a>
-<nav class="nav" aria-label="Hovedmeny"><a href="#hjem">Oversikt</a><a href="#personer">Personer</a><a href="#statistikk">Statistikk og kart</a><a href="#yrker">Yrker og bransjer</a><a href="#stortinget">Stortinget</a></nav>
+<nav class="nav" aria-label="Hovedmeny"><a href="#hjem">Oversikt</a><a href="#personer">Personer</a><a href="#bedrifter">Bedrifter</a><a href="#statistikk">Statistikk og kart</a><a href="#yrker">Yrker og bransjer</a><a href="#stortinget">Stortinget</a></nav>
 <a class="small old-link" href="/skatt/">Dagens løsning →</a>
 </div></header>
 <div class="pilot-banner">Testportal · Lesetilgang til eksisterende data. Verdier og koblinger er ikke alltid komplette.</div>
 <main id="main" class="main">
 <section id="hjem" class="section active">
-<div class="hero"><div class="eyebrow">Skatte- og eierportal</div><h1>Finn menneskene<br>bak verdiene.</h1><p>Skattehistorikk, eierstrukturer og beregnet selskapsverdi. Samlet, slik at tallene blir lettere å forstå.</p><form class="searchbox" id="homeSearch"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/></svg><input type="search" name="q" aria-label="Søk etter navn" placeholder="Søk etter person …" autocomplete="off" required><button type="submit" class="primary">Søk</button></form><p class="small subtle" style="margin-top:15px;font-size:13px">Søk etter navn. Profiler med usikker identitet eller kobling holdes atskilt.</p></div>
-<div class="heading-row"><div><h2>Hva vil du undersøke?</h2><p class="subtle small">Tre innganger til Prisanalyse.</p></div></div>
-<div class="grid grid-3">
-<a href="#personer" class="card tile"><span class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="7" r="4"/><path d="M5 21v-4a7 7 0 0 1 14 0v4"/></svg></span><h3>Personer</h3><p>Finn personprofiler og se skatt, eierskap, regnskap og verdsettelsesgrunnlag.</p><span class="more">Gå til personsøk →</span></a>
+<div class="hero"><div class="eyebrow">Skatte- og eierportal</div><h1>Finn menneskene<br>bak verdiene.</h1><p>Skattehistorikk, eierstrukturer og beregnet selskapsverdi. Samlet, slik at tallene blir lettere å forstå.</p><form class="searchbox" id="homeSearch"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/></svg><input type="search" name="q" aria-label="Søk etter navn" placeholder="Søk etter person …" autocomplete="off" required><button type="submit" class="primary">Søk</button></form><p class="small subtle" style="margin-top:15px;font-size:13px">Søk etter navn. Profiler med usikker identitet eller kobling holdes atskilt. <a class="company-profile-link" href="#avansert">Avansert personsøk →</a> · <a class="company-profile-link" href="#bedrifter">Bedriftssøk →</a></p></div>
+<div class="heading-row"><div><h2>Hva vil du undersøke?</h2><p class="subtle small">Fire innganger til Prisanalyse.</p></div></div>
+<div class="grid grid-4 home-grid">
+<a href="#personer" class="card tile"><span class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="7" r="4"/><path d="M5 21v-4a7 7 0 0 1 14 0v4"/></svg></span><h3>Personer</h3><p>Finn personer, eller bruk avansert søk til å rangere formue, lønn, eierskap og geografi.</p><span class="more">Gå til personsøk →</span></a>
+<a href="#bedrifter" class="card tile"><span class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="4" y="3" width="10" height="18" rx="1"/><path d="M14 9h6v12H4M7 7h4M7 11h4M7 15h4M17 13h1M17 17h1"/></svg></span><h3>Bedrifter</h3><p>Søk i selskapsregisteret. Se nøkkeltall, direkte eiere og underliggende eierposter.</p><span class="more">Gå til bedriftssøk →</span></a>
 <a href="#statistikk" class="card tile"><span class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M3 20h18M5 16v-5m5 5V5m5 11V8m5 8V3"/></svg></span><h3>Statistikk og kart</h3><p>Sammenlign kommuner, postnummer, år og inntekts- eller formuesnivåer i dagens analyse.</p><span class="more">Utforsk kart og analyse →</span></a>
 <a href="#yrker" class="card tile"><span class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="3" y="7" width="18" height="14" rx="2"/><path d="M8 7V4h8v3M3 13h18M10 13v3h4v-3"/></svg></span><h3>Yrker og bransjer</h3><p>Finn yrkesgrupper og sammenlign skattelistetall i dagens yrkesoversikt.</p><span class="more">Utforsk yrker →</span></a></div>
 <div class="band"><div><span class="eyebrow">Tematisk utvalg</span><h3>Stortingsrepresentantene</h3><p>Offisiell representantliste sammenholdt med eierkandidater, der identiteten kan kobles forsvarlig.</p></div><a href="#stortinget" class="old-link">Åpne representantoversikt →</a></div>
 </section>
 <section id="personer" class="section" aria-busy="false"><div class="crumb"><a href="#hjem">Oversikt</a>/Personer</div><h1 style="font-size:38px">Personer</h1><p class="page-intro">Søk på person, yrke eller NHH. Samme navn og fødselsår vises samlet. NHH-navnevarianter samles bare når inntekt og formue også stemmer.</p>
+<div class="scope" style="margin-top:17px"><a class="old-link" href="#personer" aria-current="page">Enkelt søk</a><a class="old-link" href="#avansert">Avansert søk og rangering →</a></div>
 <form class="searchbox person-search" id="personSearch"><input type="search" name="q" aria-label="Søk etter person" placeholder="Skriv navn …" autocomplete="off"><button class="primary" type="submit">Søk</button></form>
 <div class="heading-row"><h3 id="resultCount">Søkeresultater</h3><span class="tag muted-tag" id="searchTag">Kildebelagte treff</span></div><div id="results" class="result-list" aria-live="polite"></div><p class="result-info" id="moreResults"></p>
 </section>
@@ -70,6 +72,8 @@ body{overflow-x:hidden}.pilot-banner{background:#132b37;border-bottom:1px solid 
 <div class="card" style="margin-top:20px"><div class="heading-row"><div><h3>Representantoversikt</h3><p class="small subtle" id="mpSourceDate"></p><p class="small subtle"><a class="link" href="https://data.stortinget.no/dokumentasjon-og-hjelp/representanter/" target="_blank" rel="noopener noreferrer">Offisiell representantliste</a> · <a class="link" href="https://www.stortinget.no/globalassets/pdf/verv-og-okonomiske-interesser/arkiv_2025-2026/pr-2-januar-2026.pdf" target="_blank" rel="noopener noreferrer">Interesseregister ved årsskiftet</a></p></div></div><div id="mpStatus" role="status"></div><div id="mpContent" hidden>
 <div class="filter-row"><label>Navn<input type="search" id="mpQuery" placeholder="Filtrer representanter"></label><label>Parti<select id="partySelect"><option value="alle">Alle</option></select></label><label>Koblingsstatus<select id="matchSelect"><option value="alle">Alle</option><option value="unique">Én eierkandidat</option><option value="multiple">Flere kandidater</option><option value="none">Ingen kandidat</option><option value="unknown">Ikke kontrollert</option></select></label><label>§ 9-oppføring<select id="mpInterest"><option value="alle">Alle</option><option value="yes">Registrert</option><option value="no">Ingen oppføring funnet</option></select></label><label>Sorter<select id="mpSort"><option value="name">Navn</option><option value="value">Aksjeverdi</option></select></label></div><p class="small subtle" id="mpCount"></p>
 <div class="table-wrap"><table class="wide-table"><thead><tr><th>Representant</th><th>Parti</th><th>Valgkrets</th><th>Kobling</th><th class="num">Beregnet aksjeverdi</th><th>§ 9-interesser · 02.01.2026</th><th>Merknad</th></tr></thead><tbody id="mpRows"></tbody></table></div><p class="small subtle" style="margin-top:16px">En kandidat kan åpnes for nærmere kontroll når det finnes nøyaktig ett eiertreff. Dette er ikke i seg selv en identitetsbekreftelse.</p></div></div></section>
+{% include "portal_advanced.html" %}
+{% include "portal_companies.html" %}
 </main><footer class="footer">PRISANALYSE · Skatt &amp; eierskap · Innlogget testportal · Kun lesing</footer>
 <script>
 "use strict";
@@ -87,7 +91,7 @@ const array=v=>Array.isArray(v)?v:[];
 function label(v){if(v==null||v==="")return "–";if(typeof v==="boolean")return v?"Ja":"Nei";if(Array.isArray(v))return v.map(label).filter(x=>x!=="–").join(", ")||"–";if(typeof v==="object")return Object.entries(v).map(([k,x])=>k.replaceAll("_"," ")+": "+label(x)).join(" · ")||"–";return String(v);}
 const kindLabel={group:"Person",owner:"Eierkandidat",tax:"Skatteliste",occupation:"Yrkesopplysning"};
 const validKinds=new Set(Object.keys(kindLabel));
-let routeController=null,routeGeneration=0,activeProfile=null,lastSearch="",lastSearchHash="#personer",mpRows=[],mpLoaded=false,treeGeneration=0;
+let routeController=null,routeGeneration=0,activeProfile=null,lastSearch="",lastSearchHash="#personer",lastProfileOrigin="#personer",lastCompanyHash="#bedrifter",lastView="hjem",mpRows=[],mpLoaded=false,treeGeneration=0;
 function query(input){return new URLSearchParams(input);}
 function route(kind,params={}){const qs=query(params).toString();return "#"+kind+(qs?"?"+qs:"");}
 function profileRoute(hit){const kind=String(hit.kind??"");const id=hit.id??(kind==="owner"?hit.owner_id:hit.tax_key);if(!validKinds.has(kind)||id==null||String(id)==="")return null;return route("person",{kind,id:String(id),...(hit.birth!=null?{birth:String(hit.birth)}:{})});}
@@ -110,21 +114,26 @@ function isCurrent(g){return g===routeGeneration;}
 function setTab(tab,save=false){
  const ids=["oversikt","skatt","eierskap","regnskap","metode"];
  if(!ids.includes(tab))tab="oversikt";
- document.querySelectorAll("[data-tab]").forEach(b=>{b.setAttribute("aria-selected",String(b.dataset.tab===tab));b.tabIndex=b.dataset.tab===tab?0:-1;});
- document.querySelectorAll(".tab-panel").forEach(p=>{const yes=p.id===tab+"Panel";p.classList.toggle("active",yes);p.hidden=!yes;});
+ document.querySelectorAll("#person [data-tab]").forEach(b=>{b.setAttribute("aria-selected",String(b.dataset.tab===tab));b.tabIndex=b.dataset.tab===tab?0:-1;});
+ document.querySelectorAll("#person .tab-panel").forEach(p=>{const yes=p.id===tab+"Panel";p.classList.toggle("active",yes);p.hidden=!yes;});
  if(save&&location.hash.startsWith("#person?")){const params=query(location.hash.split("?")[1]||"");if(tab==="oversikt")params.delete("tab");else params.set("tab",tab);history.replaceState(null,"",route("person",params));}
 }
 function showPage(){
  const g=++routeGeneration;treeGeneration++;if(routeController)routeController.abort();routeController=new AbortController();const signal=routeController.signal;
  let hash=location.hash.slice(1)||"hjem";
  const cut=hash.indexOf("?");let view=cut<0?hash:hash.slice(0,cut),params=query(cut<0?"":hash.slice(cut+1));
- if(!["hjem","personer","person","statistikk","yrker","stortinget"].includes(view))view="hjem";
+ if(!["hjem","personer","avansert","person","bedrifter","bedrift","statistikk","yrker","stortinget"].includes(view))view="hjem";
  document.querySelectorAll(".section").forEach(s=>s.classList.toggle("active",s.id===view));
- document.querySelectorAll(".nav a").forEach(a=>{if(a.getAttribute("href")==="#"+(view==="person"?"personer":view))a.setAttribute("aria-current","page");else a.removeAttribute("aria-current");});
+ document.querySelectorAll(".nav a").forEach(a=>{if(a.getAttribute("href")==="#"+(["person","avansert"].includes(view)?"personer":view==="bedrift"?"bedrifter":view))a.setAttribute("aria-current","page");else a.removeAttribute("aria-current");});
  if(view==="personer"){lastSearch=params.get("q")||"";$("personSearch").elements.namedItem("q").value=lastSearch;lastSearchHash=route("personer",params);searchPeople(lastSearch,g,signal,params);}
- else if(view==="person"){const id=params.get("id"),kind=params.get("kind"),birth=params.get("birth")||"";$("returnToSearch").href=lastSearchHash;loadProfile(kind,id,birth,params.get("tab"),g,signal);}
+ else if(view==="avansert"){lastSearchHash=route("avansert",params);window.PortalAdvanced.show(params,signal);}
+ else if(view==="person"){const id=params.get("id"),kind=params.get("kind"),birth=params.get("birth")||"";
+ if(lastView!=="person") lastProfileOrigin=lastView==="bedrift"||lastView==="bedrifter"?lastCompanyHash:lastView==="stortinget"?"#stortinget":lastSearchHash;
+ $("returnToSearch").href=lastProfileOrigin;$("returnToSearch").textContent=lastProfileOrigin.startsWith("#bedrift")?"Bedrifter":lastProfileOrigin==="#stortinget"?"Stortinget":"Personer";
+ loadProfile(kind,id,birth,params.get("tab"),g,signal);}
+ else if(view==="bedrifter"||view==="bedrift"){lastCompanyHash=route(view,params);window.PortalCompanies.show(view,params,signal);}
  else if(view==="stortinget"){loadMP(g,signal);}
- window.scrollTo(0,0);
+ lastView=view;window.scrollTo(0,0);
 }
 function runSearch(q){const term=String(q??"").trim();lastSearch=term;setHash(route("personer",term?{q:term}:{}));}
 $("homeSearch").addEventListener("submit",e=>{e.preventDefault();runSearch(e.currentTarget.elements.namedItem("q").value);});
@@ -197,7 +206,7 @@ function renderProfile(p,kind){
  if(p.match_note)state($("profileMatch"),"notice",label(p.match_note));else $("profileMatch").replaceChildren();
  if(array(p.owner_candidates).length){const box=document.createElement("div");box.className="callout";const title=document.createElement("b");title.textContent="Eierkandidater med identisk navn – velg for å kontrollere";box.append(title);for(const [i,c] of p.owner_candidates.entries()){const a=document.createElement("a");a.className="link";a.style.cssText="display:block;margin-top:7px";a.href=profileRoute(c)||"#personer";a.textContent="Eierkandidat "+(i+1)+" → "+label(c.source);box.append(a);} $("profileMatch").append(box);}
  $("kpis").innerHTML=metric("Lønn (est.)",m.wage,p.wage_method==="uncertain"?"Usikkert anslag · personinntekt":"Beregnet personinntekt (lønn/pensjon)","estimate")+metric("Nettoinntekt",m.income,p.metric_source||"Kildetall 2025")+metric("Skattemessig formue",m.wealth,p.metric_source||"Kildetall 2025")+metric("Fastsatt skatt",m.tax,p.metric_source||"Kildetall 2025")+metric("Beregnet aksjeverdi",m.share_value,"Modellanslag · eierår 2025","estimate")+metric("Reell formue (est.)",m.real_wealth,(p.real_wealth_note||"").startsWith("Kun")?(p.real_wealth_note||"").split(";")[0]:"Rikekartets formuesmodell","estimate");
- $("companySummary").innerHTML=holdings.length?holdings.slice(0,5).map(c=>`<div><span>${esc(label(c.title))}<br><small class="subtle">Direkte andel: ${pct(c.share)}${c.model_note?" · "+esc(label(c.model_note)):""}</small></span><b>${money(c.owner_value)}</b></div>`).join(""):'<p class="subtle small">Ingen direkte eierposter knyttet til denne profilen.</p>';
+ $("companySummary").innerHTML=holdings.length?holdings.slice(0,5).map(c=>`<div><span>${companyProfileLink(c)}<br><small class="subtle">Direkte andel: ${pct(c.share)}${c.model_note?" · "+esc(label(c.model_note)):""}</small></span><b>${money(c.owner_value)}</b></div>`).join(""):'<p class="subtle small">Ingen direkte eierposter knyttet til denne profilen.</p>';
  if(holdings.length>5||p.holdings_more){const note=document.createElement("p");note.className="small subtle";note.textContent=p.holdings_more?"Eierlisten er avkortet. Flere poster finnes i kilden.":"Viser fem av "+holdings.length+" tilgjengelige poster.";$("companySummary").append(note);}
  $("gotoTree").hidden=!holdings.length;
  renderOccupations(array(p.occupations));
@@ -232,10 +241,11 @@ function drawChart(rows){
 function renderAccounts(holdings,p){
  $("accountsTable").hidden=!holdings.length;$("accountTree").hidden=!holdings.length;
  if(!holdings.length)state($("accountsStatus"),"empty","Ingen regnskapsrader knyttet til direkte eierposter.");else if(p.holdings_more)state($("accountsStatus"),"notice","Eierlisten er avkortet; tabellen viser bare tilgjengelig utvalg.");else $("accountsStatus").replaceChildren();
- $("accountRows").innerHTML=holdings.map(c=>`<tr><td class="wrap">${esc(label(c.title))}<small class="table-note">${esc(label(c.org))}</small></td><td class="num">${num(c.sales)}</td><td class="num">${num(c.ebit)}</td><td class="num">${num(c.profit)}</td><td class="num">${num(c.equity)}</td><td class="wrap">${esc(label(c.model_note))}</td></tr>`).join("");
+ $("accountRows").innerHTML=holdings.map(c=>`<tr><td class="wrap">${companyProfileLink(c)}<small class="table-note">${esc(label(c.org))}</small></td><td class="num">${num(c.sales)}</td><td class="num">${num(c.ebit)}</td><td class="num">${num(c.profit)}</td><td class="num">${num(c.equity)}</td><td class="wrap">${esc(label(c.model_note))}</td></tr>`).join("");
 }
 function div(className,text){const el=document.createElement("div");el.className=className;if(text!=null)el.textContent=text;return el;}
 function orgValid(v){return /^\d{9}$/.test(String(v??""));}
+function companyProfileLink(c,title){const txt=esc(label(title??c.title));return orgValid(c.org)?'<a class="company-profile-link" href="'+esc(route("bedrift",{org:String(c.org)}))+'">'+txt+'</a>':txt;}
 function addValue(row,value,isContribution=false,note){const span=document.createElement("span");if(isContribution)span.className="contrib";span.textContent=num(value);if(note){const small=document.createElement("small");small.className="mini-note";small.textContent=label(note);span.append(small);}row.append(span);}
 function ownerValue(v,a){const value=numeric(v),fraction=share(a);return value===null||fraction===null?null:value*fraction;}
 function renderDirectHoldings(rows,p){
@@ -251,7 +261,7 @@ function makeTreeNode(node,effective,path,depth,cycle){
  if(mayExpand){btn=document.createElement("button");btn.type="button";btn.className="name-button";btn.setAttribute("aria-expanded","false");const arrow=document.createElement("span");arrow.className="arrow";arrow.textContent="▸ ";btn.append(arrow,document.createTextNode(title));name.append(btn);}
  else {const b=document.createElement("b");b.textContent=title;name.append(b);}
  let meta=[orgValid(node.org)?String(node.org):"",node.industry?label(node.industry):""].filter(Boolean).join(" · ");
- if(meta){const sub=document.createElement("small");sub.className="tree-meta";sub.textContent=meta;name.append(sub);}
+ if(meta){const sub=document.createElement("small");sub.className="tree-meta";sub.textContent=meta;if(orgValid(node.org)){const a=document.createElement("a");a.className="company-profile-link";a.href=route("bedrift",{org:String(node.org)});a.textContent="Bedriftsprofil →";sub.append(a);}name.append(sub);}
  if(cycle||depth>=7||!orgValid(node.org)){const sub=document.createElement("small");sub.className="tree-meta";sub.textContent=cycle?"Sirkulær eierkjede – gren stoppet":depth>=7?"Dybdegrense nådd":"Organisasjonsnummer mangler / kan ikke åpnes";name.append(sub);}
  row.append(name);for(const a of [share(node.share),effective]){const span=document.createElement("span");span.textContent=pct(a);row.append(span);}
  addValue(row,node.company_value,false,node.note);
