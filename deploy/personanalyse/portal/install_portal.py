@@ -21,6 +21,10 @@ EXPECTED.setdefault('portal_advanced.html',[]).append('80fab1dca3c46c01599ce1185
 
 EXPECTED.setdefault('portal_advanced_rank.py',[]).append('8696770d06c37bbff2ab92582913c1710a45fed67d77f5012e3a2fafdf40e588')
 
+EXPECTED.setdefault('portal_advanced.html',[]).append('9825b343eb7c58165a22e0e99d3eec1ce84b33941acce382bd8099d0b569ed06')
+
+EXPECTED.setdefault('portal_advanced_rank.py',[]).append('8da5d5e1d9e6ff38609d22c59cbe9b8fb32a71bc13a4c9394a296245b1306ff6')
+
 def plan():
     route=ROOT/"skatt_routes.py"
     html=ROOT/"templates/skatt_portal.html"
@@ -191,6 +195,42 @@ oldoverview=ok('/skatt/api/norges-eiere-2025',{**payload,'oversikt':True}).json
 assert overview['antall']==oldoverview['antall'] and abs(float(overview['belop'])-float(oldoverview['belop']))<=1,"Vanlig rangering må gi samme antall og verdi som før"
 
 print("Avansert personsøk: filtrert rangering, fylkesvalg og geografisk oversikt OK")
+
+# Same full-cohort wage model as the ordinary personsøk.
+wage_payload={'sort':'wage','dir':'desc','term':'nhh','page':0,'minimum':0,'kurs':'2025'}
+nw=[]
+for page_num in range(10):
+    part=ok('/skatt/api/portal/avansert',{**wage_payload,'page':page_num}).json
+    nw.extend(part['rows'])
+    if not part['more']:break
+else:raise RuntimeError("NHH-test uventet stor")
+known=[float(x['wage']) for x in nw if x['wage'] is not None]
+assert known==sorted(known,reverse=True)
+assert all(x['wage'] is None for x in nw[len(known):])
+assert len(nw)>90 and len(known)>=len(nw)-5,"Lønnsdekning i avansert NHH-søk er fortsatt ufullstendig"
+print("Avansert NHH-lønnsdekning:",len(known),"av",len(nw),"med lønn, sortert over hele utvalget")
+simple_nhh=[]
+for page_num in range(10):
+    simple_page=table("nhh","wage","desc",page_num)
+    simple_nhh.extend(simple_page["hits"])
+    if not simple_page["more"]:break
+simple_by={(m.norm(r["id"]),m.birth(r["birth"])):r["wage"] for r in simple_nhh}
+matched_wages=[]
+for r in nw:
+    k=(m.norm(r["n"]),m.birth(r.get("ident")))
+    if k in simple_by and simple_by[k] is not None and r["wage"] is not None:
+        matched_wages.append(abs(float(r["wage"])-float(simple_by[k]))<=1)
+assert len(matched_wages)>80 and sum(matched_wages)>=len(matched_wages)-3
+print("NHH samme modell i begge søk:",sum(matched_wages),"av",len(matched_wages),"direkte sammenlignbare navne-/årstreff")
+
+filtered_wages=ok('/skatt/api/portal/avansert',{**wage_payload,'belop_min':1000000}).json
+assert all(x['wage'] is not None and float(x['wage'])>=1000000 for x in filtered_wages['rows'])
+national_wage=ok('/skatt/api/portal/avansert',{'sort':'wage','dir':'desc','page':0,'minimum':0,'kurs':'2025'}).json
+nwages=[float(x['wage']) for x in national_wage['rows'] if x['wage'] is not None]
+assert len(nwages)==50 and nwages==sorted(nwages,reverse=True),"Hele registerets lønnsrangering må fungere"
+print("Nasjonal lønnsrangering: 50 første treff kontrollert")
+
+
 
 # Confirm new ranking, filtering and weighted totals against known real owner samples.
 gp={'sort':'gap_pct','dir':'desc','term':'astrup','page':0,'minimum':0,'areas':True,'kurs':'2025'}
