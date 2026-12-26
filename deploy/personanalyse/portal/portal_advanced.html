@@ -1,0 +1,346 @@
+<section id="avansert" class="section" aria-labelledby="advancedTitle">
+<style>
+#avansert [hidden]{display:none!important}
+#avansert .adv-form{display:grid;gap:15px;margin:18px 0;padding:18px}
+#avansert .adv-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(165px,1fr));gap:12px;align-items:end}
+#avansert .adv-fields label{display:flex;flex-direction:column;gap:4px;color:var(--muted);font-size:13px;min-width:0}
+#avansert .adv-fields label.adv-wide{grid-column:span 2}
+#avansert .adv-fields input,#avansert .adv-fields select{border:1px solid var(--line);background:var(--panel2);border-radius:8px;padding:9px 10px;width:100%;min-width:0}
+#avansert .adv-actions,#avansert .adv-checks,#avansert .adv-tabs{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+#avansert .adv-checks label{display:flex;align-items:center;gap:6px;color:var(--muted);font-size:13px;padding:5px 0}
+#avansert .adv-checks input{accent-color:#199d89}
+#avansert .adv-tabs button[aria-pressed=true]{border-color:#419f8f;background:#17483f;color:var(--teal)}
+#avansert .adv-total{display:flex;gap:8px;align-items:baseline;flex-wrap:wrap;margin:14px 0;color:var(--muted)}
+#avansert .adv-total strong{font-size:24px;color:var(--text)}
+#avansert .adv-results{position:relative;min-height:40px}
+#avansert .table-wrap{max-height:min(64vh,740px)}
+#avansert .adv-person{min-width:180px;max-width:340px;white-space:normal}
+#avansert .adv-stats{margin:8px 0}
+#avansert .adv-warn{color:var(--gold);font-size:12px}
+#avansert .adv-coverage{display:block;color:var(--muted);font-size:11px}
+#avansert .adv-sort{background:transparent;border:0;padding:0;text-align:inherit;color:inherit;font-size:inherit}
+#avansert .adv-sort[aria-pressed=true]{color:var(--teal);font-weight:750}
+#avansert .adv-paging{display:flex;justify-content:space-between;align-items:center;gap:10px;margin:12px 0}
+#avansert .adv-paging button:disabled{opacity:.4;cursor:default}
+#avansert .adv-map-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(230px,310px);gap:15px}
+#avansert .adv-map-canvas{background:var(--panel2);border:1px solid var(--line);border-radius:12px;min-height:300px}
+#avansert .adv-map-canvas svg{display:block;width:100%;height:auto;max-height:73vh}
+#avansert .adv-map-canvas path{stroke:#a1b5c6;stroke-width:.5;cursor:pointer;fill-rule:evenodd}
+#avansert .adv-map-canvas path:hover,#avansert .adv-map-canvas path:focus{stroke:white;stroke-width:2;outline:0}
+#avansert .adv-map-legend{display:flex;gap:8px;align-items:center;flex-wrap:wrap;color:var(--muted);font-size:12px;margin:10px 0}
+#avansert .adv-map-legend i{width:21px;height:12px;display:inline-block;border:1px solid var(--line)}
+#avansert .adv-family{padding:10px;margin-top:7px;background:var(--panel2);border-radius:8px}
+#avansert .adv-family a{display:block;color:var(--blue);font-size:13px;margin:5px 0}
+@media(max-width:850px){ #avansert .adv-map-grid{grid-template-columns:1fr}}
+@media(max-width:560px){ #avansert .adv-fields{grid-template-columns:repeat(2,minmax(0,1fr))}#avansert .adv-fields label.adv-wide{grid-column:1/-1}#avansert .adv-form{padding:12px}}
+</style>
+<div class="crumb"><a href="#hjem">Oversikt</a><span>›</span><a href="#personer">Personer</a><span>›</span><span>Avansert søk</span></div>
+<h1 id="advancedTitle">Avansert personsøk</h1>
+<p class="page-intro">Filtrer hele person- og eierregisteret for 2025, ranger det valgte utvalget og sammenlign steder. Trykk på en person for samlet profil.</p>
+<p><a href="#personer" class="page-back">← Vanlig personsøk</a></p>
+<form id="advForm" class="card adv-form">
+<div class="adv-fields">
+<label class="adv-wide">Navn, sted, fødselsår eller merkelapp<input name="q" type="search" maxlength="100" placeholder="Navn, kommune, fødselsår, NHH …"></label>
+<label>Utvalg<select name="scope"><option value="">Alle personer</option><option value="taxshares">Skattekoblede med direkte aksjer</option></select></label>
+<label>Børskurs<select name="kurs"><option value="2025">31.12.2025</option><option value="naa">Dagens</option></select></label>
+<label class="adv-wide">Mål og rangering<select name="sort" id="advSort"></select></label>
+<label>Beløpsgrense<select id="advQuick"><option value="">Egendefinert / alle</option><option value="1">Minst 1 mill.</option><option value="5">Minst 5 mill.</option><option value="10">Minst 10 mill.</option><option value="100">Minst 100 mill.</option><option value="1000">Minst 1 mrd.</option><option value="10000">Minst 10 mrd.</option></select></label>
+<label>Fra (mill. kr)<input name="fra" type="number" step="any" placeholder="Ingen grense"></label>
+<label>Til (mill. kr)<input name="til" type="number" step="any" placeholder="Ingen grense"></label>
+<label>Født fra<input name="fodt_fra" type="number" min="1800" max="2025" step="1" placeholder="År"></label>
+<label>Født til<input name="fodt_til" type="number" min="1800" max="2025" step="1" placeholder="År"></label>
+<label>Fylke<select name="county"><option value="">Alle fylker</option></select></label>
+<label>Kommune<select name="town"><option value="">Alle kommuner</option></select></label>
+<label>Postnummer<select name="post"><option value="">Alle postnumre</option></select></label>
+<label>Bosted<select name="land"><option value="">Alle land</option><option value="NO">Norge</option><option value="utland">Utlandet</option></select></label>
+<label>Minste eierandel<select name="minimum"><option value="0">Alle eierandeler</option><option value="5">Minst 5 % i ett selskap</option><option value="20">Minst 20 % i ett selskap</option><option value="50">Minst 50 % i ett selskap</option><option value="100">100 % i ett selskap</option></select></label>
+<label>Aksjer<select name="aksjer"><option value="">Med og uten aksjer</option><option value="med">Bare aksjeeiere</option><option value="uten">Uten direkte aksjer</option></select></label>
+<label>Skattekobling<select name="level"><option value="0">Standard</option><option value="1">+ Sannsynlige</option><option value="2">+ Sannsynlige og mulige</option></select></label>
+</div>
+<div class="adv-checks"><label><input name="familie" type="checkbox"> Slå sammen familier (modell)</label><label><input name="partial" type="checkbox"> Vis også delsummer</label><label><input name="tax" type="checkbox"> Med skattetreff</label></div>
+<div class="adv-actions"><button class="primary" type="submit">Søk og ranger</button><button type="button" class="ghost" id="advReset">Nullstill filtre</button><span class="small subtle" id="advFilterNote">Alle beløp gjelder 2025; børskurs kan oppdateres.</span></div>
+</form>
+<div id="advStatus" role="status" aria-live="polite" class="small subtle"></div>
+<div id="advTotal" class="adv-total" aria-live="polite"></div>
+<div class="adv-tabs" id="advTabs" aria-label="Visning">
+<button type="button" data-adv-view="liste" aria-pressed="true">Liste</button><button type="button" data-adv-view="fylker" aria-pressed="false">Fylker</button><button type="button" data-adv-view="kommuner" aria-pressed="false">Kommuner</button><button type="button" data-adv-view="land" aria-pressed="false">Land</button><button type="button" data-adv-view="kart" aria-pressed="false">Kart</button>
+</div>
+<p class="small subtle adv-stats" id="advStats"></p>
+<div id="advResults" class="adv-results"></div>
+<div id="advPaging" class="adv-paging" hidden><button type="button" id="advPrev">← Forrige</button><span class="small subtle" id="advPage"></span><button type="button" id="advNext">Neste →</button></div>
+<details class="card" style="margin-top:18px"><summary>Metode, dekning og usikkerhet</summary>
+<p class="small subtle" style="margin-top:12px">Det avanserte søket bruker den eksisterende, ferdig beregnede eierindeksen. Den inkluderer eierkandidater og enkelte skatteliste- og yrkeskilder. Vanlig personsøk dekker også mediekilder utenfor denne indeksen. Rangeringen er global for det filtrerte utvalget, med høyeste verdi først.</p>
+<p class="small subtle">Reell formue er modellert aksjeverdi pluss skattbar formue etter fratrekk for anslått skatteverdi av aksjene, ikke en verifisert privat formue. Mangler skattbar formue, vises bare tilgjengelig aksjeverdi. Lønn i denne rangeringen er lagret estimert personinntekt (kan inkludere pensjon). Profilen kan ha nyberegnet lønnsestimat fra mer fullstendige skattekilder. Resultatandel er ikke faktisk utbetalt lønn.</p>
+<p class="small subtle">Gult angir delsum eller usikker kobling, og – betyr manglende grunnlag, ikke nødvendigvis null. Aksjeandeler gjelder utgangen av 2025; dagens børskurs gir et alternativt aksjeverdianslag. Aksjonærregisterets poststed eller land kan avvike fra faktisk bosted. Samme person kan ha flere kandidater. Mulige skattekoblinger og familiegruppering er modellregler og kan ta feil. Geografisk oversikt er aggregert på registrert kommune/postnummer eller land; ingen individuelle bostedspunkter vises på kartet.</p>
+</details>
+<script>
+(function(){
+"use strict";
+const $=id=>document.getElementById(id),form=$("advForm"),status=$("advStatus"),results=$("advResults"),total=$("advTotal");
+const el=n=>form.elements.namedItem(n);
+const labels={formue:"Reell formue (beste anslag)",val:"Aksjeverdi (modell)",profit:"Resultatandel",income:"Nettoinntekt",wage:"Lønn (lagret est.)",wageplus:"Est. lønn + resultat",wealth:"Skattbar formue",scenario:"Formue + merverdi, med skattetreff",val3:"Gammel verdi (10 × snittresultat)",equity:"Bokført EK",sales:"Omsetningsandel",ebit:"Driftsresultatandel",avg3:"Snittresultat 3 år",gain:"Merverdi over skatteverdi",divs:"Utbytteandel"};
+const fields=["q","scope","kurs","sort","fra","til","fodt_fra","fodt_til","county","town","post","land","minimum","aksjer","level"],checks=["familie","partial","tax"],views=["liste","fylker","kommuner","land","kart"];
+const defaults={sort:"formue",kurs:"2025",minimum:"0",level:"0"};
+const api="/skatt/api/norges-eiere-2025",nf=new Intl.NumberFormat("nb-NO",{maximumFractionDigits:0}),pf=new Intl.NumberFormat("nb-NO",{style:"percent",maximumFractionDigits:1});
+const num=x=>x===null||x===undefined||x===""||!Number.isFinite(Number(x))?null:Number(x);
+const kr=x=>num(x)===null?"–":nf.format(num(x)),million=x=>num(x)===null?"–":new Intl.NumberFormat("nb-NO",{maximumFractionDigits:1}).format(num(x)/1e6);
+const compact=x=>num(x)===null?"–":Math.abs(num(x))>=1e9?new Intl.NumberFormat("nb-NO",{maximumFractionDigits:1}).format(num(x)/1e9)+" mrd. kr":Math.abs(num(x))>=1e6?million(x)+" mill. kr":kr(x)+" kr";
+const esc=x=>String(x??"").replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const landName=k=>{if(!k||k==="ukjent")return "Ukjent land";if(k==="utland")return "Utlandet";try{return new Intl.DisplayNames(["nb"],{type:"region"}).of(k)||k}catch{return k}};
+const born=x=>/^(18|19|20)\d{2}$/.test(String(x??""))?Number(x):null;
+const profile=r=>{const n=String(r.n??"").trim();if(!n)return "";const p=new URLSearchParams({kind:"group",id:n});const year=born(r.ident);if(year!==null)p.set("birth",year);return "#person?"+p};
+const familyRow=r=>/^familien\s/i.test(String(r.n??""));
+const nameText=r=>String(r.n??"Ukjent navn").replace(/(^|[\s-])\p{L}/gu,m=>m.toLocaleUpperCase("nb-NO"));
+let geo=null,cachedSummary=null,mapGeo=null,generation=0,currentView="liste",currentPage=0,currentSignal=null;
+for(const [k,v] of Object.entries(labels))el("sort").add(new Option(v,k));
+function options(select,items,chosen,defaultName){
+    select.replaceChildren(new Option(defaultName,""));
+    for(const [k,n] of items)select.add(new Option(n,k));
+    if(chosen&&!Array.from(select.options).some(o=>o.value===chosen))select.add(new Option(chosen,chosen));
+    select.value=chosen||"";
+}
+function placeOptions(county,town,post){
+    const counties=Object.entries(geo?.counties||{}).sort((a,b)=>a[1].localeCompare(b[1],"nb"));
+    options(el("county"),counties,county,"Alle fylker");
+    const towns=Object.entries(geo?.towns||{}).filter(([k])=>!county||k.startsWith(county)).sort((a,b)=>a[1].localeCompare(b[1],"nb"));
+    options(el("town"),towns.map(([k,v])=>[k,v+" ("+k+")"]),town,"Alle kommuner");
+    const posts=town?(geo?.poster?.[town]||[]):[];
+    options(el("post"),posts.map(p=>[String(p),String(p)]),post,"Alle postnumre");
+    el("post").disabled=!town&&!post;
+}
+function countryOptions(land,summary){
+    const items=[["NO","Norge"],["utland","Utlandet"]];
+    for(const [k,v] of Object.entries(summary?.land||{}).filter(([k])=>k&&k!=="NO").sort((a,b)=>Number(b[1].antall)-Number(a[1].antall)))items.push([k,landName(k)+" ("+kr(v.antall)+")"]);
+    options(el("land"),items,land,"Alle land");
+}
+function setForm(params){
+    for(const k of fields){
+        if(["county","town","post","land"].includes(k))continue;
+        el(k).value=params.get(k)||defaults[k]||"";
+        if(k in defaults&&!el(k).value)el(k).value=defaults[k];
+    }
+    placeOptions(params.get("county")||"",params.get("town")||"",params.get("post")||"");
+    countryOptions(params.get("land")||"",null);
+    for(const k of checks)el(k).checked=params.get(k)==="1";
+    $("advQuick").value=el("til").value===""&&[...$("advQuick").options].some(o=>o.value===el("fra").value)?el("fra").value:"";
+    if(!Object.hasOwn(labels,el("sort").value))el("sort").value="formue";
+    scopeUI();
+}
+function scopeUI(){
+    const selected=el("scope").value==="taxshares";
+    el("aksjer").disabled=selected;
+    el("tax").disabled=selected;
+    if(selected){el("aksjer").value="med";el("tax").checked=true}
+}
+function hash(view=currentView,page=0){
+    const p=new URLSearchParams();
+    for(const k of fields){const v=el(k).value.trim();if(v&&v!==(defaults[k]||""))p.set(k,v)}
+    for(const k of checks)if(el(k).checked)p.set(k,"1");
+    if(view!=="liste")p.set("view",view);if(page)p.set("page",page);
+    return "#avansert"+(p.toString()?"?"+p.toString():"");
+}
+function navigate(view=currentView,page=0){
+    if(!form.reportValidity())return;
+    if(el("fra").value&&el("til").value&&Number(el("fra").value)>Number(el("til").value)){status.textContent="Beløp fra kan ikke være større enn beløp til.";return}
+    if(el("fodt_fra").value&&el("fodt_til").value&&Number(el("fodt_fra").value)>Number(el("fodt_til").value)){status.textContent="Født fra kan ikke være senere enn født til.";return}
+    const h=hash(view,page);
+    if(location.hash===h){
+        // Same URL still needs to be refreshable when the user retries a failed request.
+        if(typeof window.PortalAdvanced.retry==="function")window.PortalAdvanced.retry();
+    }else location.hash=h;
+}
+const mill=v=>v.trim()!==""&&Number.isFinite(Number(v))?Math.round(Number(v)*1e6):null;
+function payload(){
+    return {level:Number(el("level").value),county:el("county").value,town:el("town").value,post:el("post").value,sort:el("sort").value,term:el("q").value.trim(),minimum:Number(el("minimum").value),partial:el("partial").checked,familie:el("familie").checked,land:el("land").value,aksjer:el("scope").value==="taxshares"?"med":el("aksjer").value,tax:el("scope").value==="taxshares"||el("tax").checked,kurs:el("kurs").value,belop_min:mill(el("fra").value),belop_max:mill(el("til").value),fodt_fra:born(el("fodt_fra").value),fodt_til:born(el("fodt_til").value)};
+}
+async function post(body,signal){
+    const r=await fetch(api,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body),signal,credentials:"same-origin",cache:"no-store"});
+    if(!r.ok)throw Error(r.status===409?"Datagrunnlaget er oppdatert. Kjør søket på nytt.":r.status===400?"Kontroller søkefeltene.":r.status===401||r.status===403?"Tilgang mangler. Logg inn på nytt.":"Databasen svarte ikke. Prøv igjen eller begrens utvalget.");
+    if((r.headers.get("content-type")||"").indexOf("json")<0)throw Error("Innlogging eller tilgang må kontrolleres.");
+    return r.json();
+}
+function error(msg,retry){
+    results.innerHTML='<div class="error" role="alert">'+esc(msg)+' <button type="button">Prøv igjen</button></div>';
+    results.querySelector("button").onclick=retry;
+}
+function active(g,signal){return g===generation&&!signal?.aborted}
+function updateTotal(o){
+    if(!o)return;
+    total.innerHTML='<strong>'+kr(o.antall)+'</strong><span>treff · samlet '+esc(compact(o.belop))+'</span>'+(num(o.uten)>0?'<span>· '+kr(o.uten)+' uten direkte aksjer</span>':'')+(num(o.flere)>0?'<span class="adv-warn">· '+kr(o.flere)+' mulige dobbeltkandidater med ulike adresser</span>':'');
+    countryOptions(el("land").value,o);
+}
+function updateCaps(a,params){
+    const s=a.stats||{};
+    if(a.areas){geo=a.areas;placeOptions(el("county").value,el("town").value,el("post").value)}
+    const notes=["Datagrunnlag: eierkandidater, skatte- og merkedata 2025. Sortering: "+labels[el("sort").value]+" · høyest først."];
+    if(a.version)notes.push("Oppdatert "+String(a.version).slice(0,16).replace("T"," ")+".");
+    if(el("kurs").value==="naa"&&s.naa===false)notes.push("Dagens børskurs er ikke tilgjengelig; viser årsskiftet.");
+    else if(el("kurs").value==="naa"&&s.kursdato)notes.push("Børskurs per "+String(s.kursdato)+".");
+    if(el("familie").checked&&s.familier===false)notes.push("Familiegruppering var ikke tilgjengelig for dette søket.");
+    if(el("aksjer").value==="uten"&&s.uten===false)notes.push("Indeks for personer uten aksjer er ikke tilgjengelig.");
+    $("advStats").textContent=notes.join(" ");
+    Array.from(el("kurs").options).find(o=>o.value==="naa").disabled=s.naa===false;
+    el("familie").disabled=s.familier===false;
+}
+function metricCell(r,k){
+    const v=r[k],posts=num(r.posts),metric=k==="scenario"?"gain":k==="wageplus"?"profit":k,coverage=num(r["n_"+metric]);
+    const partial=posts!==null&&posts>0&&coverage!==null&&coverage<posts&&num(v)!==null;
+    const title=partial?"Delsum: "+coverage+" av "+posts+" eierposter med grunnlag":"";
+    return '<td class="num'+(partial?' adv-warn':'')+'" title="'+esc(title)+'">'+kr(v)+(posts>0&&coverage!==null?'<span class="adv-coverage">'+kr(coverage)+'/'+kr(posts)+'</span>':'')+'</td>';
+}
+function renderList(a,p,g,signal){
+    const rows=Array.isArray(a.rows)?a.rows:[];
+    if(!rows.length){results.innerHTML='<p class="empty">Ingen treff med disse filtrene.</p>';$("advPaging").hidden=true;return}
+    const cols=[p.sort,...["formue","val","profit","income","wage","wageplus","wealth","scenario"].filter(k=>k!==p.sort)];
+    const head=cols.map(k=>'<th class="num"><button type="button" class="adv-sort" data-adv-sort="'+k+'" aria-pressed="'+(k===p.sort)+'">'+esc(labels[k])+(k===p.sort?' ↓':'')+'</button></th>').join("");
+    const body=rows.map((r,i)=>{
+        const url=profile(r),fam=p.familie&&familyRow(r);
+        const person=fam?'<button class="link" type="button" data-adv-family="'+i+'">'+esc(nameText(r))+' ▾</button><div class="adv-family" hidden></div>':url?'<a class="link" href="'+esc(url)+'">'+esc(nameText(r))+'</a>':esc(nameText(r));
+        const meta=[r.ident,r.place,r.country].filter(Boolean).join(" · ");
+        const caution=[r.usikker?"Usikker kandidat":"",num(r.fleks)>0?"Utvidet skattekobling":"",r.merke].filter(Boolean).join(" · ");
+        return '<tr><td class="adv-person">'+person+'<span class="adv-coverage">'+esc(meta)+'</span>'+(caution?'<span class="adv-warn">'+esc(caution)+'</span>':'')+'</td><td class="num">'+(num(r.biggest)===null?"–":pf.format(num(r.biggest)))+'</td>'+cols.map(k=>metricCell(r,k)).join("")+'</tr>';
+    }).join("");
+    results.innerHTML='<div class="table-wrap"><table><thead><tr><th>Personkandidat</th><th class="num">Største andel</th>'+head+'</tr></thead><tbody>'+body+'</tbody></table></div>';
+    results.querySelectorAll("[data-adv-sort]").forEach(b=>b.onclick=()=>{el("sort").value=b.dataset.advSort;navigate("liste")});
+    results.querySelectorAll("[data-adv-family]").forEach(b=>b.onclick=async()=>{
+        const detail=b.parentElement.querySelector(".adv-family");detail.hidden=!detail.hidden;if(detail.hidden||detail.dataset.loaded)return;
+        const r=rows[Number(b.dataset.advFamily)];detail.textContent="Henter familiemedlemmer …";
+        try{
+            const j=await post({...p,id:Number(r.id),version:a.version,page:0},signal);
+            if(!active(g,signal))return;
+            detail.replaceChildren();
+            for(const m of j.medlemmer||[]){
+                const link=document.createElement("a");link.href=profile(m);link.textContent=nameText(m)+" · "+[m.ident,m.place].filter(Boolean).join(" · ")+" · "+compact(m.val);detail.append(link);
+            }
+            if(!detail.childElementCount)detail.textContent="Ingen separate familiemedlemmer tilgjengelige. Bruk vanlig personsøk.";
+            detail.dataset.loaded="1";
+        }catch(e){if(active(g,signal))detail.textContent=e.message||"Kunne ikke hente familiemedlemmer."}
+    });
+    $("advPaging").hidden=false;$("advPrev").disabled=currentPage===0;$("advNext").disabled=!a.more;
+    $("advPage").textContent="Side "+kr(currentPage+1)+" · viser "+kr(currentPage*50+1)+"–"+kr(currentPage*50+rows.length);
+}
+function groupName(k,view){
+    if(view==="land")return landName(k);
+    if(k==="ukjent")return "Ukjent bosted";
+    if(k==="utland")return "Utlandet";
+    return (view==="fylker"?geo?.counties?.[k]:geo?.towns?.[k])||k;
+}
+function drill(k,view){
+    if(view==="land"){if(!k||k==="ukjent")return;el("land").value=k;if(!el("land").value)el("land").add(new Option(landName(k),k,true,true));placeOptions("","","")}
+    else {if(!/^\d{2,4}$/.test(k)){if(k==="utland"){el("land").value="utland";placeOptions("","","")}else return}
+    else {if(el("land").value!=="NO")el("land").value="";placeOptions(k.slice(0,2),k.length===4?k:"","")}}
+    navigate(view==="fylker"&&/^\d{2}$/.test(k)?"kommuner":"liste");
+}
+function groupRows(o,view){
+    const groups={};
+    for(const [k,x] of Object.entries(view==="land"?o.land||{}:o.steder||{})){
+        const id=view==="land"?k||"ukjent":view==="fylker"&&/^\d{4}$/.test(k)?k.slice(0,2):k;
+        const y=groups[id]??={antall:0,belop:0};y.antall+=num(x.antall)||0;y.belop+=num(x.belop)||0;
+    }
+    return Object.entries(groups).sort((a,b)=>b[1].belop-a[1].belop||b[1].antall-a[1].antall||groupName(a[0],view).localeCompare(groupName(b[0],view),"nb"));
+}
+function renderGroups(o,view){
+    const rows=groupRows(o,view),body=rows.map(([k,x],i)=>{
+        const clickable=k!=="ukjent"&&(view==="land"||k==="utland"||/^\d{2,4}$/.test(k));
+        return '<tr><td>'+kr(i+1)+'</td><td>'+(clickable?'<button type="button" class="link" data-adv-drill="'+esc(k)+'">'+esc(groupName(k,view))+'</button>':esc(groupName(k,view)))+'</td><td class="num">'+kr(x.antall)+'</td><td class="num">'+kr(x.belop)+'</td><td class="num">'+(x.antall?kr(x.belop/x.antall):"–")+'</td></tr>';
+    }).join("");
+    results.innerHTML=rows.length?'<div class="table-wrap"><table><thead><tr><th>#</th><th>'+(view==="land"?"Land":view==="fylker"?"Fylke":"Kommune")+'</th><th class="num">Treff</th><th class="num">Samlet kr</th><th class="num">Kr per treff</th></tr></thead><tbody>'+body+'</tbody></table></div>':'<p class="empty">Ingen geografiske treff.</p>';
+    results.querySelectorAll("[data-adv-drill]").forEach(b=>b.onclick=()=>drill(b.dataset.advDrill,view));$("advPaging").hidden=true;
+}
+function polygons(f){const g=f.geometry;return g?.type==="Polygon"?[g.coordinates]:g?.type==="MultiPolygon"?g.coordinates:[]}
+function color(v,m){
+    if(v===null||v===0)return "#25394c";
+    if(v<0)return "#ac7952";
+    const t=m>0?Math.log1p(v)/Math.log1p(m):0;
+    const a=[33,70,93],b=[102,223,195];
+    return "rgb("+a.map((x,i)=>Math.round(x+(b[i]-x)*t)).join(",")+")";
+}
+function drawMap(canvas,features,o,measure,p){
+    const stats=o.steder||{},selected=p.town||p.county;
+    const valid=features.filter(f=>/^\d{4}$/.test(String(f.properties?.kommunenummer??""))&&(!selected||String(f.properties.kommunenummer).startsWith(selected)));
+    if(!valid.length){canvas.textContent="Ingen kartflater for dette området.";return}
+    const projected=(x,y)=>[x*Math.cos(64*Math.PI/180),-y];
+    let x0=Infinity,y0=Infinity,x1=-Infinity,y1=-Infinity;
+    for(const f of valid)for(const poly of polygons(f))for(const ring of poly)for(const xy of ring){
+        if(!Number.isFinite(+xy[0])||!Number.isFinite(+xy[1]))continue;
+        const [x,y]=projected(+xy[0],+xy[1]);x0=Math.min(x0,x);y0=Math.min(y0,y);x1=Math.max(x1,x);y1=Math.max(y1,y)
+    }
+    if(!Number.isFinite(x0)||x1<=x0||y1<=y0){canvas.textContent="Kartgrunnlaget kunne ikke tegnes.";return}
+    const W=900,H=670,pad=15,scale=Math.min((W-pad*2)/(x1-x0),(H-pad*2)/(y1-y0));
+    const px=(x,y)=>{const z=projected(x,y);return [(z[0]-(x1+x0)/2)*scale+W/2,(z[1]-(y1+y0)/2)*scale+H/2]};
+    const ns="http://www.w3.org/2000/svg",svg=document.createElementNS(ns,"svg");svg.setAttribute("viewBox","0 0 "+W+" "+H);svg.setAttribute("role","group");svg.setAttribute("aria-label","Kart over kommuner med aggregert antall eller samlet verdi");
+    const max=Math.max(0,...valid.map(f=>num(stats[String(f.properties.kommunenummer)]?.[measure])||0));
+    for(const f of valid){
+        const k=String(f.properties.kommunenummer),v=stats[k],value=num(v?.[measure]);
+        let d="";
+        for(const poly of polygons(f))for(const ring of poly){
+            let first=true;
+            for(const xy of ring){if(!Number.isFinite(+xy[0])||!Number.isFinite(+xy[1]))continue;const [x,y]=px(+xy[0],+xy[1]);d+=(first?"M":"L")+x.toFixed(1)+","+y.toFixed(1);first=false}
+            if(!first)d+="Z";
+        }
+        if(!d)continue;
+        const path=document.createElementNS(ns,"path");path.setAttribute("d",d);path.setAttribute("fill",color(value,max));path.setAttribute("tabindex","0");path.setAttribute("role","button");
+        const text=groupName(k,"kommuner")+": "+kr(v?.antall)+" treff, "+compact(v?.belop);path.setAttribute("aria-label",text);
+        const title=document.createElementNS(ns,"title");title.textContent=text;path.append(title);path.addEventListener("click",()=>drill(k,"kommuner"));path.addEventListener("keydown",e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();drill(k,"kommuner")}});svg.append(path);
+    }
+    canvas.replaceChildren(svg);
+}
+async function renderMap(o,p,g,signal){
+    $("advPaging").hidden=true;
+    const rows=groupRows(o,"land").filter(([k])=>k!=="NO").slice(0,15);
+    results.innerHTML='<div class="adv-actions" style="margin-top:14px"><label>Farge etter <select id="advMapMeasure"><option value="antall">Antall treff</option><option value="belop">Samlet verdi</option></select></label><span class="small subtle">Trykk på en kommune for å se personer.</span></div><div class="adv-map-legend"><i style="background:#25394c"></i>Ingen / null<i style="background:#21465d"></i>Lav <i style="background:#66dfc3"></i>Høy <i style="background:#ac7952"></i>Negativ verdi</div><div class="adv-map-grid"><div class="adv-map-canvas">Henter kommunegrenser …</div><div class="card"><h3>Utenfor Norge</h3><p class="small subtle">Geografi etter registrert land. Ingen individuelle bosteder vises.</p>'+rows.map(([k,x])=>'<div style="margin:8px 0"><button type="button" class="link adv-map-land" data-land="'+esc(k)+'">'+esc(landName(k))+'</button><div class="small subtle">'+kr(x.antall)+' treff · '+esc(compact(x.belop))+'</div></div>').join("")+'</div></div>';
+    const canvas=results.querySelector(".adv-map-canvas");
+    results.querySelectorAll(".adv-map-land").forEach(b=>b.onclick=()=>drill(b.dataset.land,"land"));
+    try{
+        if(!mapGeo){const r=await fetch("/static/geo/Kommuner-S.geojson",{signal,credentials:"same-origin"});if(!r.ok)throw Error("Kommunekartet kunne ikke hentes.");const j=await r.json();if(!Array.isArray(j.features))throw Error("Ukjent kartformat.");mapGeo=j.features}
+        if(!active(g,signal))return;
+        const select=$("advMapMeasure");drawMap(canvas,mapGeo,o,select.value,p);select.onchange=()=>drawMap(canvas,mapGeo,o,select.value,p);
+    }catch(e){if(active(g,signal))canvas.textContent=e.message||"Kommunekartet kunne ikke hentes. Bruk kommuneoversikten."}
+}
+async function show(params,signal){
+    const g=++generation;currentSignal=signal;params=params instanceof URLSearchParams?params:new URLSearchParams(params||{});setForm(params);
+    currentView=views.includes(params.get("view"))?params.get("view"):"liste";
+    currentPage=currentView==="liste"?Math.min(100000,Math.max(0,parseInt(params.get("page")||"0",10)||0)):0;
+    $("advTabs").querySelectorAll("button").forEach(b=>b.setAttribute("aria-pressed",String(b.dataset.advView===currentView)));
+    $("advPaging").hidden=true;total.textContent="";results.innerHTML="";$("advStats").textContent="";
+    status.textContent="Søker i eierregisteret …";
+    const p=payload();
+    try{
+        // One list query and one grouped query. No per-person network loop or local 20k cutoff.
+        const a=await post({...p,page:currentPage,areas:!geo},signal);
+        if(!active(g,signal))return;
+        updateCaps(a,params);
+        const key=JSON.stringify([p,a.version]);
+        if(currentView==="liste")renderList(a,p,g,signal);
+        status.textContent="Henter samlet antall og geografisk oversikt …";
+        if(!cachedSummary||cachedSummary.key!==key){
+            try{
+                const o=await post({...p,oversikt:true},signal);
+                if(!active(g,signal))return;
+                cachedSummary={key,o};
+            }catch(e){
+                if(!active(g,signal))return;
+                if(currentView==="liste"){status.textContent="Listen er hentet, men samlet antall er ikke tilgjengelig akkurat nå.";return}
+                throw e;
+            }
+        }
+        if(!active(g,signal))return;
+        const o=cachedSummary.o;updateTotal(o);status.textContent="";
+        if(currentView==="kart")await renderMap(o,p,g,signal);
+        else if(currentView!=="liste")renderGroups(o,currentView);
+    }catch(e){if(active(g,signal)){status.textContent="";error(e.message||"Kunne ikke hente data.",()=>show(params,signal))}}
+}
+form.addEventListener("submit",e=>{e.preventDefault();navigate("liste")});
+$("advReset").onclick=()=>{setForm(new URLSearchParams());navigate("liste")};
+$("advQuick").onchange=()=>{el("fra").value=$("advQuick").value;el("til").value=""};
+el("fra").oninput=el("til").oninput=()=>{$("advQuick").value=""};
+el("county").onchange=()=>{placeOptions(el("county").value,"","");if(el("county").value)el("land").value=""};
+el("town").onchange=()=>{placeOptions(el("county").value,el("town").value,"");if(el("town").value)el("land").value=""};
+el("land").onchange=()=>{if(el("land").value&&el("land").value!=="NO")placeOptions("","","")};
+el("scope").onchange=()=>{if(!el("scope").value){el("aksjer").value="";el("tax").checked=false}scopeUI()};
+$("advTabs").querySelectorAll("button").forEach(b=>b.onclick=()=>navigate(b.dataset.advView));
+$("advPrev").onclick=()=>navigate("liste",Math.max(0,currentPage-1));$("advNext").onclick=()=>navigate("liste",currentPage+1);
+window.PortalAdvanced={show,retry:()=>show(new URLSearchParams(location.hash.split("?")[1]||""),currentSignal)};
+})();
+</script>
+</section>
