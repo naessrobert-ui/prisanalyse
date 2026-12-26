@@ -1,12 +1,12 @@
 """Separate test portal installation. No writes to PostgreSQL; legacy /skatt/ unchanged."""
 from pathlib import Path
 import argparse, os, subprocess as sp, sys, tempfile,time,hashlib
-from jinja2 import Environment
+from jinja2 import Environment, FileSystemLoader
 SRC=Path(__file__).resolve().parent
 ROOT=Path.cwd()
 UNIT="prisanalyse-pi-test.service"
 MARK="from skatt_portal_api import register as register_skatt_portal\nregister_skatt_portal(skatt_bp)"
-EXPECTED={"skatt_portal_api.py":"cb1e76b86bb48cc50e825a460b709048f79a1406562622b5761f7ecd06d40b8e","skatt_portal.html":"6fd7a8ef69a86128dcf411e1c53b104c709d566320e3f12dc4047e437fa943f3","search_table.py":"1062511d623e1564c97c38f8abb59eab24e55b803c48cba4e50b229c83bc3eff","nhh_matching.py":"4e810d2e2a4d79e484a3f5b9ecd747ae02f1aabbc20aab4ba6ce2ad748c9eaf0","storting_2025_2029.json":"44974fae5b0cca0248a2fc9a371b34067375d38943f9eac7be319133bedfb9eb"}
+EXPECTED={"nhh_matching.py":["4e810d2e2a4d79e484a3f5b9ecd747ae02f1aabbc20aab4ba6ce2ad748c9eaf0"],"portal_wage.py":["b60615aa64f092c660d976bbeee0a5845b1abd43314c99f0e17de7635cc851d4"],"search_table.py":["eadd740744f27894e267cbe7dfb5ca954e2a4aa4fc40c3daad2a6094c585829a","1062511d623e1564c97c38f8abb59eab24e55b803c48cba4e50b229c83bc3eff"],"skatt_portal.html":["d771931cf45b232c5f9d9b080c887981a86f78937ff30c6fcae4e83a0a2f54d1","6fd7a8ef69a86128dcf411e1c53b104c709d566320e3f12dc4047e437fa943f3"],"skatt_portal_api.py":["824a9d51e315f2d369532e4a2d8ab3fdedbadfc28825a01141503f29fd175059","cb1e76b86bb48cc50e825a460b709048f79a1406562622b5761f7ecd06d40b8e"],"storting_2025_2029.json":["44974fae5b0cca0248a2fc9a371b34067375d38943f9eac7be319133bedfb9eb"]}
 
 def plan():
     route=ROOT/"skatt_routes.py"
@@ -22,14 +22,21 @@ def plan():
     wage=(SRC/"portal_wage.py").read_bytes()
     template=(SRC/"skatt_portal.html").read_bytes()
     roster=(SRC/"storting_2025_2029.json").read_bytes()
-    Environment().parse(template.decode())
+    advanced=(SRC/"portal_advanced.html").read_bytes()
+    company_html=(SRC/"portal_companies.html").read_bytes()
+    company_py=(SRC/"portal_companies.py").read_bytes()
+    jinja=Environment(loader=FileSystemLoader(SRC))
+    for fname in ("skatt_portal.html","portal_advanced.html","portal_companies.html"):
+        jinja.get_template(fname)
+    jinja.get_template("skatt_portal.html").render()
+    compile(company_py,"portal_companies.py","exec")
     compile(src,str(route),"exec");compile(py,"skatt_portal_api.py","exec");compile(search,"search_table.py","exec");compile(matching,"nhh_matching.py","exec");compile(wage,"portal_wage.py","exec")
-    files={route:src.encode(),html:template,ROOT/"skatt_portal_api.py":py,ROOT/"storting_2025_2029.json":roster,ROOT/"search_table.py":search,ROOT/"nhh_matching.py":matching,ROOT/"portal_wage.py":wage}
+    files={route:src.encode(),html:template,ROOT/"skatt_portal_api.py":py,ROOT/"storting_2025_2029.json":roster,ROOT/"search_table.py":search,ROOT/"nhh_matching.py":matching,ROOT/"portal_wage.py":wage,ROOT/"portal_companies.py":company_py,ROOT/"templates/portal_companies.html":company_html,ROOT/"templates/portal_advanced.html":advanced}
     for path,data in files.items():
-        if path.name=="portal_wage.py" and path.exists() and path.read_bytes()!=data:raise RuntimeError("En annen portal_wage.py finnes allerede.")
+        if path.name in ("portal_companies.py","portal_companies.html","portal_advanced.html") and path.exists() and path.read_bytes()!=data:raise RuntimeError("En annen "+path.name+" finnes allerede.")
         if path.name in EXPECTED and path.exists():
             oldhash=hashlib.sha256(path.read_bytes()).hexdigest()
-            if oldhash not in (EXPECTED[path.name],hashlib.sha256(data).hexdigest()):
+            if oldhash not in (*EXPECTED[path.name],hashlib.sha256(data).hexdigest()):
                 raise RuntimeError("Testportalen er endret siden forrige versjon: "+path.name+". Avbrutt.")
     return files
 
@@ -49,13 +56,19 @@ import skatt_portal_api as m
 from flask import Flask,Blueprint
 app=Flask('portal-test',template_folder=sys.argv[1])
 bp=Blueprint('skatt',__name__,url_prefix='/skatt')
-m.register(bp);app.register_blueprint(bp)
+m.register(bp)
+from norges_eiere_2025 import register as register_norges_eiere_2025
+register_norges_eiere_2025(bp)
+app.register_blueprint(bp)
 client=app.test_client()
 def ok(url,json=None):
     r=client.get(url) if json is None else client.post(url,json=json)
     if r.status_code!=200:raise RuntimeError(f'{url.split("?")[0]}: HTTP {r.status_code}')
     return r
-assert b'portal' in ok('/skatt/portal').data.lower()
+page=ok('/skatt/portal').data
+assert b'id="avansert"' in page and b'id="bedrifter"' in page and b'id="bedrift"' in page
+assert b'PortalAdvanced.show' in page and b'PortalCompanies.show' in page
+print("Portal: begge nye innganger er rendret")
 a=ok('/skatt/api/portal/sok?q=kjell%20inge%20r%C3%B8kke').json
 print('Personsøk: ',len(a['hits']),'treff (Røkke-kontroll)')
 if not a['hits']:raise RuntimeError('Personsøk ga ingen treff')
@@ -136,9 +149,26 @@ except RuntimeError as e:
 print('Eiertre: UMA AS,',len(tree['children']),'direkte underposter')
 assert tree['children']
 assert client.post('/skatt/api/portal/eiertre',json={'org':'invalid'}).status_code==400
+payload={'sort':'formue','term':'kjell inge røkke','page':0,'minimum':0,'areas':True,'kurs':'2025'}
+advanced=ok('/skatt/api/norges-eiere-2025',payload).json
+assert isinstance(advanced['rows'],list) and advanced['areas']['counties']
+overview=ok('/skatt/api/norges-eiere-2025',{**payload,'oversikt':True}).json
+assert overview['antall']>=len(advanced['rows']) and 'steder' in overview
+print("Avansert personsøk: filtrert rangering, fylkesvalg og geografisk oversikt OK")
+companies=ok('/skatt/api/portal/bedrifter?q=930217638&scope=registry&sort=name&dir=asc&page=0').json
+assert any(x['org']=='930217638' for x in companies['hits']) and companies['total']>=1
+company=ok('/skatt/api/portal/bedrift?org=930217638&page=0').json
+assert company['company']['org']=='930217638' and isinstance(company['owners'],list)
+assert company['ranking']['val']==tree['ranking']['val'],"Bedriftsverdi avviker fra eiertreet"
+assert company['owners'] and company.get('owner_warning') is None, "Direkte eiere ikke bekreftet: "+str(company.get('owner_warning'))
+print("Bedriftssøk: UMA AS, samme modellverdi og",company['owner_total'],"direkte eiergrupper")
+child_org=tree['children'][0]['org']
+indirect=ok('/skatt/api/portal/bedrift/indirekte?org='+child_org).json
+assert isinstance(indirect['paths'],list)
+print("Indirekte eiere: oppslag OK,",len(indirect['paths']),"stier med kjent eierandel")
 print('Alle API-kontroller OK.')
 """
-    sp.run([sys.executable,"-c",code,str(SRC)],cwd=ROOT,env=env(),check=True,timeout=180)
+    sp.run([sys.executable,"-c",code,str(SRC)],cwd=ROOT,env=env(),check=True,timeout=240)
 
 def http_status(path,post=None):
     args=["curl","-s","-o","/dev/null","-w","%{http_code}","--max-time","6"]
@@ -149,6 +179,9 @@ def auth_check():
     # Non-authenticated local access must be denied, not expose personal data.
     paths=[("/skatt/",None),("/skatt/portal",None),("/skatt/api/portal/sok?q=astrup",None),
            ("/skatt/api/portal/person?kind=owner&id=1&birth=1978",None),("/skatt/api/portal/storting",None),
+           ("/skatt/api/norges-eiere-2025",'{"term":"uma","page":0}'),
+           ("/skatt/api/portal/bedrifter?q=uma",None),("/skatt/api/portal/bedrift?org=930217638",None),
+           ("/skatt/api/portal/bedrift/indirekte?org=930217638",None),
            ("/skatt/api/portal/eiertre",'{"org":"930217638","after":"","kurs":"2025"}')]
     for path,post in paths:
         code=http_status(path,post)
@@ -173,7 +206,7 @@ def apply(files):
     legacy=ROOT/"templates/skatt.html";legacy_before=legacy.read_bytes()
     try:
         for p,data in files.items():put(p,data)
-        sp.run([sys.executable,"-c","import skatt_routes; from flask import Flask; a=Flask('t');a.register_blueprint(skatt_routes.skatt_bp); r={x.rule for x in a.url_map.iter_rules()}; assert '/skatt/' in r and '/skatt/portal' in r and '/skatt/api/portal/storting' in r"],env=env(),cwd=ROOT,check=True)
+        sp.run([sys.executable,"-c","import skatt_routes; from flask import Flask; a=Flask('t');a.register_blueprint(skatt_routes.skatt_bp); r={x.rule for x in a.url_map.iter_rules()}; assert '/skatt/' in r and '/skatt/portal' in r and '/skatt/api/portal/storting' in r and '/skatt/api/portal/bedrifter' in r and '/skatt/api/portal/bedrift' in r and '/skatt/api/portal/bedrift/indirekte' in r"],env=env(),cwd=ROOT,check=True)
         ctl("restart")
         for _ in range(35):
             time.sleep(1)
