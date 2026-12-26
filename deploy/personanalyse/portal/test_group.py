@@ -25,14 +25,19 @@ def test():
     c=Conn();occrow=dict(yrke="Kjøpmann",firma="Butikk",rolle=None,kilder="E24",koblet=False,avvik=False,inntekt=500,formue=200,skatt=150)
     with patch.object(m,"indexed_people",lambda c,n,b:[owner(marks=["NHH · førsteamanuensis"])]),patch.object(m,"tax_for",lambda *a:[]),patch.object(m,"occupations_for",lambda *a:[occrow]),patch.object(m,"holdings",lambda *a:([{"org":"123456789"}],False)):
         result=m.person(c,"group","test person",1978)
-        assert result["metrics"]==dict(income=500,wealth=200,tax=150,share_value=100)
+        assert result["metrics"]==dict(income=500,wealth=200,tax=150,share_value=100,real_wealth=100)
         assert result["holdings"] and len(result["occupations"])==2 and "NHH" in result["source"]
     with patch.object(m,"indexed_people",lambda c,n,b:[owner(),owner(2)]),patch.object(m,"tax_for",lambda *a:[]),patch.object(m,"occupations_for",lambda *a:[occrow]):
         result=m.person(c,"group","test person",1978)
         assert result["metrics"]["share_value"] is None and len(result["owner_candidates"])==2 and not result["holdings"]
     with patch.object(m,"indexed_people",lambda c,n,b:[owner(from_owner=False,posts=0,income=100,wealth=0,marks=["NHH · Professor"])]),patch.object(m,"tax_for",lambda *a:[]),patch.object(m,"occupations_for",lambda *a:[]):
         result=m.person(c,"group","test person",1978)
-        assert result["metrics"]==dict(income=100,wealth=0,tax=None,share_value=None)
+        assert result["metrics"]==dict(income=100,wealth=0,tax=None,share_value=None,real_wealth=0)
+    o=owner(wealth=1000,gain=250,val=600)
+    assert m.real_wealth([o],[o],1000)[0]==1250
+    assert m.real_wealth([o,owner(2)],[o],1000)[0] is None
+    assert m.real_wealth([owner(wealth=None,val=600)],[o],1000)[0]==600
+    assert m.real_wealth([],[],0)[0]==0
     app=Flask("test");bp=Blueprint("skatt",__name__,url_prefix="/skatt");m.register(bp);app.register_blueprint(bp)
     # No-year group request is supported; invalid owner still rejected.
     assert app.test_client().get("/skatt/api/portal/person?kind=owner&id=0&birth=1978").status_code==400
