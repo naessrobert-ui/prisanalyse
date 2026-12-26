@@ -184,9 +184,9 @@ function error(msg,retry){
 function active(g,signal){return g===generation&&!signal?.aborted}
 function updateTotal(o){
     if(!o)return;
-    const gap=o.metric==="gap_kr"||o.metric==="gap_pct";
-    total.innerHTML='<strong>'+kr(o.antall)+'</strong><span>treff'+(gap?'':' · samlet '+esc(compact(o.belop)))+'</span>'+(gap?'<span>· '+kr(o.sammenlignbare)+' med sammenlignbare verdier</span>':'')+(num(o.uten)>0?'<span>· '+kr(o.uten)+' uten direkte aksjer</span>':'')+(num(o.flere)>0?'<span class="adv-warn">· '+kr(o.flere)+' mulige dobbeltkandidater med ulike adresser</span>':'');
-    if(gap){
+    const gap=o.metric==="gap_kr"||o.metric==="gap_pct",hasComparison=o.sammenlignbare!=null;
+    total.innerHTML='<strong>'+kr(o.antall)+'</strong><span>treff'+(gap?'':' · samlet '+esc(compact(o.belop)))+'</span>'+(hasComparison?'<span>· '+kr(o.sammenlignbare)+' av '+kr(o.antall)+' med sammenlignbare verdier</span>':'')+(num(o.uten)>0?'<span>· '+kr(o.uten)+' uten direkte aksjer</span>':'')+(num(o.flere)>0?'<span class="adv-warn">· '+kr(o.flere)+' mulige dobbeltkandidater med ulike adresser</span>':'');
+    if(hasComparison){
         const items=[
             ["Skattbar formue",o.skattbar_formue,false,""],
             ["Reell formue (est.)",o.reell_formue,false,""],
@@ -194,7 +194,7 @@ function updateTotal(o){
             ["Avvik / skattbar formue",o.avvik_pct,true,"adv-gap-value"],
             ["Skattbar / reell formue",o.skattbar_andel_pct,true,""]
         ];
-        total.insertAdjacentHTML("beforeend",'<div class="adv-gap-totals" aria-label="Totalsummer for sammenlignbare treff">'+items.map(([label,value,isPct,cls])=>'<div><small>'+esc(label)+'</small><b class="'+cls+'" title="'+esc(isPct?pctPts(value):kr(value)+' kr')+'">'+esc(isPct?pctPts(value):compact(value))+'</b></div>').join("")+'</div><span class="small subtle">Alle fem tall gjelder de samme '+kr(o.sammenlignbare)+' sammenlignbare treffene. Prosent er forholdet mellom summer, og vises bare ved positiv nevner.</span>');
+        total.insertAdjacentHTML("beforeend",'<div class="adv-gap-totals" aria-label="Totalsummer for sammenlignbare treff">'+items.map(([label,value,isPct,cls])=>'<div><small>'+esc(label)+'</small><b class="'+cls+'" title="'+esc(isPct?pctPts(value):kr(value)+' kr')+'">'+esc(isPct?pctPts(value):compact(value))+'</b></div>').join("")+'</div><span class="small subtle">Alle fem tall gjelder de samme '+kr(o.sammenlignbare)+' av '+kr(o.antall)+' treff med sammenlignbart grunnlag. Prosent er forholdet mellom summer, og vises bare ved positiv nevner.</span>');
     }
     countryOptions(el("land").value,o);
 }
