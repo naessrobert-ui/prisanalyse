@@ -33,7 +33,7 @@ body{overflow-x:hidden}.pilot-banner{background:#132b37;border-bottom:1px solid 
 <div class="grid grid-4 home-grid">
 <a href="#personer" class="card tile"><span class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="7" r="4"/><path d="M5 21v-4a7 7 0 0 1 14 0v4"/></svg></span><h3>Personer</h3><p>Finn personer, eller bruk avansert søk til å rangere formue, lønn, eierskap og geografi.</p><span class="more">Gå til personsøk →</span></a>
 <a href="#bedrifter" class="card tile"><span class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="4" y="3" width="10" height="18" rx="1"/><path d="M14 9h6v12H4M7 7h4M7 11h4M7 15h4M17 13h1M17 17h1"/></svg></span><h3>Bedrifter</h3><p>Søk i selskapsregisteret. Se nøkkeltall, direkte eiere og underliggende eierposter.</p><span class="more">Gå til bedriftssøk →</span></a>
-<a href="#statistikk" class="card tile"><span class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M3 20h18M5 16v-5m5 5V5m5 11V8m5 8V3"/></svg></span><h3>Statistikk og kart</h3><p>Sammenlign kommuner, postnummer, år og inntekts- eller formuesnivåer i dagens analyse.</p><span class="more">Utforsk kart og analyse →</span></a>
+<a href="#statistikk" class="card tile"><span class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M3 20h18M5 16v-5m5 5V5m5 11V8m5 8V3"/></svg></span><h3>Statistikk og kart</h3><p>Se hvor bedriftene er registrert og hvor eierverdiene havner.</p><span class="more">Utforsk kart og analyse →</span></a>
 <a href="#yrker" class="card tile"><span class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="3" y="7" width="18" height="14" rx="2"/><path d="M8 7V4h8v3M3 13h18M10 13v3h4v-3"/></svg></span><h3>Yrker og bransjer</h3><p>Finn yrkesgrupper og sammenlign skattelistetall i dagens yrkesoversikt.</p><span class="more">Utforsk yrker →</span></a></div>
 <div class="band"><div><span class="eyebrow">Tematisk utvalg</span><h3>Stortingsrepresentantene</h3><p>Offisiell representantliste sammenholdt med eierkandidater, der identiteten kan kobles forsvarlig.</p></div><a href="#stortinget" class="old-link">Åpne representantoversikt →</a></div>
 </section>
@@ -72,7 +72,16 @@ body{overflow-x:hidden}.pilot-banner{background:#132b37;border-bottom:1px solid 
 <details><summary>Konsern og regnskapsgrunnlag</summary><p>Konsernregnskap og selskapsregnskap må skilles. Datterselskaper som allerede inngår i konsernverdien skal ikke legges til på nytt. Bokført egenkapital er et regnskapsmål og kan brukes som reserve, ikke en sikker markedsverdi. Eiertre og regnskapskopi forklarer datagrunnlag, men viser ikke nødvendigvis alle beregningskomponenter eller hvilken regnskapstype faktisk ble benyttet.</p></details>
 <details><summary>Identitet og manglende informasjon</summary><p>Treff på navn og fødselsår kan være tvetydige. Profiler med uavklarte koblinger skal ikke slås sammen. Fravær av data betyr ikke at personen mangler eierskap, inntekt eller formue.</p></details></div></div></div>
 </section>
-<section id="statistikk" class="section"><div class="crumb"><a href="#hjem">Oversikt</a>/Statistikk og kart</div><h1 style="font-size:38px">Statistikk og kart</h1><p class="page-intro">Alle eksisterende kart og analyser er fortsatt tilgjengelige. I denne første testportalen åpnes de i den gamle, fullstendige visningen.</p><div class="grid grid-2" style="margin-top:25px"><div class="card tile"><span class="eyebrow">Eksisterende verktøy</span><h3>Skattekart</h3><p>Velg kommune eller postnummer, år, mål og sammenligning. Bevar dagens analyser og detaljer.</p><a class="old-link" href="/skatt/">Åpne skattekartet →</a></div><div class="card tile"><span class="eyebrow">Eksisterende verktøy</span><h3>Rikingkart og eieranalyse</h3><p>Bruk den eksisterende knappen Rikingkart på skattesiden. Den er fortsatt uendret.</p><a class="old-link" href="/skatt/">Åpne dagens skatteside →</a></div></div></section>
+<section id="statistikk" class="section">
+  <div class="crumb"><a href="#hjem">Oversikt</a>/Statistikk og kart</div>
+  <h1 style="font-size:38px">Statistikk og kart</h1>
+  <p class="page-intro">Se hvor selskaper er registrert, og hvor eierne bor. Sammenlign aggregerte nøkkeltall på tvers av Norge – uten å lete opp enkeltpersoner eller selskaper.</p>
+  <div class="grid grid-2" style="margin-top:25px">
+    <a href="#bedriftskart" class="card tile"><span class="eyebrow">BEDRIFTENES GEOGRAFI</span><span class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M3 21V9l7-4v16M10 10h11v11M6 12h1m-1 4h1m6-2h2m2 0h2m-6 4h2m2 0h2M2 21h20"/></svg></span><h3>Bedriftene</h3><p>Antall selskaper, omsetning, resultat, lønnsomhet og beregnede verdier etter registrert geografi og næring.</p><span class="more">Åpne bedriftskart →</span></a>
+    <a href="#eierstatistikk" class="card tile"><span class="eyebrow">EIERNES GEOGRAFI</span><span class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="6" r="3"/><path d="M6 17v-2a6 6 0 0 1 12 0v2M4 17h16v4H4z"/></svg></span><h3>Eierne</h3><p>Eierskap, inntekt, aksjeformue, skattbar og estimert reell formue etter registrert bosted.</p><span class="more">Åpne eierkart →</span></a>
+  </div>
+  <div class="card" style="margin-top:20px"><h3>Historiske skattelister</h3><p class="subtle">Det eksisterende skattekartet med historiske skattetall, årganger og detaljer er fortsatt tilgjengelig.</p><a class="old-link" href="/skatt/">Åpne historisk skattekart →</a></div>
+</section>
 <section id="yrker" class="section"><div class="crumb"><a href="#hjem">Oversikt</a>/Yrker og bransjer</div><h1 style="font-size:38px">Yrker og bransjer</h1><p class="page-intro">Yrkeslistene og eksisterende sammenligning beholdes i denne piloten.</p><div class="card" style="margin-top:25px"><h3>Åpne yrkesoversikten</h3><p class="subtle">Velg «Yrker» på dagens skatteside for å se dokumenterte yrkeskategorier. En separat, kildebelagt bransjeanalyse kan legges til etter at datagrunnlaget er avklart.</p><a class="old-link" href="/skatt/">Åpne dagens skatteside →</a></div></section>
 <section id="stortinget" class="section" aria-busy="false"><div class="crumb"><a href="#hjem">Oversikt</a>/Stortinget</div><h1 style="font-size:38px">Stortinget · eierinteresser</h1><p class="page-intro">Offisielle representantopplysninger og tilgjengelige eierdata, med status for hver kobling.</p><div class="callout">Sammenfall og forskjeller mellom kilder er kontrollpunkter, ikke dokumentasjon på regelbrudd eller interessekonflikt. Registreringsplikten har avgrensninger. § 9-opplysninger viser det offisielle registeret per 2. januar 2026, ikke en påstand om dagens eierskap. Kildene kan gjelde forskjellige datoer, og uavklarte treff skal ikke behandles som sikre.</div>
 <div class="grid grid-3" id="mpKpis" style="margin-top:18px" hidden></div>
@@ -81,6 +90,8 @@ body{overflow-x:hidden}.pilot-banner{background:#132b37;border-bottom:1px solid 
 <div class="table-wrap"><table class="wide-table"><thead><tr><th>Representant</th><th>Parti</th><th>Valgkrets</th><th>Kobling</th><th class="num">Beregnet aksjeverdi</th><th>§ 9-interesser · 02.01.2026</th><th>Merknad</th></tr></thead><tbody id="mpRows"></tbody></table></div><p class="small subtle" style="margin-top:16px">En kandidat kan åpnes for nærmere kontroll når det finnes nøyaktig ett eiertreff. Dette er ikke i seg selv en identitetsbekreftelse.</p></div></div></section>
 {% include "portal_advanced.html" %}
 {% include "portal_companies.html" %}
+{% include "portal_company_stats.html" %}
+{% include "portal_owner_stats.html" %}
 </main><footer class="footer">PRISANALYSE · Skatt &amp; eierskap · Innlogget testportal · Kun lesing</footer>
 <script>
 "use strict";
@@ -129,9 +140,9 @@ function showPage(){
  const g=++routeGeneration;treeGeneration++;if(routeController)routeController.abort();routeController=new AbortController();const signal=routeController.signal;
  let hash=location.hash.slice(1)||"hjem";
  const cut=hash.indexOf("?");let view=cut<0?hash:hash.slice(0,cut),params=query(cut<0?"":hash.slice(cut+1));
- if(!["hjem","personer","avansert","person","bedrifter","bedrift","statistikk","yrker","stortinget"].includes(view))view="hjem";
+ if(!["hjem","personer","avansert","person","bedrifter","bedrift","statistikk","bedriftskart","eierstatistikk","yrker","stortinget"].includes(view))view="hjem";
  document.querySelectorAll(".section").forEach(s=>s.classList.toggle("active",s.id===view));
- document.querySelectorAll(".nav a").forEach(a=>{if(a.getAttribute("href")==="#"+(["person","avansert"].includes(view)?"personer":view==="bedrift"?"bedrifter":view))a.setAttribute("aria-current","page");else a.removeAttribute("aria-current");});
+ document.querySelectorAll(".nav a").forEach(a=>{if(a.getAttribute("href")==="#"+(["person","avansert"].includes(view)?"personer":view==="bedrift"?"bedrifter":["bedriftskart","eierstatistikk"].includes(view)?"statistikk":view))a.setAttribute("aria-current","page");else a.removeAttribute("aria-current");});
  if(view==="personer"){lastSearch=params.get("q")||"";$("personSearch").elements.namedItem("q").value=lastSearch;for(const k of gapKeys)$("personSearch").elements.namedItem(k).value=params.get(k)||"";if(gapKeys.some(k=>params.has(k)))$("wealthGapFilters").open=true;lastSearchHash=route("personer",params);searchPeople(lastSearch,g,signal,params);}
  else if(view==="avansert"){lastSearchHash=route("avansert",params);window.PortalAdvanced.show(params,signal);}
  else if(view==="person"){const id=params.get("id"),kind=params.get("kind"),birth=params.get("birth")||"";
@@ -139,6 +150,8 @@ function showPage(){
  $("returnToSearch").href=lastProfileOrigin;$("returnToSearch").textContent=lastProfileOrigin.startsWith("#bedrift")?"Bedrifter":lastProfileOrigin==="#stortinget"?"Stortinget":"Personer";
  loadProfile(kind,id,birth,params.get("tab"),g,signal);}
  else if(view==="bedrifter"||view==="bedrift"){lastCompanyHash=route(view,params);window.PortalCompanies.show(view,params,signal);}
+ else if(view==="bedriftskart"){window.portalCompanyStats.show(params,signal);}
+ else if(view==="eierstatistikk"){window.PortalOwnerStats.show(params,signal);}
  else if(view==="stortinget"){loadMP(g,signal);}
  lastView=view;window.scrollTo(0,0);
 }
