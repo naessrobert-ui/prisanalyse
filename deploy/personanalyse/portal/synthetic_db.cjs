@@ -1,4 +1,4 @@
-const {PGlite}=require('./testnode/node_modules/@electric-sql/pglite'),readline=require('readline');
+const {PGlite}=require('../portal-table/testnode/node_modules/@electric-sql/pglite'),readline=require('readline');
 (async()=>{
 const db=new PGlite();
 await db.exec(`
@@ -20,6 +20,9 @@ INSERT INTO skatt.yrkesoek_2025 VALUES('Test 001','test 001',1970,'Kjøpmann','R
 INSERT INTO skatt.yrkesoek_2025 VALUES('Ukjent Eier','ukjent eier',1980,'Kjøpmann','REMA 1000',NULL,'E24',false,false,700,800,200);
 INSERT INTO eierskap.person_arsdata_2025 VALUES(121,'test 002','1970',1,1,999999,NULL,100,100,999999);
 INSERT INTO eierskap.merke_2025 VALUES(121,'NHH');
+ALTER TABLE eierskap.person_arsdata_2025 ADD COLUMN gain numeric;
+ALTER TABLE eierskap.utenaksjer_2025 ADD COLUMN gain numeric;
+UPDATE eierskap.person_arsdata_2025 SET gain=val/2;
 `);
 console.log(JSON.stringify({ready:true}));
 const rl=readline.createInterface({input:process.stdin,crlfDelay:Infinity});
