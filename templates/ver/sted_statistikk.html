@@ -1,0 +1,104 @@
+<style>
+#tab-stedstatistikk .ps-head { margin: 6px 0 18px; }
+#tab-stedstatistikk .ps-head h2 { margin: 0 0 6px; font-size: 1.5rem; }
+#tab-stedstatistikk .ps-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px; }
+#tab-stedstatistikk .ps-card { background:#fff; border:1px solid #e0e5eb; border-radius:14px; padding:18px; min-width:0; }
+#tab-stedstatistikk .ps-card h3 { margin:0; font-size:1.12rem; color:#14213d; }
+#tab-stedstatistikk .ps-dates, #tab-stedstatistikk .ps-note { color:#65778c; font-size:.85rem; line-height:1.5; }
+#tab-stedstatistikk .ps-metric { border-top:1px solid #edf0f3; margin-top:15px; padding-top:15px; }
+#tab-stedstatistikk .ps-value { display:flex; flex-wrap:wrap; align-items:baseline; justify-content:space-between; gap:6px; margin:3px 0; color:#14213d; }
+#tab-stedstatistikk .ps-value strong { font-size:1.75rem; font-variant-numeric:tabular-nums; }
+#tab-stedstatistikk .ps-compare { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-top:10px; }
+#tab-stedstatistikk .ps-comp { background:#f4f6f8; border-radius:8px; padding:10px; font-size:.82rem; color:#42566b; }
+#tab-stedstatistikk .ps-comp b { display:block; margin:3px 0; color:#14213d; }
+#tab-stedstatistikk details { margin-top:14px; }
+#tab-stedstatistikk summary { cursor:pointer; font-weight:600; color:#095b88; padding:5px 0; }
+#tab-stedstatistikk .ps-table-wrap { overflow:auto; max-height:320px; margin-top:8px; }
+#tab-stedstatistikk table { border-collapse:collapse; width:100%; text-align:right; font-size:.8rem; white-space:nowrap; }
+#tab-stedstatistikk td, #tab-stedstatistikk th { padding:7px; border-bottom:1px solid #eef1f3; }
+#tab-stedstatistikk th:first-child,#tab-stedstatistikk td:first-child { text-align:left; }
+#tab-stedstatistikk .ps-retry { border:1px solid #b5c4d4; color:#095b88; background:#fff; padding:7px 13px; border-radius:6px; cursor:pointer; }
+@media(max-width:650px){ #tab-stedstatistikk .ps-grid { grid-template-columns:1fr; } #tab-stedstatistikk .ps-card { padding:14px; } }
+</style>
+<section class="tab" id="tab-stedstatistikk" aria-label="Statistikk">
+  <div class="ps-head"><h2>Hvordan har været vært?</h2>
+    <p class="ps-note">Se nedbør og temperatur hittil i måneden og året, sammenlignet med tidligere år.</p>
+  </div>
+  <div id="ps-content" aria-live="polite"></div>
+</section>
+<script>
+(function(){
+  'use strict';
+  const root=document.getElementById('ps-content');
+  let lastKey='', pending=null, latest=0;
+  const nf=new Intl.NumberFormat('nb-NO',{maximumFractionDigits:1});
+  const fmt=(v,k)=>v==null?'—':nf.format(v)+(k==='rain'?' mm':' °C');
+  const signed=(v)=> (v>0?'+':'')+nf.format(v);
+  const node=(tag,cls,txt)=>{const n=document.createElement(tag);if(cls)n.className=cls;if(txt!=null)n.textContent=txt;return n};
+  const labelDate=v=>{if(!v)return ''; const a=v.split('-');return a.length===3?a[2]+'.'+a[1]+'.'+a[0]:v;};
+  function cov(a){return a.expected ? a.days+' av '+a.expected+' døgn'+(a.complete?'':' · ufullstendig'):'Ingen ferdige døgn i perioden'}
+  function display(a,key){return a.value==null?'—':fmt(a.value,key)+(a.complete?'':' *')}
+  function comp(box,title,current,b,key,normal){
+    const d=node('div','ps-comp'); d.append(node('span','',title),node('b','',b? (normal?fmt(b.value,key):display(b,key)):'—'));
+    if(b){
+      let s=normal?b.years+' komplette år':cov(b);
+      if(current.complete&&(normal||b.complete)&&b.value!=null){
+        const diff=current.value-b.value;
+        s+=(key==='rain'&&b.value>0?' · '+signed(100*diff/b.value)+' %':' · '+signed(diff)+(key==='rain'?' mm':' °C'));
+      }
+      d.append(node('span','',s));
+    }else d.append(node('span','','Ikke sammenlignbart grunnlag'));
+    box.append(d);
+  }
+  function card(title,p){
+    const c=node('article','ps-card');c.append(node('h3','',title),node('div','ps-dates',p.start<=p.end?labelDate(p.start)+' – '+labelDate(p.end):'Ingen avsluttede døgn ennå'));
+    for(const key of ['rain','temp']){
+      const a=p.metrics[key],m=node('div','ps-metric');
+      m.append(node('div','',key==='rain'?'Nedbør':'Gjennomsnittstemperatur'));
+      const value=node('div','ps-value'); value.append(node('strong','',display(a.current,key)),node('span','ps-note',cov(a.current)));m.append(value);
+      const b=node('div','ps-compare');comp(b,'Samme periode i fjor',a.current,a.last,key,false);comp(b,'Normal 1991–2020',a.current,a.normal,key,true);m.append(b);c.append(m);
+    }
+    if(p.detail.length){
+      const d=node('details','');d.append(node('summary','','Vis målinger og fjoråret'));
+      const w=node('div','ps-table-wrap'),t=node('table',''),h=node('tr','');
+      ['Dato','Nedbør','I fjor','Temp.','I fjor'].forEach(v=>h.append(node('th','',v)));t.append(h);
+      p.detail.forEach(row=>{const tr=node('tr','');[labelDate(row.label),display(row.rain.current,'rain'),display(row.rain.last,'rain'),display(row.temp.current,'temp'),display(row.temp.last,'temp')].forEach(v=>tr.append(node('td','',v)));t.append(tr)});
+      w.append(t);d.append(w,node('p','ps-note','* Ufullstendig måledekning. Manglende målinger regnes ikke som null.'));c.append(d);
+    }
+    return c;
+  }
+  function render(d,sted,q){
+    root.replaceChildren();
+    if(d.status!=='ok'){
+      root.append(node('p','ps-note',d.reason||'Statistikk er utilgjengelig akkurat nå.'));
+      const retry=node('button','ps-retry','Prøv igjen');retry.type='button';retry.onclick=()=>{lastKey='';show(sted,q)};root.append(retry);return;
+    }
+    root.append(node('h3','',d.name),node('p','ps-note','Målestasjon: '+d.station.name+' · '+d.station.id+' · ca. '+nf.format(d.station.km)+' km fra valgt sted. Lokale forhold kan avvike.'));
+    const grid=node('div','ps-grid');grid.append(card('Hittil i måneden',d.month),card('Hittil i år',d.year));root.append(grid);
+    if(d.month_reference&&Object.keys(d.month_reference).length){
+      const detail=node('details','ps-card');detail.append(node('summary','','Referanse for hele kalendermåneden'));
+      for(const [k,v] of Object.entries(d.month_reference)){
+        detail.append(node('p','ps-note',(k==='rain'?'Nedbør: ':'Middeltemperatur: ')+fmt(v.value,k)+' · referanseperiode '+[].concat(v.period).join('–')));
+      }
+      detail.append(node('p','ps-note','Hele måneden, ikke sammenlignet med et ufullstendig månedsutvalg.'));root.append(detail);
+    }
+    root.append(node('p','ps-note',d.note+' Prosentavvik for nedbør og temperaturforskjell i grader vises bare ved komplett måledekning.'));
+    root.append(node('p','ps-note','Kilde: MET/Frost. Se også landsdekkende værstatistikk under Klima.'));
+  }
+  async function show(sted,q){
+    if(!root||!sted)return;
+    const params=new URLSearchParams(typeof q==='string'?q:'');params.set('mode','sted-statistikk');
+    const key=String(sted)+'?'+params.toString();
+    if(lastKey===key||pending===key)return;
+    const token=++latest;pending=key;root.replaceChildren(node('p','ps-note','Henter målehistorikk …'));
+    try{
+      const r=await fetch('/ver/api/varsel/'+encodeURIComponent(sted)+'?'+params.toString(),{cache:'no-store'});
+      if(!r.ok)throw new Error('http');
+      const d=await r.json();if(token!==latest)return;
+      lastKey=d.status==='ok'?key:'';render(d,sted,q);
+    }catch(e){if(token===latest)render({status:'unavailable',reason:'Kunne ikke hente statistikken.'},sted,q)}
+    finally{if(token===latest)pending=null}
+  }
+  window.PlaceStatistics={show};
+})();
+</script>
