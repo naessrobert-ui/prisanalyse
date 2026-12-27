@@ -413,6 +413,7 @@ a.chip{text-decoration:none;color:inherit}
 .ms-hint,.ms-load{font-size:.85rem;color:var(--muted);padding-top:8px}
 @media (max-width:700px){.ms-row{grid-template-columns:minmax(84px,1.2fr) repeat(4,1fr) 22px}.ms-day .wi{width:24px;height:24px}.ms-day b{font-size:.88rem}}
 </style>
+{% if request.args.get('mode') == 'statistikk-test' %}{% include "ver/nedbor_sammenligning.html" %}{% endif %}
 </head>
 <body>
 <div class="sky" id="sky">
@@ -440,6 +441,9 @@ a.chip{text-decoration:none;color:inherit}
     <button class="tab-btn" data-tab="varsel"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8.5" r="3.5"/><path d="M9 2v1.2M3.2 8.5H2M4.9 4.4l.9.9M13.1 4.4l-.9.9"/><path d="M8.5 20h8.5a4 4 0 0 0 0-8 5 5 0 0 0-9.4 1.6A3.2 3.2 0 0 0 8.5 20z"/></svg>Varsel</button>
     <button class="tab-btn" data-tab="aktivitet"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h4l3-7 4 14 3-7h4"/></svg>Aktivitet</button>
     <button class="tab-btn" data-tab="reis"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 3 3 10.5l7 2.5 2.5 7L21 3z"/><path d="M10 13l4.5-4.5"/></svg>Reis</button>
+{% if request.args.get('mode') == 'statistikk-test' %}
+    <button class="tab-btn" data-tab="stedstatistikk"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 20h16M6 17v-5m6 5V7m6 10V3"/></svg>Statistikk</button>
+{% endif %}
     <a class="tab-btn" href="/ver/avis"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M6 8h12M6 12h5v4H6zM14 12h4m-4 4h4"/></svg>Avis</a>
     <a class="tab-btn" href="/ver/klima"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 20v-8M11 20V5M17 20v-5M3 20h18"/></svg>Klima</a>
     <button class="tab-btn" data-tab="sno"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v20M3.4 7l17.2 10M3.4 17 20.6 7M9 3.5l3 2 3-2M9 20.5l3-2 3 2"/></svg>Snø</button>
@@ -499,6 +503,7 @@ a.chip{text-decoration:none;color:inherit}
       </div>
     </div>
   </section>
+{% if request.args.get('mode') == 'statistikk-test' %}{% include "ver/sted_statistikk.html" %}{% endif %}
 </main>
 
 <footer class="wrap" id="footer">
@@ -519,6 +524,17 @@ const FORHAAND = {{ forhaand | tojson }};
  * fargestripene og værlukene bruker de samme timene, så de aldri motsier hverandre. */
 const $ = id => document.getElementById(id);
 const Q = location.search;
+const STAT_TEST = new URLSearchParams(Q).get('mode') === 'statistikk-test';
+const cleanParams = new URLSearchParams(Q);
+if (STAT_TEST) cleanParams.delete('mode');
+const STORE_Q = cleanParams.toString() ? '?' + cleanParams.toString() : '';
+function keepStatTest(url){
+  if (!STAT_TEST) return url;
+  const u=new URL(url,location.origin);
+  if (u.origin!==location.origin) return url;
+  u.searchParams.set('mode','statistikk-test');
+  return u.pathname+u.search+u.hash;
+}
 const hh = h => String(h).padStart(2, '0');
 const WD = ['søndag','mandag','tirsdag','onsdag','torsdag','fredag','lørdag'];
 const WDS = ['søn','man','tir','ons','tor','fre','lør'];
@@ -699,7 +715,7 @@ function renderHero(){
       <div class="cond">${esc(now.text || '')} ${now.feels_like != null ? `<span class="m">· føles som ${Math.round(now.feels_like)}°</span>` : ''}</div>
       <div class="facts">
         ${now.wind != null ? `<span>${arrow}${Math.round(now.wind)}${now.gust != null ? ` (${Math.round(now.gust)})` : ''} m/s${now.wind_dir != null ? ' fra ' + dirName(now.wind_dir) : ''}</span>` : ''}
-        ${obs}
+        ${obs}${STAT_TEST && typeof renderRainComparison === 'function' ? renderRainComparison(D, STED_INFO) : ''}
         <span>${sunLine()}</span>
       </div>
     </div>
@@ -1158,6 +1174,7 @@ function go(tab){
   document.querySelectorAll('.tab').forEach(s => s.classList.toggle('on', s.id === 'tab-' + tab));
   $('hero').style.display = tab === 'varsel' ? '' : 'none';
   if (tab === 'aktivitet') renderAktivitet();
+  if (tab === 'stedstatistikk' && STAT_TEST && window.PlaceStatistics) window.PlaceStatistics.show(STED, Q);
   window.scrollTo({ top: 0 });
 }
 document.querySelectorAll('.tab-btn[data-tab]').forEach(b => b.onclick = () => go(b.dataset.tab));
@@ -1212,7 +1229,7 @@ else if (startTab) go(startTab);
 {% raw %}
 /* Mine steder: knapper øverst og tabell nederst (felles modul med resten av værsidene) */
 (function () {
-  try { MineSteder.add({ name: STED_INFO.name, lat: STED_INFO.lat, lon: STED_INFO.lon, href: '/ver/varsel/' + STED + Q }); } catch (_) {}
+  try { MineSteder.add({ name: STED_INFO.name, lat: STED_INFO.lat, lon: STED_INFO.lon, href: '/ver/varsel/' + STED + STORE_Q }); } catch (_) {}
   const iconFn = (sym) => sym ? `<img class="wi" src="/static/ver/ikoner/${sym}.svg" alt="" loading="lazy">` : '';
   MineSteder.render(document.getElementById('msList'), iconFn);
   const esc2 = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -1221,12 +1238,12 @@ else if (startTab) go(startTab);
   PLACES.forEach(p => { if (!liste.some(q => Math.abs(q.lat - p.lat) < 0.01 && Math.abs(q.lon - p.lon) < 0.01)) liste.push({ name: p.name, lat: p.lat, lon: p.lon, href: '/ver/varsel/' + p.id }); });
   const her = p => Math.abs(p.lat - STED_INFO.lat) < 0.01 && Math.abs(p.lon - STED_INFO.lon) < 0.01;
   document.getElementById('places').innerHTML = liste.slice(0, 6).map(p =>
-    `<a class="chip${her(p) ? ' on' : ''}" href="${esc2(p.href || MineSteder.punktUrl(p.name, p.lat, p.lon))}">${esc2(String(p.name).split(',')[0])}</a>`).join('');
+    `<a class="chip${her(p) ? ' on' : ''}" href="${esc2(keepStatTest(p.href || MineSteder.punktUrl(p.name, p.lat, p.lon)))}">${esc2(String(p.name).split(',')[0])}</a>`).join('');
 
   // Stedssøk: alle steder får denne siden (Yr i Norge, Open-Meteo ellers).
   const input = document.getElementById('stedInput'), box = document.getElementById('stedTreff');
   let timer = null, nr = 0;
-  const url = it => MineSteder.punktUrl(String(it.name || '').split(',')[0].trim() || 'Valgt sted', it.lat, it.lon);
+  const url = it => keepStatTest(MineSteder.punktUrl(String(it.name || '').split(',')[0].trim() || 'Valgt sted', it.lat, it.lon));
   async function sok() {
     const q = input.value.trim(), mitt = ++nr;
     if (q.length < 2) { box.hidden = true; return; }
