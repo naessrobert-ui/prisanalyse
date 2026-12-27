@@ -111,3 +111,33 @@ def test_sparse_unmatched_extreme_not_dropped():
     raw=[rad(SID,"air_temperature",DAY+timedelta(hours=h),3.0) for h in range(0,18,3)]
     qc._cache.clear()
     assert qc.filter_daily([d],META,lambda *a:raw,kn._dag)==[d]
+
+
+def test_incomplete_but_strongly_disagreeing_road_record_held_out():
+    d=rad(SID,qc.DAY_ELEMENTS[0],DAY,-39.7)
+    raw=[rad(SID,"air_temperature",DAY+timedelta(hours=h),-1.9) for h in range(8)]
+    qc._cache.clear()
+    assert qc.filter_daily([d],META,lambda *a:raw,kn._dag)==[]
+
+
+def test_repeated_known_sensor_floor_with_unconfirmed_adjacent_day():
+    d1=rad(SID,qc.DAY_ELEMENTS[0],DAY,-39.9)
+    d2=rad(SID,qc.DAY_ELEMENTS[0],DAY+timedelta(days=1),-39.8)
+    t=DAY+timedelta(hours=10)
+    raw=[rad(SID,"air_temperature",t+timedelta(hours=h),v) for h,v in [(-1,3),(0,-39.9),(1,2)]]
+    # Day 2: incomplete episode boundary; normal measurements elsewhere.
+    raw += [rad(SID,"air_temperature",t+timedelta(days=1,hours=h),v) for h,v in
+            [(-7,1),(-6,2),(-5,1),(0,-39.8),(1,-39.8),(5,1)]]
+    qc._cache.clear()
+    assert qc.filter_daily([d1,d2],META,lambda *a:raw,kn._dag)==[]
+
+
+def test_known_sensor_fault_does_not_remove_supported_real_cold():
+    d1=rad(SID,qc.DAY_ELEMENTS[0],DAY,-39.9)
+    d2=rad(SID,qc.DAY_ELEMENTS[0],DAY+timedelta(days=1),-39.8)
+    t=DAY+timedelta(hours=10)
+    raw=[rad(SID,"air_temperature",t+timedelta(hours=h),v) for h,v in [(-1,3),(0,-39.9),(1,2)]]
+    raw += [rad(SID,"air_temperature",t+timedelta(days=1,hours=h),v) for h,v in
+            [(-3,-30),(-2,-34),(-1,-36),(0,-39.8),(1,-39.5),(2,-38),(3,-35),(4,-33)]]
+    qc._cache.clear()
+    assert qc.filter_daily([d1,d2],META,lambda *a:raw,kn._dag)==[d2]
