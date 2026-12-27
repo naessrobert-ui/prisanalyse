@@ -1,0 +1,142 @@
+<style>
+/* Collapsed by default; no extra hero panel until the reader asks for it. */
+.raincmp{color:var(--ink);max-width:360px;width:100%;min-width:0}
+.raincmp summary{display:flex;align-items:flex-start;gap:7px;cursor:pointer;color:var(--rainT);font-size:.88rem;line-height:1.4;list-style:none}
+.raincmp summary::-webkit-details-marker{display:none}
+.raincmp summary::marker{content:""}
+.raincmp summary:focus-visible{outline:2px solid var(--rainT);outline-offset:3px;border-radius:4px}
+.raincmp summary .rc-chevron{display:inline-block;line-height:1.3;min-width:10px;font-size:1.1em;transition:transform .15s ease}
+.raincmp[open] summary .rc-chevron{transform:rotate(90deg)}
+.raincmp summary .rc-summary{min-width:0}
+.raincmp .rc-body{margin:8px 0 4px;padding:12px;border:1px solid var(--line);background:var(--card);border-radius:12px;color:var(--ink);font-size:.8rem}
+.raincmp .rc-title{font-size:.86rem;font-weight:700;margin:0 0 4px}
+.raincmp .rc-meta{margin:4px 0;color:var(--muted)}
+.raincmp .rc-legend{display:flex;gap:7px 12px;flex-wrap:wrap;margin:8px 0;color:var(--muted)}
+.raincmp .rc-legend span{display:inline-flex;align-items:center;gap:4px}
+.raincmp .rc-legend i{display:inline-block;width:12px;height:10px;border-radius:2px;background:var(--rain)}
+.raincmp .rc-legend .rc-ref{background:transparent;border:1.4px dashed var(--rainT)}
+.raincmp .rc-legend .rc-missing{background:transparent;border-bottom:2px dotted var(--muted)}
+.raincmp .rc-chart{width:100%;overflow-x:auto;scrollbar-width:thin}
+.raincmp .rc-chart svg{display:block;min-width:100%;height:auto}
+.raincmp .rc-grid{stroke:var(--line);stroke-width:1}
+.raincmp .rc-axis{fill:var(--muted);font-size:10px}
+.raincmp .rc-measured{fill:var(--rain)}
+.raincmp .rc-forecast{stroke:var(--rainT);stroke-width:1.4;stroke-dasharray:3 2;fill:none}
+.raincmp .rc-gap{stroke:var(--muted);stroke-width:1.5;stroke-dasharray:1 2}
+.raincmp .rc-zero{stroke:var(--rain);stroke-width:1.5}
+.raincmp .rc-table{margin-top:8px}
+.raincmp .rc-table summary{font-size:.76rem;color:var(--muted)}
+.raincmp .rc-table table{width:100%;border-collapse:collapse;text-align:right;margin:6px 0 0;font-size:.76rem}
+.raincmp .rc-table th,.raincmp .rc-table td{padding:4px 3px;border-bottom:1px solid var(--line)}
+.raincmp .rc-table th:first-child,.raincmp .rc-table td:first-child{text-align:left}
+.raincmp .rc-unavailable{color:var(--muted);font-size:.82rem}
+@media(max-width:560px){.raincmp{max-width:100%}}
+@media(prefers-reduced-motion:reduce){.raincmp summary .rc-chevron{transition:none}}
+</style>
+{% raw %}
+<script>
+(function () {
+  "use strict";
+  const num = value => typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null;
+  const timestamp = value => typeof value === 'string' && /(?:Z|[+-]\d\d:\d\d)$/.test(value) && Number.isFinite(Date.parse(value)) ? Date.parse(value) : null;
+  const fmt = value => value.toLocaleString('nb-NO', {minimumFractionDigits:1, maximumFractionDigits:1});
+  const esc = value => String(value).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  function buildRainComparison(D) {
+    if (!D || !Array.isArray(D.today) || !D.observed || !D.observed.station) return null;
+    const run = timestamp(D.reference_run);
+    const now = timestamp(D.generated_at);
+    const date = typeof D.generated_at === 'string' ? D.generated_at.slice(0,10) : null;
+    const byTime = new Map();
+    for (const h of D.today) {
+      if (!h || h.past !== true) continue;
+      const t = timestamp(h.time);
+      if (t === null || (now !== null && t+3600000>now) || (date && h.time.slice(0,10)!==date)) continue;
+      const row = {
+        time:t, label:h.time.slice(11,16), sourceTime:h.time,
+        observed:num(h.obs_rain),
+        reference:run !== null && run<=t ? num(h.ref_rain) : null,
+        google:run !== null && run<=t ? num(h.g_rain) : null
+      };
+      if (!byTime.has(t)) byTime.set(t,row);
+      else { // Conflicting duplicates never add rain twice or invent a value.
+        const old=byTime.get(t);
+        for (const k of ['observed','reference','google']) if (old[k]!==row[k]) old[k]=null;
+      }
+    }
+    const hours=[...byTime.values()].sort((a,b)=>a.time-b.time);
+    const matched=hours.filter(h=>h.observed!==null && h.reference!==null);
+    const nObs=hours.filter(h=>h.observed!==null).length;
+    if (!nObs || !hours.length) return null;
+    const m = matched.reduce((s,h)=>s+h.observed,0);
+    const y = matched.reduce((s,h)=>s+h.reference,0);
+    const g = matched.length>0 && matched.every(h=>h.google!==null)
+      ? matched.reduce((s,h)=>s+h.google,0) : null;
+    const delta = Math.round((m-y)*10)/10;
+    return {hours,nObs,matched:matched.length,measured:m,forecast:y,google:g,delta,run,
+      percent:y>=1 ? Math.round((m-y)/y*100) : null,
+      complete:matched.length===hours.length};
+  }
+  function referenceLabel(run, zone) {
+    if (run===null) return 'Ukjent tidspunkt';
+    try { return new Intl.DateTimeFormat('nb-NO', {month:'short', day:'numeric', hour:'2-digit', minute:'2-digit', timeZone:zone||'Europe/Oslo'}).format(run); }
+    catch (_) { return new Intl.DateTimeFormat('nb-NO', {month:'short', day:'numeric', hour:'2-digit', minute:'2-digit', timeZone:'Europe/Oslo'}).format(run); }
+  }
+  function cutoffLabel(c,zone) {
+    const end=c.hours[c.hours.length-1].time+3600000;
+    try {return new Intl.DateTimeFormat('nb-NO',{hour:'2-digit',minute:'2-digit',timeZone:zone||'Europe/Oslo'}).format(end);}
+    catch (_) {return c.hours[c.hours.length-1].label+' + 1 t';}
+  }
+  let expanded=false;
+  if (typeof document!=='undefined') document.addEventListener('toggle',function(e){
+    const el=e.target;
+    if(el && el.isConnected && el.classList && el.classList.contains('raincmp')) expanded=el.open;
+  },true);
+  function chart(hours) {
+    const values=hours.flatMap(h=>[h.observed,h.reference]).filter(v=>v!==null);
+    const high=Math.max(.5,...values);
+    const top=high<=1?1:high<=2?2:high<=5?5:Math.ceil(high/5)*5;
+    const cw=23, L=30, H=119, base=91, draw=70, W=Math.max(150,L+hours.length*cw+8);
+    const y=v=>base-draw*v/top;
+    const items=[];
+    for (const v of [0,top/2,top]){
+      items.push('<line class="rc-grid" x1="'+L+'" x2="'+(W-3)+'" y1="'+y(v)+'" y2="'+y(v)+'"/>');
+      items.push('<text class="rc-axis" x="'+(L-4)+'" y="'+(y(v)+3)+'" text-anchor="end">'+esc(fmt(v))+'</text>');
+    }
+    for (const [i,h] of hours.entries()){
+      const x=L+i*cw;
+      for (const [val,cls,dx,name] of [[h.observed,'rc-measured',2,'Målt'],[h.reference,'rc-forecast',12,'Varslet']]){
+        const title='<title>Kl. '+esc(h.label)+' – '+name+': '+(val===null?'mangler':esc(fmt(val))+' mm')+'</title>';
+        if (val===null) items.push('<line class="rc-gap" x1="'+(x+dx)+'" x2="'+(x+dx+8)+'" y1="'+(base-4)+'" y2="'+(base-4)+'">'+title+'</line>');
+        else if (val===0) items.push('<line class="'+(cls==='rc-measured'?'rc-zero':'rc-forecast')+'" x1="'+(x+dx)+'" x2="'+(x+dx+8)+'" y1="'+(base-.8)+'" y2="'+(base-.8)+'">'+title+'</line>');
+        else items.push('<rect class="'+cls+'" x="'+(x+dx)+'" width="8" y="'+y(val)+'" height="'+(base-y(val))+'" rx="1">'+title+'</rect>');
+      }
+      if(i%3===0 || i===hours.length-1)items.push('<text class="rc-axis" x="'+(x+11)+'" y="108" text-anchor="middle">'+esc(h.label.slice(0,2))+'</text>');
+    }
+    return '<div class="rc-chart"><svg role="img" aria-label="Målt og opprinnelig varslet nedbør per time, millimeter" width="'+W+'" height="'+H+'" viewBox="0 0 '+W+' '+H+'">'+items.join('')+'</svg></div>';
+  }
+  function renderRainComparison(D, STED_INFO) {
+    const c = buildRainComparison(D);
+    if (!c) return '';
+    if (!c.matched) return '<span class="rc-unavailable">Ingen sammenlignbare timer med eldre nedbørsvarsel ennå.</span>';
+    const diff=c.delta===0?'som varslet':fmt(Math.abs(c.delta))+' mm '+(c.delta>0?'mer':'mindre')+' enn varslet';
+    const cutoff=cutoffLabel(c,STED_INFO && STED_INFO.tz);
+    // Existing Florida line already gives the full measured total. For
+    // subsets, show both comparable amounts to avoid mixing time windows.
+    const summary=c.complete
+      ? 'Yr varslet '+fmt(c.forecast)+' mm til kl. '+cutoff+' · '+diff
+      : fmt(c.measured)+' mm målt mot '+fmt(c.forecast)+' mm varslet · '+diff;
+    const coverage=c.complete?'Alle '+c.hours.length+' fullførte timer i dag':c.matched+' av '+c.hours.length+' fullførte timer i dag';
+    const ref=referenceLabel(c.run, STED_INFO && STED_INFO.tz);
+    const station=String(D.observed.station).split(' - ').pop();
+    const note=c.complete?'': ' Bare timer med både måling og et tidligere Yr-varsel inngår i summene.';
+    const pct=c.percent===null||c.delta===0?'': ' ('+(c.percent>0?'+':'')+c.percent+' %)';
+    const other=c.google===null?'':' Google på de samme timene: '+fmt(c.google)+' mm.';
+    const table=c.hours.map(h=>'<tr><th scope="row">'+esc(h.label)+'</th><td>'+ (h.observed===null?'Mangler':fmt(h.observed))+'</td><td>'+(h.reference===null?'Mangler':fmt(h.reference))+'</td></tr>').join('');
+    return '<details class="raincmp"'+(expanded?' open':'')+'><summary><span class="rc-chevron" aria-hidden="true">›</span><span class="rc-summary">'+esc(summary)+(c.complete?'':' <small>('+c.matched+'/'+c.hours.length+' t)</small>')+'</span></summary><div class="rc-body"><p class="rc-title">Nedbør hittil i dag</p><p class="rc-meta">'+esc(station)+' · '+esc(coverage)+'.'+esc(note)+'</p><p class="rc-meta">Samme timer: '+esc(diff+pct)+'.'+esc(other)+'</p><p class="rc-meta">Yr-varsel lagret '+esc(ref)+', før de aktuelle timene.</p><div class="rc-legend"><span><i></i>Målt</span><span><i class="rc-ref"></i>Yr varslet</span><span><i class="rc-missing"></i>Mangler</span></div>'+chart(c.hours)+'<details class="rc-table"><summary>Vis tall per time (mm)</summary><table><thead><tr><th scope="col">Fra kl.</th><th scope="col">Målt</th><th scope="col">Yr varslet</th></tr></thead><tbody>'+table+'</tbody></table></details></div></details>';
+  }
+  // Independent, deterministic function also exercised by the regression tests.
+  window.buildRainComparison=buildRainComparison;
+  window.renderRainComparison=renderRainComparison;
+})();
+</script>
+{% endraw %}
