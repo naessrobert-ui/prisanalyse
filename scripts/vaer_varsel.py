@@ -1611,6 +1611,7 @@ def _build_payload(place: str, now: Optional[datetime] = None) -> dict[str, Any]
         "weathernext": ({"init": wn_varsel.get("init_lang"), "kilde": wn_varsel.get("kilde"),
                          "attribusjon": wn_varsel.get("attribusjon")} if wn_varsel else None),
         "today": today,
+        "reference_run": ref_run.isoformat() if ref_run is not None else None,
         "today_score": today_score(today, ref_run),
         "detail_hours": detail_hours,
         "blocks": blocks,
@@ -1919,8 +1920,14 @@ def klima_api():
 
 @vaer_varsel.get("/ver/api/varsel/<sted>")
 def varsel_api(sted: str):
-    if _sted_fra_request(sted) is None:
+    info = _sted_fra_request(sted)
+    if info is None:
         return jsonify(error="Ukjent sted."), 404
+    if request.args.get("mode") == "sted-statistikk":
+        from scripts.sted_statistikk import payload as sted_statistikk_payload
+        response = jsonify(sted_statistikk_payload(info))
+        response.headers["Cache-Control"] = "no-store"
+        return response
     try:
         payload = varsel_payload(sted)
     except RuntimeError as exc:
