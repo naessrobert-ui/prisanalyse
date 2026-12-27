@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Liten lesetest for Prisanalyse. Python 3.10+ og pdftotext (poppler-utils).
+"""Liten lesetest for Prisanalyse. Python 3.10+, poppler-utils og tesseract-ocr-eng.
 
 python3 skattepilot.py              # kun selvtest, uten nett
 python3 skattepilot.py --kontroll ORG ÅR SUM_KORTSIKTIG_GJELD BETALBAR_SKATT
@@ -7,7 +7,7 @@ Legg til --pilot for å undersøke inntil ti lokale 2025-selskaper etter kontrol
 
 Kjør som vanlig bruker. Bare psql bruker sudo, med fast skrivebeskyttet SQL.
 Betalbar skatt er en balansepost. Kontantstrømlinjer er kun spor for manuell
-kontroll av selskap, valuta, fortegn, skala og år. Tomme felt betyr ukjent.
+kontroll av selskap, valuta, fortegn, skala og år. Betalingslinjene søkes bare i PDF-tekst, ikke i skannede noter. Tomme felt betyr ukjent.
 """
 import argparse
 import csv
@@ -131,7 +131,7 @@ def selftest():
             raise SystemExit('Selvtest for delt balanse feilet.')
     print('Selvtest OK, 14 prøver på konstruerte tabellinjer.',flush=True)
 
-def read_pdf(url):
+def read_pdf(url, *, with_data=False):
     # Brregs OpenAPI angir application/octet-stream for årsregnskapskopier.
     for accept in ('application/octet-stream', '*/*'):
         try:
@@ -150,7 +150,80 @@ def read_pdf(url):
     # Fast tegnbredde bevarer samme kolonne på begge sider av sideskiftet.
     run=subprocess.run(['pdftotext','-fixed','5.76','-enc','UTF-8','-l','120','-','-'],
                        input=data,capture_output=True,timeout=45,check=True)
-    return run.stdout.decode('utf-8','replace'),len(data)
+    return run.stdout.decode('utf-8','replace'),(data if with_data else len(data))
+
+def ocr_layout(data, number, scale):
+    """Behold plasseringen av tall slik at tomme årskolonner forblir tomme."""
+    pg=str(number)
+    image=subprocess.run(['pdftoppm','-f',pg,'-l',pg,'-singlefile','-gray',
+                          '-scale-to',str(scale),'-'],input=data,
+                         capture_output=True,check=True,timeout=45).stdout
+    proc=subprocess.run(['tesseract','stdin','stdout','-l','eng','--psm','6','tsv'],
+                        input=image,capture_output=True,timeout=90,
+                        env=dict(os.environ,OMP_THREAD_LIMIT='1'))
+    if proc.returncode:
+        raise ValueError('Tesseract: '+proc.stderr.decode('utf-8','replace')[:160])
+    rows={}
+    width=None
+    for line in proc.stdout.decode('utf-8','replace').splitlines()[1:]:
+        v=line.split('\t',11)
+        if len(v)!=12:
+            continue
+        if v[0]=='1':
+            width=int(v[8])
+        word=v[11].strip()
+        if v[0]=='5' and word:
+            rows.setdefault(tuple(v[2:5]),[]).append((int(v[6]),int(v[6])+int(v[8]),word))
+    if not width:
+        return ''
+    # Samle ord ved siden av hverandre, men behold avstanden mellom kolonner.
+    result=[]
+    for words in rows.values():
+        parts=[]
+        for x,right,word in sorted(words):
+            if parts and x-parts[-1][0] < width*0.027:
+                word=parts.pop()[1]+' '+word
+            parts.append((right,word))
+        line=''
+        for right,word in parts:
+            pos=round(105*right/width)-len(word)
+            line+=' '*max(3,pos-len(line))+word
+        line=re.sub(r'(?i)^\s*bel[oø0ge]p\s+i\s*:?\s*(?=NOK\b)',
+                    lambda m:'Beløp i: '.rjust(len(m[0])),line)
+        result.append(line)
+    return '\n'.join(result)
+
+
+def analyse_pdf(content, data, org, year, total, control):
+    result=parse_layout(content,org,year,total)
+    if result[0] is not None:
+        return result,'tekst',content
+    pages=content.split('\f')
+    if pages and not pages[-1].strip():
+        pages.pop()
+    if control:
+        print('Tegn fra pdftotext på de første sidene:',
+              [len(x.strip()) for x in pages[:6]],flush=True)
+    if not pages:
+        return result,'ingen sider',content
+    if not shutil.which('tesseract'):
+        raise SystemExit('Mangler OCR. Kjør sudo apt install tesseract-ocr tesseract-ocr-eng')
+    # Start med de vanlige balansesidene. Bruk bare én CPU-tråd, og les
+    # aldri lenger enn de første åtte sidene med OCR i denne piloten.
+    last=content
+    for scale in (2048,2400) if control else (2048,):
+        scan=['']*min(8,len(pages))
+        for number in (3,4,2,5,1,6,7,8):
+            if number>len(scan):
+                continue
+            if control:
+                print('OCR side',number,'oppløsning',scale,flush=True)
+            scan[number-1]=ocr_layout(data,number,scale)
+            last='\f'.join(scan)
+            value,page,line,_=parse_layout(last,org,year,total)
+            if value is not None:
+                return (value,page,line,result[3]),'OCR',last
+    return result,'OCR uten sikkert treff',last
 
 def main():
     p=argparse.ArgumentParser(description=__doc__,formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -167,7 +240,7 @@ def main():
         p.error('Bruk ni sifre i orgnr og hele kroner uten mellomrom.')
     if os.geteuid()==0:
         raise SystemExit('Kjør som vanlig bruker uten sudo foran Python.')
-    if not shutil.which('pdftotext'):
+    if not shutil.which('pdftotext') or not shutil.which('pdftoppm'):
         raise SystemExit('Mangler pdftotext. På Raspberry Pi OS kan du bruke sudo apt install poppler-utils')
     folder=Path(tempfile.mkdtemp(dir=Path.cwd(),prefix='skattepilot-'))
     path=folder/'resultat.csv'
@@ -177,7 +250,7 @@ def main():
     with path.open('w',encoding='utf-8-sig',newline='') as f:
         w=csv.writer(f,delimiter=';')
         w.writerow(['orgnr','år','status','betalbar_skatt_NOK','pdf_side','kontrollinje',
-                    'mulige_betalingslinjer_må_sjekkes','pdf_bytes','kilde'])
+                    'mulige_betalingslinjer_må_sjekkes','pdf_bytes','kilde','metode'])
         for i,(org,year,total,known) in enumerate(rows):
             if i:
                 time.sleep(10)
@@ -185,17 +258,24 @@ def main():
             url=f'{BASE}/{org}/{year}'
             amount=None
             page=proof=size=''
+            method='—'
             hints=[]
             stop=False
             try:
-                content,size=read_pdf(url)
-                amount,page,proof,hints=parse_layout(content,org,year,total)
+                content,data=read_pdf(url,with_data=True)
+                size=len(data)
+                if i==0:
+                    (folder/'kontroll.pdf').write_bytes(data)
+                fields,method,diagnostic=analyse_pdf(content,data,org,year,total,i==0)
+                amount,page,proof,hints=fields
+                if i==0:
+                    (folder/'kontroll.txt').write_text(diagnostic,encoding='utf-8')
                 status='Kandidat, sjekk PDF' if amount is not None else 'Uavklart'
                 if i==0:
                     status='Kontroll OK' if amount==known else 'Referanse feilet'
                     if amount!=known:
                         print('PDF-størrelse',size,'byte. Forventet',known,'i balansen. Relevante linjer i PDF:')
-                        for line in content.split(chr(12))[:8]:
+                        for line in diagnostic.split(chr(12))[:8]:
                             for text in line.splitlines():
                                 if re.search(r'(?i)(beløp\s+i|sum\s+kortsiktig\s+gjeld|betalbar\s+skatt|side\s+\d+\s+av)',text):
                                     print(text[:140])
@@ -208,10 +288,10 @@ def main():
                 status=type(e).__name__
                 print('Detaljer:',str(e)[:200],flush=True)
                 stop=True
-            w.writerow([org,year,status,amount,page,proof,' | '.join(hints[:6]),size,url])
+            w.writerow([org,year,status,amount,page,proof,' | '.join(hints[:6]),size,url,method])
             f.flush()
             print(org,year,status,amount if amount is not None else '—',
-                  'Mulige betalingslinjer:',len(hints),flush=True)
+                  method,'| Mulige betalingslinjer i PDF-tekst:',len(hints),flush=True)
             if stop or (i==0 and amount!=known):
                 raise SystemExit('Stoppet. Sjekk kontrollfil og kilde før ny kjøring.')
             if i==0 and a.pilot:
