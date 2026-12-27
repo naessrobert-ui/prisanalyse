@@ -7,7 +7,7 @@ import sys
 
 ROOT=Path.cwd()
 SRC=Path(__file__).resolve().parent
-UNIT="vaer-web.service"
+UNIT="prisanalyse-pi-test.service"
 if not (ROOT/"scripts/klima_norge.py").is_file():
     raise SystemExit("Kjør fra /home/robert/projects/prisanalyse-pi-test")
 pid=subprocess.check_output(["systemctl","--user","show",UNIT,"-p","MainPID","--value"],text=True).strip()
@@ -18,6 +18,9 @@ env=dict(x.split("=",1) for x in Path("/proc",pid,"environ").read_bytes().decode
 for key in ("FROST_CLIENT_ID","FROST_CLIENT_SECRET"):
     if env.get(key):
         os.environ[key]=env[key]
+if not os.environ.get("FROST_CLIENT_ID"):
+    from dotenv import load_dotenv
+    load_dotenv(ROOT/".env")
 if not os.environ.get("FROST_CLIENT_ID"):
     raise SystemExit("Frost-tilgang mangler i værtjenesten")
 sys.dont_write_bytecode=True
