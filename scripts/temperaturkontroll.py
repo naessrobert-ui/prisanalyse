@@ -218,6 +218,7 @@ def filter_daily(rows, meta, fetch, dayfn):
         if now-ts > CACHE_TTL:
             _cache.pop(k, None)
     bad = set()
+    unresolved = {}
     groups = defaultdict(list)
     for idx, (kind, contrast, road) in candidates.items():
         row = rows[idx]
@@ -248,6 +249,40 @@ def filter_daily(rows, meta, fetch, dayfn):
                 bad.add(i)
                 log.warning("Temperaturkontroll: utelater %s %s %s %.1f °C (sprang/timegrunnlag)",
                             rows[i]["id"], day, kind, rows[i]["v"])
+            elif verdict is None and road:
+                unresolved[i]=(kind,hourly)
+    # Very extreme road-station records need affirmative temporal support.
+    # Keep genuine cold: a record with gradual/sustained observations was
+    # already corroborated above. Do not call missing observations erroneous.
+    # But don't publish a near -40 °C record that contradicts substantial
+    # same-sensor observations or repeats a confirmed sensor-floor fault.
+    confirmed=defaultdict(list)
+    for i in bad:
+        row=rows[i]
+        confirmed[(row["id"],_kind(row))].append(row["v"])
+    # Include decisive evidence already cached, but not unconfirmed omissions.
+    for (sid,source,t,offset,kind,v),(ts,verdict) in _cache.items():
+        if verdict:
+            confirmed[(sid,kind)].append(v)
+    for i,(kind,hourly) in unresolved.items():
+        row=rows[i]; v=row["v"]
+        if not (v<=-37 if kind=="min" else v>=36):
+            continue
+        end=_end(row); start=end-timedelta(days=1)
+        raw=[(t,q) for t,q in _series(hourly,row,"air_temperature") if start<=t<=end]
+        close=[t for t,q in raw if _departure(v,q,kind)<=SIMILAR]
+        far=[t for t,q in raw if _departure(v,q,kind)>=25]
+        nfar=len({t.replace(minute=0,second=0,microsecond=0) for t in far})
+        repeated=any(abs(v-x)<=1 for x in confirmed[(row["id"],kind)])
+        # Widely scattered normal measurements, no observed extreme.
+        contradiction=(not close and nfar>=8 and far[-1]-far[0]>=timedelta(hours=6))
+        # A known severe sensor fault repeated at almost the same level:
+        # hold this uncorroborated record, but only with contrary local readings.
+        repeat_suspect=(repeated and nfar>=3 and far[-1]-far[0]>=timedelta(hours=1))
+        if contradiction or repeat_suspect:
+            bad.add(i)
+            log.warning("Temperaturkontroll: holder utenfor ubekreftet ekstrem %s %s %s %.1f °C",
+                        row["id"],dayfn(row["t"]),kind,v)
     return [r for i,r in enumerate(rows) if i not in bad]
 
 
