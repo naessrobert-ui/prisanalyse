@@ -35,10 +35,10 @@ def staged(name, file):
     return m
 qc=staged("scripts.temperaturkontroll","temperaturkontroll.py")
 kn=staged("scripts.klima_norge","klima_norge.py")
-names=("Fv5957 Giskebrua","Fv7438 Sandhornøya","Fv82 Kjølhågen","Fv65 Bye")
+names=("Fv5957 Giskebrua","Fv7438 Sandhornøya","Fv82 Kjølhågen","Fv65 Bye","E39 Vågsbotn")
 meta={s["id"]:s for s in kn._stasjoner() if s["sted"].casefold() in {n.casefold() for n in names}}
-if len(meta)!=4:
-    raise SystemExit(f"Fant bare {len(meta)} av fire stasjoner i stasjonsregisteret. Ingen endringer.")
+if len(meta)!=5:
+    raise SystemExit(f"Fant bare {len(meta)} av fem stasjoner i stasjonsregisteret. Ingen endringer.")
 raw=kn._frost_hent(list(meta),qc.DAY_ELEMENTS,"2026-12-01/2026-12-27")
 if not raw:
     raise SystemExit("Ingen døgnmålinger fra Frost")
@@ -50,12 +50,17 @@ def fetch(ids,elements,interval):
     return got
 clean=qc.filter_daily(raw,meta,fetch,kn._dag)
 kept={id(x) for x in clean}
+bad_remaining=[]
 for sid,s in meta.items():
-    mins=[r for r in raw if r["id"]==sid and r["el"]==qc.DAY_ELEMENTS[0]]
+    warm=sid=="SN50815" or "vågsbotn" in s["sted"].casefold()
+    direction=max if warm else min
+    extremum=qc.DAY_ELEMENTS[1 if warm else 0]
+    mins=[r for r in raw if r["id"]==sid and r["el"]==extremum]
     if not mins:
-        print(s["sted"],": ingen minimumsmålinger")
+        print(s["sted"],": ingen målinger")
+        bad_remaining.append(s["sted"])
         continue
-    worst=min(mins,key=lambda r:r["v"])
+    worst=direction(mins,key=lambda r:r["v"])
     day=kn._dag(worst["t"])
     day_vals={kn._dag(r["t"]):r["v"] for r in mins}
     from datetime import timedelta
@@ -66,20 +71,26 @@ for sid,s in meta.items():
     matched=[r for r in hourly if r["id"]==sid]
     status="UTELATT" if id(worst) not in kept else "BEHOLDT (ikke påvist isolert sprang)"
     print(f"{s['sted']} ({sid}) {day}: {worst['v']} °C; døgnet før {prev}; døgnet etter {nxt}; døgnmiddel {mean[0] if mean else None}")
-    print(f"  {len(matched)} timeobservasjoner; {status}; nytt minimum i desember: {min(good) if good else None}")
-    remaining=[r for r in mins if r["v"]<=-37 and id(r) in kept]
+    new=direction(good) if good else None
+    print(f"  {len(matched)} timeobservasjoner; {status}; nytt {'maksimum' if warm else 'minimum'} i desember: {new}")
+    suspicious=lambda v: (v>=25 if warm else v<=-37)
+    remaining=[r for r in mins if suspicious(r["v"]) and id(r) in kept]
+    if remaining or not good:
+        bad_remaining.append(s["sted"])
     if remaining:
         for r in remaining[:15]:
             end=qc._end(r); start=end-timedelta(days=1)
             pts=[(t,v) for t,v in qc._series(matched,r,qc.HOUR_ELEMENTS[0]) if start<=t<=end]
             vals=[v for t,v in pts]
             hours=len({t.replace(minute=0,second=0,microsecond=0) for t,v in pts})
-            print(f"  Uavklart {kn._dag(r['t'])}: {r['v']} °C; {hours} timer med rådata; laveste råmåling {min(vals) if vals else None}")
-    for el in (qc.HOUR_ELEMENTS[1],qc.HOUR_ELEMENTS[0]):
+            print(f"  Uavklart {kn._dag(r['t'])}: {r['v']} °C; {hours} timer med rådata; råekstrem {direction(vals) if vals else None}")
+    for el in (qc.HOUR_ELEMENTS[2 if warm else 1],qc.HOUR_ELEMENTS[0]):
         series=qc._series(matched,worst,el)
         end=qc._end(worst); start=end-timedelta(days=1)
         hits=[(i,t,v) for i,(t,v) in enumerate(series) if start<=t<=end]
         if hits:
-            i,t,v=min(hits,key=lambda x:x[2])
+            i,t,v=direction(hits,key=lambda x:x[2])
             print("  "+el+": "+str([(x.isoformat(),q) for x,q in series[max(0,i-1):i+2]]))
 print("Kun kontroll: ingen appfiler, cached payload eller tjenester endret.")
+if bad_remaining:
+    raise SystemExit("Gjenstående ubekreftede rekordkandidater: "+", ".join(bad_remaining))
