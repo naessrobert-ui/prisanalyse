@@ -116,53 +116,95 @@ def _series(rows, candidate, el):
     return sorted((t, next(iter(v))) for t, v in values.items() if len(v) == 1)
 
 
+def _episode_verdict(arr, start, end, value, kind):
+    """Reject a whole isolated cluster, not only a single bad reading.
+
+    Returns True only if every near-extreme episode in the observation day
+    is bracketed by much less extreme measurements. A gradual/sustained
+    cold episode is not rejected. Incomplete boundaries remain unknown.
+    """
+    blocks=[]
+    i=0
+    while i<len(arr):
+        if _departure(value,arr[i][1],kind)>SIMILAR:
+            i+=1
+            continue
+        j=i
+        while (j+1<len(arr) and _departure(value,arr[j+1][1],kind)<=SIMILAR
+               and arr[j+1][0]-arr[j][0]<=MAX_GAP):
+            j+=1
+        if arr[i][0]<=end and arr[j][0]>=start:
+            blocks.append((i,j))
+        i=j+1
+    if not blocks:
+        return None
+    bad=0
+    for i,j in blocks:
+        if i==0 or j==len(arr)-1:
+            continue
+        left,right=arr[i-1],arr[j+1]
+        # Compare to the two boundary observations of the cluster rather
+        # than its duration. A sensor can stick at -39.9 for several reads.
+        dl=_departure(arr[i][1],left[1],kind)
+        dr=_departure(arr[j][1],right[1],kind)
+        gl=arr[i][0]-left[0]
+        gr=right[0]-arr[j][0]
+        span=arr[j][0]-arr[i][0]
+        abrupt=(dl>=JUMP and dr>=JUMP and gl<=MAX_GAP and gr<=MAX_GAP
+                and abs(left[1]-right[1])<=8 and span<=timedelta(hours=6))
+        # Very large jumps may be separated by a few missing observations.
+        huge=(dl>=25 and dr>=25 and gl<=timedelta(hours=3) and gr<=timedelta(hours=3)
+              and abs(left[1]-right[1])<=12 and span<=timedelta(hours=12))
+        if abrupt or huge:
+            bad+=1
+        elif j>i and span>=timedelta(minutes=30) and (
+            (gl<=MAX_GAP and dl<8) or (gr<=MAX_GAP and dr<8)):
+            # Observed gradual transition in a sustained cold/warm episode.
+            return False
+    return True if bad==len(blocks) else None
+
+
+def _dense_raw(raw, start, end):
+    if len(raw)<48:
+        return False
+    # At least half-hourly coverage throughout the observation day; a few
+    # missing readings are fine. Do not use a sparse or partial series.
+    times=[start]+[t for t,q in raw]+[end]
+    if max((b-a for a,b in zip(times,times[1:])),default=timedelta(days=1))>timedelta(minutes=60):
+        return False
+    slots={t.replace(minute=30*(t.minute//30),second=0,microsecond=0) for t,q in raw}
+    return len(slots)>=40
+
+
 def _hour_verdict(candidate, hourly, kind, contrast, road):
     """True=isolated/contradicted extreme, False=corroborated, None=unknown."""
-    end = _end(candidate)
-    start = end - timedelta(days=1)
-    v = candidate["v"]
-    hour_el = ("min" if kind == "min" else "max") + "(air_temperature PT1H)"
-    series = [_series(hourly, candidate, el) for el in (hour_el, "air_temperature")]
-    # At least two nearby readings within 3 °C support a real cold/warm episode.
-    # This includes hourly extrema as well as instant values; never use both
-    # elements for the same timestamp as two independent observations.
-    for arr in series:
-        close_ts = [t for t, q in arr if start <= t <= end and _departure(v, q, kind) <= SIMILAR]
-        # An hourly minimum and an instantaneous observation may describe the
-        # same spike; require separate readings in the SAME series.
-        if len(close_ts) >= 2 and close_ts[-1]-close_ts[0]>=timedelta(minutes=30):
-            return False
-    for arr in series:
-        for i, (t, q) in enumerate(arr):
-            if not start <= t <= end or abs(q - v) > 1.0:
-                continue
-            if i == 0 or i == len(arr) - 1:
-                continue
-            before, after = arr[i-1], arr[i+1]
-            # Both sides must be close in time and much warmer/colder;
-            # allow ordinary fronts and genuine rapid changes to survive.
-            if (t-before[0] <= MAX_GAP and after[0]-t <= MAX_GAP
-                and _departure(q, before[1], kind) >= JUMP
-                and _departure(q, after[1], kind) >= JUMP
-                and abs(before[1]-after[1]) <= 8):
-                return True
-    # Complete hourly MIN/MAX are stronger evidence than sparse instantaneous
-    # temperatures: they cover the whole 24-hour observation window.
-    exact = {t.replace(minute=0, second=0, microsecond=0) for t, q in series[0]
-             if start < t <= end}
-    expected = {(start+timedelta(hours=h)).replace(minute=0, second=0, microsecond=0)
-                for h in range(1,25)}
-    in_window = [q for t,q in series[0] if start < t <= end]
-    if expected <= exact and in_window and all(_departure(v, q, kind)>=JUMP for q in in_window):
+    end=_end(candidate)
+    start=end-timedelta(days=1)
+    v=candidate["v"]
+    hour_el=("min" if kind=="min" else "max")+"(air_temperature PT1H)"
+    series=[_series(hourly,candidate,el) for el in (hour_el,"air_temperature")]
+    verdicts=[_episode_verdict(arr,start,end,v,kind) for arr in series]
+    # Two series can describe the same sensor spike. Only a genuine gradual
+    # transition counts as contrary evidence, not repeated extreme points.
+    if False in verdicts:
+        return False
+    if True in verdicts:
         return True
-    # For road stations: strong independent daily context AND well-spread
-    # instantaneous observations that are all far away from the claimed extreme.
-    raw = [(t,q) for t,q in series[1] if start <= t <= end]
-    slots = {t.replace(minute=0,second=0,microsecond=0) for t,q in raw}
-    if (road and contrast and len(slots)>=18 and raw
-        and raw[-1][0]-raw[0][0] >= timedelta(hours=20)
-        and all(_departure(v,q,kind)>=JUMP for t,q in raw)):
+    exact={t.replace(minute=0,second=0,microsecond=0) for t,q in series[0] if start<t<=end}
+    expected={(start+timedelta(hours=h)).replace(minute=0,second=0,microsecond=0) for h in range(1,25)}
+    in_window=[q for t,q in series[0] if start<t<=end]
+    if expected<=exact and in_window and all(_departure(v,q,kind)>=JUMP for q in in_window):
         return True
+    raw=[(t,q) for t,q in series[1] if start<=t<=end]
+    slots={t.replace(minute=0,second=0,microsecond=0) for t,q in raw}
+    if road and raw and all(_departure(v,q,kind)>=JUMP for t,q in raw):
+        # Example: reported -39.9 even though the same sensor reported +2.7
+        # throughout the day. We omit the uncorroborated record, not the raw
+        # observations. This is quality screening, not an invented minimum.
+        if _dense_raw(raw,start,end):
+            return True
+        if contrast and len(slots)>=18 and raw[-1][0]-raw[0][0]>=timedelta(hours=20):
+            return True
     return None
 
 
@@ -189,8 +231,8 @@ def filter_daily(rows, meta, fetch, dayfn):
     for day, entries in sorted(groups.items()):
         # Only suspect stations/dates, and batch by date. Fetch an extra margin
         # to see readings before/after a spike even across the day boundary.
-        since = min(_end(rows[i]) for i, *_ in entries)-timedelta(days=1,hours=3)
-        until = max(_end(rows[i]) for i, *_ in entries)+timedelta(hours=3)
+        since = min(_end(rows[i]) for i, *_ in entries)-timedelta(days=1,hours=6)
+        until = max(_end(rows[i]) for i, *_ in entries)+timedelta(hours=6)
         try:
             hourly = fetch(sorted({rows[i]["id"] for i,*_ in entries}), HOUR_ELEMENTS,
                            _interval(since, until))
