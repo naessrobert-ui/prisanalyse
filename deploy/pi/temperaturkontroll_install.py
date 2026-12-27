@@ -21,11 +21,17 @@ def patch(src):
             raise RuntimeError(f"Uventet kode rundt {a[:90]!r} ({src.count(a)} treff)")
         src=src.replace(a,b)
     replace("import requests\n","import requests\nfrom scripts import temperaturkontroll\n")
-    vers=re.search(r"^VERSJON = (\d+)$",src,re.M)
+    # Pi may have a separate version for measured records. Preserve all
+    # other cache/version behavior and the existing Frost quality field.
+    vers=re.search(r"^(MAALT_VERSJON) = (\d+)$",src,re.M) or re.search(r"^(VERSJON) = (\d+)$",src,re.M)
     if not vers:raise RuntimeError("Mangler cacheversjon")
-    replace(vers[0],f"VERSJON = {int(vers[1])+1}")
-    replace('"t": obs.get("referenceTime") or t, "v": v})',
-            '"t": obs.get("referenceTime") or t, "v": v,\n                                   "source": item.get("sourceId"),\n                                   "offset": obs.get("timeOffset"),\n                                   "quality": obs.get("qualityCode")})')
+    replace(vers[0],f"{vers[1]} = {int(vers[2])+1}")
+    if '"quality": obs.get("qualityCode")})' in src:
+        replace('"quality": obs.get("qualityCode")})',
+                '"quality": obs.get("qualityCode"),\n                                   "source": item.get("sourceId"),\n                                   "offset": obs.get("timeOffset")})')
+    else:
+        replace('"t": obs.get("referenceTime") or t, "v": v})',
+                '"t": obs.get("referenceTime") or t, "v": v,\n                                   "source": item.get("sourceId"),\n                                   "offset": obs.get("timeOffset"),\n                                   "quality": obs.get("qualityCode")})')
     replace("data = _rydd(rader)","data = _rydd(temperaturkontroll.filter_daily(rader, meta, _frost_hent, _dag))",2)
     replace("for typ, serier in _rydd(rader).items():",
             "for typ, serier in _rydd(temperaturkontroll.filter_monthly(rader, meta, _frost_hent, _dag)).items():")
