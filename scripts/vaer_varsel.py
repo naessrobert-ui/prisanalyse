@@ -789,6 +789,42 @@ def observations_by_hour(rows: list[dict[str, Any]]) -> dict[datetime, dict[str,
     return result
 
 
+def rain_preview_reference(rows: list[dict[str, Any]], day_start: datetime) -> dict[datetime, dict[str, Any]]:
+    """A fixed, separately captured reference per provider; never use a rounded
+    collection hour as proof that the forecast predated the observed interval.
+
+    Choose the latest actual capture at/before local midnight, or the earliest
+    later capture if none exists. The latter is only eligible for later hours.
+    Duplicate archives of one capture are accepted only if values agree.
+    """
+    result: dict[datetime, dict[str, Any]] = {}
+    for provider in ("yr", "google"):
+        candidates = []
+        for row in rows:
+            if row.get("provider") != provider:
+                continue
+            capture = _parse_time(row.get("fetched_at"))
+            start = _parse_time(row.get("valid_start"))
+            if capture is not None and start is not None:
+                candidates.append((capture, start, _num(row.get("rain"))))
+        captures = sorted({c for c, start, _ in candidates if start >= day_start})
+        if not captures:
+            continue
+        before = [c for c in captures if c <= day_start]
+        chosen = before[-1] if before else captures[0]
+        values: dict[datetime, Optional[float]] = {}
+        for capture, start, rain in candidates:
+            if capture != chosen or start < day_start or capture > start:
+                continue
+            if start in values and values[start] != rain:
+                values[start] = None
+            else:
+                values[start] = rain
+        for start, rain in values.items():
+            result.setdefault(start, {})[provider] = {"rain": rain, "captured_at": chosen.isoformat()}
+    return result
+
+
 def reference_forecast(frame_rows: list[dict[str, Any]], place: str,
                        day_start: datetime) -> tuple[Optional[datetime], dict[datetime, dict[str, Any]]]:
     """Varselet slik det så ut ved midnatt: siste lagrede kjøring før døgnet startet.
@@ -810,6 +846,8 @@ def reference_forecast(frame_rows: list[dict[str, Any]], place: str,
         if start is None:
             continue
         result.setdefault(start, {})[r.get("provider")] = {"temp": _num(r.get("temp")), "rain": _num(r.get("rain"))}
+    for start, data in rain_preview_reference(rows, day_start).items():
+        result.setdefault(start, {})["rain_preview"] = data
     return run, result
 
 
@@ -837,6 +875,7 @@ def build_today(rows: list[dict[str, Any]], google_hours: list[dict[str, Any]],
                 "obs_gust": obs.get("gust"),
                 "ref_temp": (ref.get("yr") or {}).get("temp"), "ref_rain": (ref.get("yr") or {}).get("rain"),
                 "g_temp": (ref.get("google") or {}).get("temp"), "g_rain": (ref.get("google") or {}).get("rain"),
+                "rain_preview": ref.get("rain_preview") or {},
             })
         else:
             row = yr.get(t)

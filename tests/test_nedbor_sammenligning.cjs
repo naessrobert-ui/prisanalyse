@@ -13,7 +13,7 @@ function payload(values,run='2026-12-26T23:00:00Z') {
   return {reference_run:run,generated_at:'2026-12-27T04:23:00+01:00',
     observed:{today:8.8, station:'Bergen - Florida'},
     today:values.map((v,i)=>({time:'2026-12-27T0'+i+':00:00+01:00',past:true,
-      obs_rain:v[0],ref_rain:v[1],g_rain:v[2]}))};
+      obs_rain:v[0],ref_rain:v[1],g_rain:v[2],rain_preview:{yr:{rain:v[1],captured_at:run},google:{rain:v[2],captured_at:run}}}))};
 }
 const full=payload([[1.2,1,1.2],[2,1,1],[4.6,2,3],[1,1,.5]]);
 let x=build(full);
@@ -72,3 +72,26 @@ hostile.observed.station='<img src=x onerror=alert(1)>';
 assert.doesNotMatch(render(hostile,place),/<img src=x/);
 assert.match(render(hostile,place),/&lt;img/);
 console.log('Rain comparison: full, partial, dry, retrospective run, missing, incomplete hour, duplicate, escaped label and open-state OK.');
+
+const late=payload([[1,1,9],[2,1,2],[3,2,3],[4,2,4]],'2026-12-27T00:20:00+01:00');
+late.today.forEach(h=>h.rain_preview.google.captured_at='2026-12-27T01:20:00+01:00');
+x=build(late);
+assert.equal(x.matched,3);assert.equal(x.googleMatched,2);assert.equal(x.google,7);assert.equal(x.googleMeasured,7);
+assert.match(render(late,place),/etter midnatt/);
+assert.equal(x.hours[0].reference,null);
+assert.equal(x.hours[1].google,null);
+const absent=payload([[2,2,3],[2,2,3]]);
+absent.today.forEach(h=>delete h.rain_preview.yr.captured_at);
+x=build(absent);assert.equal(x.matched,0);assert.equal(x.googleMatched,2);
+assert.match(render(absent,place),/Ingen sammenlignbare timer med dokumentert Yr-varsel/);
+const untrusted=payload([[2,2,3]]);
+delete untrusted.today[0].rain_preview;
+assert.equal(build(untrusted).matched,0);assert.equal(build(untrusted).googleMatched,0);
+const dst=payload([[2,2,3],[2,2,3]]);
+dst.generated_at='2026-10-25T04:00:00+01:00';
+dst.today[0].time='2026-10-25T02:00:00+02:00';dst.today[1].time='2026-10-25T02:00:00+01:00';
+dst.today.forEach(h=>{h.rain_preview.yr.captured_at='2026-10-25T02:20:00+02:00';h.rain_preview.google.captured_at='2026-10-25T01:30:00+02:00';});
+x=build(dst);
+assert.equal(x.matched,1);assert.equal(x.googleMatched,2);
+assert.notEqual(x.hours[0].label,x.hours[1].label);
+console.log('Capture timestamps: independent late provider, absent timestamp, legacy rejection, DST overlap OK.');

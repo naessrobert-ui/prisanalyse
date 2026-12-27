@@ -43,36 +43,52 @@
   const esc = value => String(value).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   function buildRainComparison(D) {
     if (!D || !Array.isArray(D.today) || !D.observed || !D.observed.station) return null;
-    const run = timestamp(D.reference_run);
     const now = timestamp(D.generated_at);
     const date = typeof D.generated_at === 'string' ? D.generated_at.slice(0,10) : null;
+    if (now===null || !date) return null;
     const byTime = new Map();
     for (const h of D.today) {
       if (!h || h.past !== true) continue;
       const t = timestamp(h.time);
       if (t === null || (now !== null && t+3600000>now) || (date && h.time.slice(0,10)!==date)) continue;
+      const captures = h.rain_preview || {};
+      const yrRun=timestamp(captures.yr && captures.yr.captured_at);
+      const googleRun=timestamp(captures.google && captures.google.captured_at);
+      const yrValid=yrRun!==null && yrRun<=t;
+      const googleValid=googleRun!==null && googleRun<=t;
       const row = {
         time:t, label:h.time.slice(11,16), sourceTime:h.time,
         observed:num(h.obs_rain),
-        reference:run !== null && run<=t ? num(h.ref_rain) : null,
-        google:run !== null && run<=t ? num(h.g_rain) : null
+        reference:yrValid ? num(captures.yr.rain) : null,
+        google:googleValid ? num(captures.google.rain) : null,
+        yrRun:yrValid ? yrRun : null, googleRun:googleValid ? googleRun : null
       };
       if (!byTime.has(t)) byTime.set(t,row);
       else { // Conflicting duplicates never add rain twice or invent a value.
         const old=byTime.get(t);
-        for (const k of ['observed','reference','google']) if (old[k]!==row[k]) old[k]=null;
+        for (const k of ['observed','reference','google','yrRun','googleRun']) if (old[k]!==row[k]) old[k]=null;
+        if(old.yrRun===null)old.reference=null;
+        if(old.googleRun===null)old.google=null;
       }
     }
     const hours=[...byTime.values()].sort((a,b)=>a.time-b.time);
+    // Repeated local clocks at the end of daylight saving are distinct hours.
+    const repeated = new Set(hours.filter((h,i)=>hours.some((v,j)=>j!==i&&v.label===h.label)).map(h=>h.label));
+    for(const h of hours)if(repeated.has(h.label))h.label+=' ('+h.sourceTime.slice(-6)+')';
     const matched=hours.filter(h=>h.observed!==null && h.reference!==null);
+    const gMatched=hours.filter(h=>h.observed!==null && h.google!==null);
+    const run=matched.length ? matched[0].yrRun : null;
+    const gRun=gMatched.length ? gMatched[0].googleRun : null;
+    // Never silently blend multiple captures for one provider.
+    if(matched.some(h=>h.yrRun!==run) || gMatched.some(h=>h.googleRun!==gRun))return null;
     const nObs=hours.filter(h=>h.observed!==null).length;
     if (!nObs || !hours.length) return null;
     const m = matched.reduce((s,h)=>s+h.observed,0);
     const y = matched.reduce((s,h)=>s+h.reference,0);
-    const g = matched.length>0 && matched.every(h=>h.google!==null)
-      ? matched.reduce((s,h)=>s+h.google,0) : null;
+    const g = gMatched.length ? gMatched.reduce((s,h)=>s+h.google,0) : null;
+    const gMeasured=gMatched.length ? gMatched.reduce((s,h)=>s+h.observed,0) : null;
     const delta = Math.round((m-y)*10)/10;
-    return {hours,nObs,matched:matched.length,measured:m,forecast:y,google:g,delta,run,
+    return {hours,nObs,matched:matched.length,measured:m,forecast:y,google:g,googleMeasured:gMeasured,googleMatched:gMatched.length,googleRun:gRun,delta,run,
       percent:y>=1 ? Math.round((m-y)/y*100) : null,
       complete:matched.length===hours.length};
   }
@@ -117,22 +133,28 @@
   function renderRainComparison(D, STED_INFO) {
     const c = buildRainComparison(D);
     if (!c) return '';
-    if (!c.matched) return '<span class="rc-unavailable">Ingen sammenlignbare timer med eldre nedbørsvarsel ennå.</span>';
+    if (!c.matched && !c.googleMatched) return '<span class="rc-unavailable">Ingen sammenlignbare timer med dokumentert tidligere nedbørsvarsel ennå.</span>';
     const diff=c.delta===0?'som varslet':fmt(Math.abs(c.delta))+' mm '+(c.delta>0?'mer':'mindre')+' enn varslet';
     const cutoff=cutoffLabel(c,STED_INFO && STED_INFO.tz);
     // Existing Florida line already gives the full measured total. For
     // subsets, show both comparable amounts to avoid mixing time windows.
-    const summary=c.complete
+    const summary=!c.matched
+      ? 'Google: '+fmt(c.googleMeasured)+' mm målt mot '+fmt(c.google)+' mm varslet'
+      : c.complete
       ? 'Yr varslet '+fmt(c.forecast)+' mm til kl. '+cutoff+' · '+diff
       : fmt(c.measured)+' mm målt mot '+fmt(c.forecast)+' mm varslet · '+diff;
     const coverage=c.complete?'Alle '+c.hours.length+' fullførte timer i dag':c.matched+' av '+c.hours.length+' fullførte timer i dag';
-    const ref=referenceLabel(c.run, STED_INFO && STED_INFO.tz);
+    const zone=STED_INFO && STED_INFO.tz;
+    const referenceNote=(provider,run)=>provider+'-varsel hentet '+referenceLabel(run,zone)
+      +(run>c.hours[0].time?', etter midnatt. Bare timer som begynte etter at varselet ble hentet, er med.':', før de aktuelle timene.');
+    const ref=c.matched?referenceNote('Yr',c.run):'Ingen sammenlignbare timer med dokumentert Yr-varsel.';
+    const gref=c.googleMatched?' '+referenceNote('Google',c.googleRun):'';
     const station=String(D.observed.station).split(' - ').pop();
     const note=c.complete?'': ' Bare timer med både måling og et tidligere Yr-varsel inngår i summene.';
     const pct=c.percent===null||c.delta===0?'': ' ('+(c.percent>0?'+':'')+c.percent+' %)';
-    const other=c.google===null?'':' Google på de samme timene: '+fmt(c.google)+' mm.';
+    const other=c.google===null?'':' Google ('+c.googleMatched+'/'+c.hours.length+' t): '+fmt(c.googleMeasured)+' mm målt mot '+fmt(c.google)+' mm varslet.';
     const table=c.hours.map(h=>'<tr><th scope="row">'+esc(h.label)+'</th><td>'+ (h.observed===null?'Mangler':fmt(h.observed))+'</td><td>'+(h.reference===null?'Mangler':fmt(h.reference))+'</td></tr>').join('');
-    return '<details class="raincmp"'+(expanded?' open':'')+'><summary><span class="rc-chevron" aria-hidden="true">›</span><span class="rc-summary">'+esc(summary)+(c.complete?'':' <small>('+c.matched+'/'+c.hours.length+' t)</small>')+'</span></summary><div class="rc-body"><p class="rc-title">Nedbør hittil i dag</p><p class="rc-meta">'+esc(station)+' · '+esc(coverage)+'.'+esc(note)+'</p><p class="rc-meta">Samme timer: '+esc(diff+pct)+'.'+esc(other)+'</p><p class="rc-meta">Yr-varsel lagret '+esc(ref)+', før de aktuelle timene.</p><div class="rc-legend"><span><i></i>Målt</span><span><i class="rc-ref"></i>Yr varslet</span><span><i class="rc-missing"></i>Mangler</span></div>'+chart(c.hours)+'<details class="rc-table"><summary>Vis tall per time (mm)</summary><table><thead><tr><th scope="col">Fra kl.</th><th scope="col">Målt</th><th scope="col">Yr varslet</th></tr></thead><tbody>'+table+'</tbody></table></details></div></details>';
+    return '<details class="raincmp"'+(expanded?' open':'')+'><summary><span class="rc-chevron" aria-hidden="true">›</span><span class="rc-summary">'+esc(summary)+(c.complete?'':' <small>('+(c.matched||c.googleMatched)+'/'+c.hours.length+' t)</small>')+'</span></summary><div class="rc-body"><p class="rc-title">Nedbør hittil i dag</p><p class="rc-meta">'+esc(station)+' · '+esc(c.matched?coverage:c.googleMatched+' av '+c.hours.length+' fullførte timer i dag')+'.'+esc(c.matched?note:'')+'</p><p class="rc-meta">'+esc((c.matched?'Samme timer: '+diff+pct+'.':'')+other)+'</p><p class="rc-meta">'+esc(ref+gref)+'</p><div class="rc-legend"><span><i></i>Målt</span><span><i class="rc-ref"></i>Yr varslet</span><span><i class="rc-missing"></i>Mangler</span></div>'+chart(c.hours)+'<details class="rc-table"><summary>Vis tall per time (mm)</summary><table><thead><tr><th scope="col">Fra kl.</th><th scope="col">Målt</th><th scope="col">Yr varslet</th></tr></thead><tbody>'+table+'</tbody></table></details></div></details>';
   }
   // Independent, deterministic function also exercised by the regression tests.
   window.buildRainComparison=buildRainComparison;

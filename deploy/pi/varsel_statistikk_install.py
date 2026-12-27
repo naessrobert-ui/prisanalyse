@@ -68,8 +68,22 @@ def patch_api(s):
         response.headers["Cache-Control"] = "no-store"
         return response''')
     compile(s,"scripts/vaer_varsel.py","exec")
-    return s
+    return patch_capture_api(s)
 
+
+def patch_capture_api(source):
+    if "def rain_preview_reference(" in source:raise RuntimeError("Oppdateringen er allerede installert.")
+    helper='def rain_preview_reference(rows: list[dict[str, Any]], day_start: datetime) -> dict[datetime, dict[str, Any]]:\n    """A fixed, separately captured reference per provider; never use a rounded\n    collection hour as proof that the forecast predated the observed interval.\n\n    Choose the latest actual capture at/before local midnight, or the earliest\n    later capture if none exists. The latter is only eligible for later hours.\n    Duplicate archives of one capture are accepted only if values agree.\n    """\n    result: dict[datetime, dict[str, Any]] = {}\n    for provider in ("yr", "google"):\n        candidates = []\n        for row in rows:\n            if row.get("provider") != provider:\n                continue\n            capture = _parse_time(row.get("fetched_at"))\n            start = _parse_time(row.get("valid_start"))\n            if capture is not None and start is not None:\n                candidates.append((capture, start, _num(row.get("rain"))))\n        captures = sorted({c for c, start, _ in candidates if start >= day_start})\n        if not captures:\n            continue\n        before = [c for c in captures if c <= day_start]\n        chosen = before[-1] if before else captures[0]\n        values: dict[datetime, Optional[float]] = {}\n        for capture, start, rain in candidates:\n            if capture != chosen or start < day_start or capture > start:\n                continue\n            if start in values and values[start] != rain:\n                values[start] = None\n            else:\n                values[start] = rain\n        for start, rain in values.items():\n            result.setdefault(start, {})[provider] = {"rain": rain, "captured_at": chosen.isoformat()}\n    return result\n\n\n'
+    replacements=[
+        ("def reference_forecast(frame_rows:",helper+"def reference_forecast(frame_rows:"),
+        ("    return run, result\n\n\ndef build_today","    for start, data in rain_preview_reference(rows, day_start).items():\n        result.setdefault(start, {})[\"rain_preview\"] = data\n    return run, result\n\n\ndef build_today"),
+        ('                "g_temp": (ref.get("google") or {}).get("temp"), "g_rain": (ref.get("google") or {}).get("rain"),','                "g_temp": (ref.get("google") or {}).get("temp"), "g_rain": (ref.get("google") or {}).get("rain"),\n                "rain_preview": ref.get("rain_preview") or {},')
+    ]
+    for a,b in replacements:
+        if source.count(a)!=1:raise RuntimeError(f"Uventet lokal kode: {a[:90]}")
+        source=source.replace(a,b)
+    compile(source,"scripts/vaer_varsel.py","exec")
+    return source
 
 def template_test(files):
     with tempfile.TemporaryDirectory() as d:
@@ -86,6 +100,7 @@ def template_test(files):
         assert 'data-tab="stedstatistikk"' not in old
         assert 'data-tab="stedstatistikk"' in new and 'id="tab-stedstatistikk"' in new
         assert "renderRainComparison" in new and "PlaceStatistics" in new
+        assert "function buildRainComparison" not in old and "captured_at" in new
     print("Maltest OK: kun testlenken får ny fane.")
 
 
@@ -124,19 +139,48 @@ print("Stedsstatistikk: kilde- og dekningskontroll OK.")
     subprocess.run([sys.executable,"-c",code,str(SRC)],cwd=ROOT,env=env,check=True,timeout=100)
 
 
+def capture_test(candidate):
+    with tempfile.TemporaryDirectory() as d:
+        root=Path(d);(root/"scripts").mkdir();(root/"tests").mkdir()
+        (root/"scripts/vaer_varsel.py").write_bytes(candidate)
+        test=root/"tests/test_rain_capture.py"
+        test.write_bytes((SRC/"test_rain_capture.py").read_bytes())
+        subprocess.run([sys.executable,str(test)],check=True)
+
 def plan():
+    MANIFEST.unlink(missing_ok=True) # no previous manifest survives a failed check
     if not (ROOT/"scripts/vaer_varsel.py").is_file() or not (ROOT/"templates/ver/varsel_ny.html").is_file():
         raise RuntimeError("Kjør fra /home/robert/projects/prisanalyse-pi-test.")
     paths=[ROOT/"scripts/vaer_varsel.py",ROOT/"templates/ver/varsel_ny.html"]
-    files={paths[0]:patch_api(paths[0].read_text()).encode(),paths[1]:patch_template(paths[1].read_text()).encode()}
-    for f,p in FILES.items():
-        path=ROOT/p;data=(SRC/f).read_bytes()
-        if path.exists() and path.read_bytes()!=data:
-            raise RuntimeError("En annen "+str(path.relative_to(ROOT))+" finnes allerede.")
-        files[path]=data
-        if p.endswith(".py"):compile(data,p,"exec")
+    api,template=paths[0].read_text(),paths[1].read_text()
+    has_beta="nedbor_sammenligning.html" in template and "sted_statistikk.html" in template
+    if has_beta:
+        if "sted_statistikk_payload" not in api:
+            raise RuntimeError("Testvisning er ufullstendig; ingen endringer.")
+        for f in FILES.values():
+            if not (ROOT/f).exists():raise RuntimeError("Testvisning er ufullstendig; ingen endringer.")
+        rainpath=ROOT/FILES["nedbor_sammenligning.html"]
+        old=rainpath.read_bytes()
+        new=(SRC/"nedbor_sammenligning.html").read_bytes()
+        if "def rain_preview_reference(" in api and old==new:
+            print("Nedbørskontrollen er allerede installert. Ingen endringer.")
+            return {}
+        if hashlib.sha1(b"blob "+str(len(old)).encode()+b"\0"+old).hexdigest()!="5b3e6008dd51420951031c087d5e3d70f4b99a8e":
+            raise RuntimeError("Installert nedbørsvisning avviker fra forrige testversjon.")
+        files={paths[0]:patch_capture_api(api).encode(),rainpath:new}
+        print("Oppgraderer bare nedbørsdelen av testvisningen.")
+    else:
+        files={paths[0]:patch_api(api).encode(),paths[1]:patch_template(template).encode()}
+        for f,p in FILES.items():
+            path=ROOT/p;data=(SRC/f).read_bytes()
+            if path.exists() and path.read_bytes()!=data:
+                raise RuntimeError("En annen "+str(path.relative_to(ROOT))+" finnes allerede.")
+            files[path]=data
+            if p.endswith(".py"):compile(data,p,"exec")
+        print("Klargjør første installasjon av testvisningen.")
     template_test(files)
-    probe()
+    capture_test(files[paths[0]])
+    if not has_beta:probe()
     m={str(p.relative_to(ROOT)):{"original":sha(p.read_bytes()) if p.exists() else None,
                                   "candidate":sha(v),"stage":p.name} for p,v in files.items()}
     for p,v in files.items():(SRC/("planned_"+p.name)).write_bytes(v)
@@ -170,6 +214,7 @@ def verify():
     # Keep the homepage fast and confirm its usual payload is still present.
     regular=json.loads(get("/api/varsel/bergen",timeout=30))
     assert "today" in regular and "reference_run" in regular and "now" in regular
+    assert all("rain_preview" in h for h in regular["today"] if h.get("past"))
     print("Begge ruter svarer. Vanlig side er uendret; testlenken viser Statistikk.")
 
 
