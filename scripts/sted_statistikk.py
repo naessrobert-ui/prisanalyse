@@ -9,6 +9,8 @@ import json
 import os
 import time
 
+ROOT = Path(__file__).resolve().parents[1]
+
 _OSLO = ZoneInfo("Europe/Oslo")
 _SLOT = BoundedSemaphore(2)
 _FIXED = {"bergen": ("SN50540", "Bergen - Florida", 1.2),
@@ -72,7 +74,7 @@ def station(info):
         return _FIXED[info["id"]]
     if not info.get("norge"):
         return None
-    from scripts.ver_station_db import load_station_db
+    from ver_station_db import load_station_db
     df = load_station_db()
     if df is None:
         return None
@@ -144,7 +146,7 @@ def _station_days(sid, end, bucket):
 
 @lru_cache(maxsize=1)
 def _month_normals(bucket):
-    p = Path(__file__).resolve().parents[1]/"static/data/vaernormaler.json"
+    p = ROOT/"static/data/vaernormaler.json"
     return json.loads(p.read_text(encoding="utf-8"))
 
 def _reference(sid, month):
