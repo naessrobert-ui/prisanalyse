@@ -61,6 +61,9 @@ def parse_layout(text, org, year, total):
     # Brreg-oppstilling i hele NOK. Årskolonnen er høyrejustert.
     pages = text.replace('\xa0',' ').replace('−','-').expandtabs().split('\f')
     possible, hints = [], []
+    header = re.compile(r'(?im)^[ \t]*Beløp\s+i\s*:?\s*NOK\s+(?:Note\s+)?('+str(year)+r')\s+'+str(year-1)+r'\s*$')
+    def footer(part):
+        return re.search(r'(?i)organisasjonsnr\.?\s*:?\s*'+r'\s*'.join(org)+r'\s+side\s+(\d+)\s+av\s+(\d+)\b',part)
     for num, page in enumerate(pages, 1):
         for line in page.splitlines():
             if re.search(r'\b(?:betalt(?:e)?\s+(?:inntekts)?skatt(?:er)?|'
@@ -68,19 +71,31 @@ def parse_layout(text, org, year, total):
                 hints.append(f"s. {num} " + " ".join(line.split())[:155])
         if num>8 or org not in re.sub(r'\s','',page) or re.search('konsernregnskap',page,re.I):
             continue
-        if not re.search(r'(?im)^\s*(?:sum\s+)?kortsiktig gjeld\b',page):
+        if not re.search(r'(?im)^\s*(?:sum\s+)?kortsiktig\s+gjeld\b',page):
             continue
-        head = re.search(r'(?im)^\s*Beløp\s+i\s*:?\s*NOK\s+(?:Note\s+)?('+str(year)+r')\s+'+str(year-1)+r'\s*$',page)
+        # Brreg kan dele balansen på flere sider uten å gjenta årstall.
+        source = page
+        head = header.search(source)
         if not head:
-            continue
-        edge = head.end(1)-page.rfind('\n',0,head.start(1))-1
+            if num==1 or re.search(r'(?im)^\s*Beløp\s+i\b',page):
+                continue
+            source=pages[num-2]
+            prev,cur=footer(source),footer(page)
+            if not (prev and cur and prev[2]==cur[2] and int(prev[1])+1==int(cur[1])):
+                continue
+            if not re.search(r'(?im)^\s*BALANSE\b',source) or re.search('konsernregnskap',source,re.I):
+                continue
+            head=header.search(source)
+            if not head:
+                continue
+        edge = head.end(1)-source.rfind('\n',0,head.start(1))-1
         def extract(label):
             hits=[]
             for ln in page.splitlines():
-                prefix=re.match(r'\s*'+label+r'(?=\s|$)',ln,re.I)
+                prefix=re.match(r'\s*'+r'\s+'.join(label.split())+r'(?=\s|$)',ln,re.I)
                 if not prefix:
                     continue
-                for m in re.finditer(r'(?<!\S)(?:[0-9]{1,3}(?: [0-9]{3})+|[0-9]+)(?!\S)',ln):
+                for m in re.finditer(r'(?<!\S)(?:[0-9]{1,3}(?: {1,2}[0-9]{3})+|[0-9]+)(?!\S)',ln):
                     if m.start()>=prefix.end() and abs(m.end()-edge)<=2:
                         hits.append((int(m.group().replace(' ','')),ln.strip()))
             return hits
@@ -106,14 +121,34 @@ def selftest():
             (demo.replace('000 000','999 718'),None),(demo+'\f'+demo,None)]:
         if parse_layout(txt,org,year,total)[0]!=expected:
             raise SystemExit('Selvtest feilet.')
-    print('Selvtest OK, åtte prøver på konstruerte tabellinjer.',flush=True)
+    first,second=demo.split('Kortsiktig gjeld')
+    split=first+'BALANSE\nOrganisasjonsnr 000 000 000   Side 2 av 3\fKortsiktig gjeld'+second+'Organisasjonsnr 000 000 000   Side 3 av 3'
+    for txt,expected in [(split,known),(split.replace('Side 2','Side 1'),None),
+            (split.replace('000 000 000','111 111 111',2),None),
+            (split.replace('2022','2020'),None),(split.replace('2 654 731','         '),None),
+            (split.replace('45 789 234','45 789 333'),None)]:
+        if parse_layout(txt,org,year,total)[0]!=expected:
+            raise SystemExit('Selvtest for delt balanse feilet.')
+    print('Selvtest OK, 14 prøver på konstruerte tabellinjer.',flush=True)
 
 def read_pdf(url):
-    with urlopen(Request(url,headers={'Accept':'application/pdf','User-Agent':'RegnskapSkattepilot/1.0'}),timeout=40) as r:
-        data=r.read(32000001)
+    # Brregs OpenAPI angir application/octet-stream for årsregnskapskopier.
+    for accept in ('application/octet-stream', '*/*'):
+        try:
+            req=Request(url,headers={'Accept':accept,'User-Agent':'RegnskapSkattepilot/1.1'})
+            with urlopen(req,timeout=40) as r:
+                data=r.read(32000001)
+            break
+        except HTTPError as exc:
+            if exc.code!=406 or accept=='*/*':
+                raise
+            exc.close()
+            print('HTTP 406. Prøver én gang med Accept: */*',flush=True)
+            time.sleep(10)
     if len(data)>32000000 or not data.startswith(b'%PDF'):
         raise ValueError('Ugyldig PDF eller over 32 MB')
-    run=subprocess.run(['pdftotext','-layout','-enc','UTF-8','-l','120','-','-'],
+    # Fast tegnbredde bevarer samme kolonne på begge sider av sideskiftet.
+    run=subprocess.run(['pdftotext','-fixed','5.76','-enc','UTF-8','-l','120','-','-'],
                        input=data,capture_output=True,timeout=45,check=True)
     return run.stdout.decode('utf-8','replace'),len(data)
 
@@ -159,18 +194,19 @@ def main():
                 if i==0:
                     status='Kontroll OK' if amount==known else 'Referanse feilet'
                     if amount!=known:
-                        print('Forventet',known,'i balansen. Relevante linjer i PDF:')
+                        print('PDF-størrelse',size,'byte. Forventet',known,'i balansen. Relevante linjer i PDF:')
                         for line in content.split(chr(12))[:8]:
                             for text in line.splitlines():
-                                if re.match(r'(?i)^\s*(beløp i|sum kortsiktig gjeld|betalbar skatt)',text):
+                                if re.search(r'(?i)(beløp\s+i|sum\s+kortsiktig\s+gjeld|betalbar\s+skatt|side\s+\d+\s+av)',text):
                                     print(text[:140])
                 elif amount is not None:
                     good+=1
             except HTTPError as e:
                 status=f'HTTP {e.code}'
-                stop=e.code in (403,429) or e.code>=500
+                stop=e.code in (403,406,429) or e.code>=500
             except (URLError,ValueError,OSError,subprocess.SubprocessError) as e:
                 status=type(e).__name__
+                print('Detaljer:',str(e)[:200],flush=True)
                 stop=True
             w.writerow([org,year,status,amount,page,proof,' | '.join(hints[:6]),size,url])
             f.flush()
