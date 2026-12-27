@@ -75,6 +75,20 @@ def _strong(row, key, dailies):
                     for k in (-1, 1)))
 
 
+def _warm_threshold(month):
+    """Screen warm road-station observations according to season, not a fixed
+    summer threshold. These are triggers for checking, never hard exclusions."""
+    if month in (11,12,1,2,3):
+        return 20.0
+    if month in (4,5,9,10):
+        return 27.0
+    return 32.0
+
+
+def _winter_hot(kind, value, month):
+    return kind=="max" and month in (11,12,1,2,3) and value>=25
+
+
 def _candidates(rows, meta, dayfn):
     dailies = {}
     for row in rows:
@@ -93,8 +107,9 @@ def _candidates(rows, meta, dayfn):
         contrast = _strong(row, (sid, day, kind), dailies)
         # Road-station extremes are checked even without neighboring days.
         # Never reject a value merely for reaching this threshold.
-        extreme = road and (v <= -30 if kind == "min" else v >= 32)
-        if contrast or extreme:
+        extreme = road and (v <= -30 if kind == "min" else v >= _warm_threshold(day.month))
+        # A +25 °C winter record at any station deserves temporal verification.
+        if contrast or extreme or _winter_hot(kind,v,day.month):
             candidates[i] = (kind, contrast, road)
     return candidates
 
@@ -116,7 +131,7 @@ def _series(rows, candidate, el):
     return sorted((t, next(iter(v))) for t, v in values.items() if len(v) == 1)
 
 
-def _episode_verdict(arr, start, end, value, kind):
+def _episode_verdict(arr, start, end, value, kind, jump=JUMP):
     """Reject a whole isolated cluster, not only a single bad reading.
 
     Returns True only if every near-extreme episode in the observation day
@@ -150,8 +165,10 @@ def _episode_verdict(arr, start, end, value, kind):
         gl=arr[i][0]-left[0]
         gr=right[0]-arr[j][0]
         span=arr[j][0]-arr[i][0]
-        abrupt=(dl>=JUMP and dr>=JUMP and gl<=MAX_GAP and gr<=MAX_GAP
-                and abs(left[1]-right[1])<=8 and span<=timedelta(hours=6))
+        gap_limit=timedelta(hours=1) if jump<JUMP else MAX_GAP
+        neighbor_diff=5 if jump<JUMP else 8
+        abrupt=(dl>=jump and dr>=jump and gl<=gap_limit and gr<=gap_limit
+                and abs(left[1]-right[1])<=neighbor_diff and span<=timedelta(hours=6))
         # Very large jumps may be separated by a few missing observations.
         huge=(dl>=25 and dr>=25 and gl<=timedelta(hours=3) and gr<=timedelta(hours=3)
               and abs(left[1]-right[1])<=12 and span<=timedelta(hours=12))
@@ -183,7 +200,9 @@ def _hour_verdict(candidate, hourly, kind, contrast, road):
     v=candidate["v"]
     hour_el=("min" if kind=="min" else "max")+"(air_temperature PT1H)"
     series=[_series(hourly,candidate,el) for el in (hour_el,"air_temperature")]
-    verdicts=[_episode_verdict(arr,start,end,v,kind) for arr in series]
+    winter_hot=_winter_hot(kind,v,end.month)
+    jump=12 if winter_hot else JUMP
+    verdicts=[_episode_verdict(arr,start,end,v,kind,jump) for arr in series]
     # Two series can describe the same sensor spike. Only a genuine gradual
     # transition counts as contrary evidence, not repeated extreme points.
     if False in verdicts:
@@ -193,11 +212,11 @@ def _hour_verdict(candidate, hourly, kind, contrast, road):
     exact={t.replace(minute=0,second=0,microsecond=0) for t,q in series[0] if start<t<=end}
     expected={(start+timedelta(hours=h)).replace(minute=0,second=0,microsecond=0) for h in range(1,25)}
     in_window=[q for t,q in series[0] if start<t<=end]
-    if expected<=exact and in_window and all(_departure(v,q,kind)>=JUMP for q in in_window):
+    if expected<=exact and in_window and all(_departure(v,q,kind)>=jump for q in in_window):
         return True
     raw=[(t,q) for t,q in series[1] if start<=t<=end]
     slots={t.replace(minute=0,second=0,microsecond=0) for t,q in raw}
-    if road and raw and all(_departure(v,q,kind)>=JUMP for t,q in raw):
+    if raw and (road or winter_hot) and all(_departure(v,q,kind)>=(10 if winter_hot else JUMP) for t,q in raw):
         # Example: reported -39.9 even though the same sensor reported +2.7
         # throughout the day. We omit the uncorroborated record, not the raw
         # observations. This is quality screening, not an invented minimum.
@@ -249,8 +268,8 @@ def filter_daily(rows, meta, fetch, dayfn):
                 bad.add(i)
                 log.warning("Temperaturkontroll: utelater %s %s %s %.1f °C (sprang/timegrunnlag)",
                             rows[i]["id"], day, kind, rows[i]["v"])
-            elif verdict is None and road:
-                unresolved[i]=(kind,hourly)
+            elif verdict is None and (road or _winter_hot(kind,rows[i]["v"],day.month)):
+                unresolved[i]=(kind,hourly,road)
     # Very extreme road-station records need affirmative temporal support.
     # Keep genuine cold: a record with gradual/sustained observations was
     # already corroborated above. Do not call missing observations erroneous.
@@ -264,14 +283,15 @@ def filter_daily(rows, meta, fetch, dayfn):
     for (sid,source,t,offset,kind,v),(ts,verdict) in _cache.items():
         if verdict:
             confirmed[(sid,kind)].append(v)
-    for i,(kind,hourly) in unresolved.items():
+    for i,(kind,hourly,road) in unresolved.items():
         row=rows[i]; v=row["v"]
-        if not (v<=-37 if kind=="min" else v>=36):
-            continue
         end=_end(row); start=end-timedelta(days=1)
+        winter_hot=_winter_hot(kind,v,end.month)
+        if not (v<=-37 if kind=="min" else v>=36 or winter_hot):
+            continue
         raw=[(t,q) for t,q in _series(hourly,row,"air_temperature") if start<=t<=end]
         close=[t for t,q in raw if _departure(v,q,kind)<=SIMILAR]
-        far=[t for t,q in raw if _departure(v,q,kind)>=25]
+        far=[t for t,q in raw if _departure(v,q,kind)>=(15 if winter_hot else 25)]
         nfar=len({t.replace(minute=0,second=0,microsecond=0) for t in far})
         repeated=any(abs(v-x)<=1 for x in confirmed[(row["id"],kind)])
         # Widely scattered normal measurements, no observed extreme.
@@ -297,11 +317,15 @@ def filter_monthly(rows, meta, fetch, dayfn):
     groups = defaultdict(list)
     for i, r in enumerate(rows):
         kind = _kind(r)
-        if kind not in ("min","max") or "P1M)" not in r["el"] or not _road(meta,r["id"]):
+        if kind not in ("min","max") or "P1M)" not in r["el"]:
             continue
         v = r["v"]
-        if (v <= -35 if kind == "min" else v >= 35):
-            groups[str(r["t"])[:7]].append((i,kind))
+        month=str(r["t"])[:7]
+        winter_hot=_winter_hot(kind,v,int(month[5:7]))
+        if not _road(meta,r["id"]) and not winter_hot:
+            continue
+        if (v <= -35 if kind == "min" else v >= 35 or winter_hot):
+            groups[month].append((i,kind))
     remove, replace = set(), {}
     for month, entries in sorted(groups.items()):
         first = datetime.fromisoformat(month+"-01").replace(tzinfo=timezone.utc)
