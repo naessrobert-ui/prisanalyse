@@ -67,6 +67,14 @@ for sid,s in meta.items():
     status="UTELATT" if id(worst) not in kept else "BEHOLDT (ikke påvist isolert sprang)"
     print(f"{s['sted']} ({sid}) {day}: {worst['v']} °C; døgnet før {prev}; døgnet etter {nxt}; døgnmiddel {mean[0] if mean else None}")
     print(f"  {len(matched)} timeobservasjoner; {status}; nytt minimum i desember: {min(good) if good else None}")
+    remaining=[r for r in mins if r["v"]<=-37 and id(r) in kept]
+    if remaining:
+        for r in remaining[:15]:
+            end=qc._end(r); start=end-timedelta(days=1)
+            pts=[(t,v) for t,v in qc._series(matched,r,qc.HOUR_ELEMENTS[0]) if start<=t<=end]
+            vals=[v for t,v in pts]
+            hours=len({t.replace(minute=0,second=0,microsecond=0) for t,v in pts})
+            print(f"  Uavklart {kn._dag(r['t'])}: {r['v']} °C; {hours} timer med rådata; laveste råmåling {min(vals) if vals else None}")
     for el in (qc.HOUR_ELEMENTS[1],qc.HOUR_ELEMENTS[0]):
         series=qc._series(matched,worst,el)
         end=qc._end(worst); start=end-timedelta(days=1)
@@ -74,4 +82,4 @@ for sid,s in meta.items():
         if hits:
             i,t,v=min(hits,key=lambda x:x[2])
             print("  "+el+": "+str([(x.isoformat(),q) for x,q in series[max(0,i-1):i+2]]))
-print("Kun kontroll: ingen filer, cached payload eller tjenester endret.")
+print("Kun kontroll: ingen appfiler, cached payload eller tjenester endret.")
