@@ -7,25 +7,33 @@ TARGET=ROOT/"scripts/klima_norge.py"
 MODULE=ROOT/"scripts/temperaturkontroll.py"
 UNIT="prisanalyse-pi-test.service"
 MANIFEST=SRC/"temperaturkontroll_plan.json"
+PREVIOUS_MODULE_SHA="328530c2ccbfb4ca0a5cfadcf2bfb7f3bc72fad4e33bc6c055bd2566585d802e"
 
 
 def digest(b): return hashlib.sha256(b).hexdigest()
 
 
 def patch(src):
-    if "from scripts import temperaturkontroll" in src:
-        raise RuntimeError("Temperaturkontrollen er allerede koblet inn; avbrutt.")
+    linked = "from scripts import temperaturkontroll" in src
     def replace(a,b,n=1):
         nonlocal src
         if src.count(a)!=n:
             raise RuntimeError(f"Uventet kode rundt {a[:90]!r} ({src.count(a)} treff)")
         src=src.replace(a,b)
-    replace("import requests\n","import requests\nfrom scripts import temperaturkontroll\n")
+    if not linked:
+        replace("import requests\n","import requests\nfrom scripts import temperaturkontroll\n")
     # Pi may have a separate version for measured records. Preserve all
     # other cache/version behavior and the existing Frost quality field.
     vers=re.search(r"^(MAALT_VERSJON) = (\d+)$",src,re.M) or re.search(r"^(VERSJON) = (\d+)$",src,re.M)
     if not vers:raise RuntimeError("Mangler cacheversjon")
     replace(vers[0],f"{vers[1]} = {int(vers[2])+1}")
+    if linked:
+        if (src.count("temperaturkontroll.filter_daily")!=2 or
+            src.count("temperaturkontroll.filter_monthly")!=1 or
+            '"offset": obs.get("timeOffset")' not in src):
+            raise RuntimeError("Uventet tidligere temperaturkontroll; avbrutt.")
+        compile(src,str(TARGET),"exec")
+        return src
     if '"quality": obs.get("qualityCode")})' in src:
         replace('"quality": obs.get("qualityCode")})',
                 '"quality": obs.get("qualityCode"),\n                                   "source": item.get("sourceId"),\n                                   "offset": obs.get("timeOffset")})')
@@ -46,10 +54,13 @@ def plan():
     candidate=patch(original.decode("utf-8")).encode("utf-8")
     module=(SRC/"temperaturkontroll.py").read_bytes()
     compile(module,str(MODULE),"exec")
-    if MODULE.exists() and MODULE.read_bytes()!=module:
+    oldmod=MODULE.read_bytes() if MODULE.exists() else None
+    if oldmod is not None and digest(oldmod) not in (PREVIOUS_MODULE_SHA,digest(module)):
         raise RuntimeError("En annen temperaturkontroll.py finnes allerede.")
     (SRC/"klima_norge.py").write_bytes(candidate)
-    MANIFEST.write_text(json.dumps({"original":digest(original),"candidate":digest(candidate),"module":digest(module)}))
+    MANIFEST.write_text(json.dumps({"original":digest(original),"candidate":digest(candidate),"module":digest(module),
+                                    "oldmodule":digest(oldmod) if oldmod is not None else None,
+                                    "check_passed":False}))
     print("Kompatibilitet OK: den faktiske Pi-koden er klargjort i midlertidig mappe. Ingen appfiler endret.",flush=True)
     return original,candidate,module
 
@@ -83,8 +94,10 @@ def apply():
     if [digest(original),digest(candidate),digest(module)]!=[m["original"],m["candidate"],m["module"]]:
         raise RuntimeError("Filer endret etter kontroll. Kjør kontroll på nytt.")
     oldmod=MODULE.read_bytes() if MODULE.exists() else None
-    if oldmod is not None and oldmod!=module:
-        raise RuntimeError("En annen temperaturkontroll.py finnes allerede.")
+    if not m.get("check_passed"):
+        raise RuntimeError("Frost-kontrollen må være bestått før installasjon.")
+    if (digest(oldmod) if oldmod is not None else None)!=m.get("oldmodule"):
+        raise RuntimeError("Den installerte temperaturkontrollen er endret siden testen.")
     compile(candidate,str(TARGET),"exec");compile(module,str(MODULE),"exec")
     subprocess.run(["systemctl","--user","is-active","--quiet",UNIT],check=True)
     state=Path.home()/".local/state";state.mkdir(exist_ok=True,parents=True)
@@ -113,5 +126,7 @@ if __name__=="__main__":
         plan()
         # Exercise the exact patched Pi file, not a potentially older GitHub source.
         subprocess.run([sys.executable,str(SRC/"temperaturkontroll_check.py")],cwd=ROOT,check=True)
+        m=json.loads(MANIFEST.read_text());m["check_passed"]=True;MANIFEST.write_text(json.dumps(m))
+        print("Alle fem Frost-kontroller bestått. Klar for --apply.")
     else:
         apply()
