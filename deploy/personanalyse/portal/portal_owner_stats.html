@@ -1,0 +1,225 @@
+<section id="eierstatistikk" class="section" aria-labelledby="osTitle">
+<style>
+#eierstatistikk .os-controls{display:flex;flex-wrap:wrap;gap:12px;align-items:flex-end;padding:16px;margin:22px 0}
+#eierstatistikk .os-controls label{display:flex;flex-direction:column;gap:4px;color:var(--muted);font-size:13px;flex:1;min-width:140px}
+#eierstatistikk select{width:100%;background:var(--panel2);border:1px solid var(--line);padding:8px 10px;border-radius:8px}
+#eierstatistikk .os-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(155px,1fr));gap:10px;margin:12px 0}
+#eierstatistikk .os-kpi{background:var(--panel);border:1px solid var(--line);padding:13px;border-radius:10px;min-width:0}
+#eierstatistikk .os-kpi b{font-size:20px;display:block;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+#eierstatistikk .os-kpi small{display:block;color:var(--muted)}
+#eierstatistikk .os-compare{border-color:#26584f;background:#112724}
+#eierstatistikk .os-map-block{display:grid;grid-template-columns:minmax(0,1fr) minmax(180px,260px);gap:14px;margin:20px 0}
+#eierstatistikk #osMap{border:1px solid var(--line);border-radius:12px;background:var(--panel2);min-height:200px}
+#eierstatistikk #osMap svg{display:block;width:100%;max-height:68vh;height:auto}
+#eierstatistikk #osMap path{stroke:#8ba5ba;stroke-width:.65;fill-rule:evenodd}
+#eierstatistikk #osMap path[role=button]{cursor:pointer}
+#eierstatistikk #osMap path[role=button]:hover,#eierstatistikk #osMap path:focus{stroke:white;stroke-width:2;outline:none}
+#eierstatistikk .os-legend{display:flex;gap:7px;flex-wrap:wrap;align-items:center;font-size:12px;color:var(--muted)}
+#eierstatistikk .os-legend i{width:19px;height:12px;border-radius:2px;display:inline-block}
+#eierstatistikk .os-table{max-height:65vh;overflow:auto}
+#eierstatistikk .os-table th button{border:0;padding:0;background:none;font-size:inherit;color:inherit}
+#eierstatistikk .os-table th[aria-sort=ascending],#eierstatistikk .os-table th[aria-sort=descending]{color:var(--teal)}
+#eierstatistikk .os-table .num{white-space:nowrap}
+#eierstatistikk .os-table small{display:block;color:var(--muted);font-size:11px}
+#eierstatistikk .os-area{font-weight:700;border:0;background:none;color:var(--blue);padding:0;font-size:inherit;text-align:left}
+#eierstatistikk .os-other{margin:15px 0;color:var(--muted)}
+#eierstatistikk [hidden]{display:none!important}
+@media(max-width:780px){ #eierstatistikk .os-map-block{grid-template-columns:1fr}}
+</style>
+<div class="crumb"><a href="#hjem">Oversikt</a><span>›</span><a href="#statistikk">Statistikk og kart</a><span>›</span><span>Eierne</span></div>
+<h1 id="osTitle">Eierne – hvor verdiene havner</h1>
+<p class="page-intro">Se hvor aksjeformue, inntekt og skatt er registrert geografisk. Her vises bare summer for områder, aldri enkeltpersoner. Sammenlign med <a class="link" href="#bedriftskart">bedriftenes registrerte hjemsted</a>.</p>
+<form class="card os-controls" id="osControls">
+<label>Utvalg<select id="osScope"><option value="owners">Kandidater med direkte aksjer</option><option value="all">Hele personindeksen</option></select></label>
+<label>Fylke<select id="osCounty"><option value="">Alle fylker</option></select></label>
+<label>Kommune<select id="osTown"><option value="">Alle kommuner</option></select></label>
+<label>Farg kartet etter<select id="osMeasure"></select></label>
+<button type="button" id="osReset">Nullstill</button>
+</form>
+<p id="osStatus" class="small subtle" role="status">Henter statistikk …</p>
+<div id="osContent" hidden>
+<h2 id="osArea">Hele utvalget</h2>
+<p class="small subtle" id="osCoverage"></p>
+<div id="osGeneral" class="os-kpis"></div>
+<h3>Sammenlignbar formue</h3>
+<p class="small subtle" id="osCompareNote"></p>
+<div id="osCompare" class="os-kpis"></div>
+<div class="os-map-block">
+<div id="osMap" aria-label="Kommunekart"></div>
+<div class="card">
+<h3>Område og kart</h3><p id="osSelectedText"></p>
+<div class="os-legend"><i style="background:#25394c"></i>Ingen / skjult<i style="background:#21465d"></i>Lav<i style="background:#66dfc3"></i>Høy<i style="background:#ac7952"></i>Negativ</div>
+<p class="small subtle">Trykk på en kommune for å se områdets summer og postnummertabell. Fargeskalaen for positive verdier er logaritmisk.</p>
+<div id="osOther"></div>
+</div>
+</div>
+<h3 id="osTableTitle">Kommuner</h3>
+<p class="small subtle">Klikk en kolonne for å sortere. Beløp i kroner, prosentandeler beregnes fra summer.</p>
+<div id="osTable" class="table-wrap os-table"></div>
+<details class="card" style="margin-top:20px"><summary>Datagrunnlag og metode</summary>
+<p>År 2025. Datagrunnlaget er kandidatindeksen fra Prisanalyse, ikke hele Norges befolkning. En person kan ha flere kandidater. Usikre og fleksible koblinger er ikke tatt med. Aksjeverdi er modellanslag for personer med komplette direkte eierposter. Registrert adresse/poststed kan avvike fra faktisk bosted, og sier ikke hvor bedriften driver sin virksomhet. Tvetydige postnummer uten eksplisitt kommune plasseres i ukjent kommune.</p>
+<p>Skattbar formue og nettoinntekt summeres bare for rader med ordinær skattekobling. Fastsatt skatt kommer fra 2025-listene (VG/BA) når navn, fødselsår, inntekt og formue samsvarer og skattebeløpet er entydig. Reell formue (beste anslag) bruker skattbar formue pluss modellert merverdi for sammenlignbare kandidater, skattbar formue for skattekoblede kandidater uten direkte aksjer, eller bare full aksjeverdi når skattekoblingen mangler. Sistnevnte er ikke samlet privat formue. Skattekoblede kandidater med ufullstendig merverdigrunnlag utelates fra dette anslaget. Manglende grunnlag settes ikke til null. For de sammenlignbare kandidatene med full verdidekning vises skattbar formue, modellert reell formue og avvik fra samme underutvalg. Avvik i % og skattbar andel vises bare når summert nevner er positiv.</p>
+<p id="osPrivacy">Områder og måltall med færre enn 10 kandidater med grunnlag skjules. Totaler kan omfatte skjulte undergrupper; dette er ikke anonymiseringsgaranti.</p></details>
+</div>
+<script>
+(()=>{
+"use strict";
+const $=id=>document.getElementById(id),scope=$("osScope"),county=$("osCounty"),town=$("osTown"),measure=$("osMeasure");
+const nf=new Intl.NumberFormat("nb-NO",{maximumFractionDigits:0}),pf=new Intl.NumberFormat("nb-NO",{maximumFractionDigits:1,minimumFractionDigits:1});
+const metrics={count:"Kandidater",owner_count:"Med direkte aksjer",share_value:"Aksjeverdi (modell)",real_wealth:"Reell formue (beste anslag)",wealth:"Skattbar formue",income:"Nettoinntekt",tax:"Fastsatt skatt",compare_wealth:"Skattbar (sammenlignbar)",compare_real:"Reell formue (est.)",gap:"Formuesavvik",gap_pct:"Avvik / skattbar (%)",taxable_share_pct:"Skattbar / reell (%)"};
+const moneyKeys=new Set(["share_value","real_wealth","wealth","income","tax","compare_wealth","compare_real","gap"]),pctKeys=new Set(["gap_pct","taxable_share_pct"]);
+let data=null,loadedAt=0,mapFeatures=null,generation=0,sort="share_value",direction="desc",signalNow=null;
+const e=x=>String(x??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const num=x=>x==null||x===""||!Number.isFinite(Number(x))?null:Number(x);
+const fmt=(v,k)=>num(v)===null?"–":pctKeys.has(k)?pf.format(num(v))+" %":nf.format(num(v));
+function compact(v,k){
+ const n=num(v);
+ if(n===null)return "–";
+ if(pctKeys.has(k))return fmt(n,k);
+ if(!moneyKeys.has(k))return fmt(n,k);
+ if(Math.abs(n)>=1e9)return pf.format(n/1e9)+" mrd. kr";
+ if(Math.abs(n)>=1e6)return pf.format(n/1e6)+" mill. kr";
+ return nf.format(n)+" kr";
+}
+function options(el,rows,selected,placeholder){
+ el.replaceChildren(new Option(placeholder,""),...rows.map(r=>new Option(r.label,r.key)));
+ el.value=[...el.options].some(o=>o.value===selected)?selected:"";
+}
+measure.replaceChildren(...Object.entries(metrics).map(([key,label])=>new Option(label,key)));
+function navigate(){
+ const p=new URLSearchParams();
+ if(scope.value!=="owners")p.set("scope",scope.value);
+ if(county.value)p.set("county",county.value);
+ if(town.value)p.set("town",town.value);
+ if(measure.value!=="share_value")p.set("metric",measure.value);
+ const h="#eierstatistikk"+(p.size?"?"+p.toString():"");
+ if(location.hash===h)show(p,signalNow);else location.hash=h;
+}
+function area(){
+ return town.value?data.municipalities.find(x=>x.key===town.value):county.value?data.counties.find(x=>x.key===county.value):data.total;
+}
+function kpi(keys,a,node,compare=false){
+ node.innerHTML=keys.map(k=>{
+ const n=a["n_"+k],v=a[k],coverage=moneyKeys.has(k)?(n===null?"Grunnlag skjult":nf.format(n||0)+" med grunnlag"):"";
+ return '<div class="os-kpi '+(compare?'os-compare':'')+'"><small>'+e(metrics[k])+'</small><b title="'+e(fmt(v,k))+'">'+e(compact(v,k))+'</b><small>'+e(coverage)+'</small></div>';
+ }).join("");
+}
+function renderSummary(){
+ const a=area()||data.total;
+ $("osArea").textContent=a.label;
+ $("osCoverage").textContent=a.suppressed?"Område med færre enn "+data.min_cell+" kandidater; tallene vises ikke.":fmt(a.count,"count")+" kandidater · "+fmt(a.owner_count,"owner_count")+" med direkte aksjer · 2025.";
+ kpi(["count","owner_count","share_value","real_wealth","wealth","income","tax"],a,$("osGeneral"));
+ const n=a.n_gap;
+ $("osCompareNote").textContent=(n===null?"Sammenligningsgrunnlaget er skjult.":fmt(n,"count")+" av "+fmt(a.count,"count")+" kandidater med sammenlignbare formuesverdier.")+" Fem tall bygger på samme underutvalg; skattbar andel er ikke en skattesats.";
+ kpi(["compare_wealth","compare_real","gap","gap_pct","taxable_share_pct"],a,$("osCompare"),true);
+ $("osSelectedText").textContent=a.label+" · "+metrics[measure.value]+": "+compact(a[measure.value],measure.value);
+ $("osOther").innerHTML=!county.value&&!town.value?data.other.map(r=>'<p class="small subtle">'+e(r.label)+'<br><b>'+e(compact(r[measure.value],measure.value))+'</b> · '+e(fmt(r.count,"count"))+' kandidater</p>').join(""):"";
+}
+function selectionRows(){
+ return town.value?(data.postcodes[town.value]||[]):data.municipalities.filter(r=>!county.value||r.key.startsWith(county.value));
+}
+function drill(r){
+ if(r.suppressed)return;
+ if(!town.value){county.value=r.key.slice(0,2);options(town,data.municipalities.filter(a=>!a.suppressed&&a.key.startsWith(county.value)),r.key,"Alle kommuner");}
+ navigate();
+}
+function table(){
+ const raw=selectionRows(),rows=[...raw].sort((a,b)=>{
+ if(sort==="label")return direction==="asc"?a.label.localeCompare(b.label,"nb"):b.label.localeCompare(a.label,"nb");
+ const av=num(a[sort]),bv=num(b[sort]);
+ if(av===null||bv===null)return av===null?(bv===null?a.label.localeCompare(b.label,"nb"):1):-1;
+ return (direction==="asc"?av-bv:bv-av)||a.label.localeCompare(b.label,"nb");
+ });
+ const level=town.value?"Postnummer":"Kommune";
+ $("osTableTitle").textContent=town.value?"Postnumre i "+area()?.label:county.value?"Kommuner i "+area()?.label:"Alle kommuner";
+ const cols=["label","count","owner_count","share_value","real_wealth","wealth","income","tax","compare_wealth","compare_real","gap","gap_pct","taxable_share_pct"];
+ const head=cols.map(k=>'<th class="'+(k==="label"?"":"num")+'" aria-sort="'+(sort===k?(direction==="asc"?"ascending":"descending"):"none")+'"><button type="button" data-os-sort="'+k+'">'+e(k==="label"?level:metrics[k])+(sort===k?(direction==="asc"?" ↑":" ↓"):"")+'</button></th>').join("");
+ const body=rows.map((r,i)=>'<tr><td>'+(!town.value&&!r.suppressed?'<button type="button" class="os-area" data-os-row="'+i+'">'+e(r.label)+'</button>':e(r.label))+(r.suppressed?'<small>Skjult</small>':'')+'</td>'+cols.slice(1).map(k=>'<td class="num">'+e(fmt(r[k],k))+(moneyKeys.has(k)?'<small>'+e(r["n_"+k]===null?"Skjult":fmt(r["n_"+k],"count")+" med grunnlag")+'</small>':'')+'</td>').join("")+'</tr>').join("");
+ $("osTable").innerHTML=rows.length?'<table><thead><tr>'+head+'</tr></thead><tbody>'+body+'</tbody></table>':'<p class="small subtle">Ingen grupperte treff for dette området.</p>';
+ $("osTable").querySelectorAll("[data-os-sort]").forEach(b=>b.onclick=()=>{const k=b.dataset.osSort;direction=sort===k&&direction==="desc"?"asc":"desc";sort=k;table()});
+ $("osTable").querySelectorAll("[data-os-row]").forEach(b=>b.onclick=()=>drill(rows[Number(b.dataset.osRow)]));
+}
+const polys=f=>f.geometry?.type==="Polygon"?[f.geometry.coordinates]:f.geometry?.type==="MultiPolygon"?f.geometry.coordinates:[];
+function shade(v,max){
+ if(v===null||v===0)return "#25394c";
+ if(v<0)return "#ac7952";
+ const t=max>0?Math.log1p(v)/Math.log1p(max):0,a=[33,70,93],b=[102,223,195];
+ return "rgb("+a.map((x,i)=>Math.round(x+(b[i]-x)*t)).join(",")+")";
+}
+function drawMap(){
+ if(!mapFeatures||!data)return;
+ const canvas=$("osMap"),by=new Map(data.municipalities.map(r=>[r.key,r])),metric=measure.value;
+ const valid=mapFeatures.filter(f=>/^\d{4}$/.test(String(f.properties?.kommunenummer??""))&&(!county.value||String(f.properties.kommunenummer).startsWith(county.value)));
+ let x0=Infinity,y0=Infinity,x1=-Infinity,y1=-Infinity;
+ const proj=(x,y)=>[x*Math.cos(64*Math.PI/180),-y];
+ for(const f of valid)for(const p of polys(f))for(const ring of p)for(const xy of ring){
+   if(!Number.isFinite(+xy[0])||!Number.isFinite(+xy[1]))continue;
+   const [x,y]=proj(+xy[0],+xy[1]);x0=Math.min(x0,x);x1=Math.max(x1,x);y0=Math.min(y0,y);y1=Math.max(y1,y);
+ }
+ if(!valid.length||x0>=x1||y0>=y1){canvas.textContent="Ingen kartflater i området.";return;}
+ const W=900,H=630,s=Math.min((W-30)/(x1-x0),(H-30)/(y1-y0));
+ const ns="http://www.w3.org/2000/svg",el=t=>document.createElementNS(ns,t),svg=el("svg");
+ svg.setAttribute("viewBox","0 0 "+W+" "+H);svg.setAttribute("role","group");svg.setAttribute("aria-label","Kart over kommunenes aggregerte statistikk");
+ const max=Math.max(0,...valid.map(f=>num(by.get(String(f.properties.kommunenummer))?.[metric])||0));
+ for(const f of valid){
+   const key=String(f.properties.kommunenummer),r=by.get(key);
+   let d="";
+   for(const p of polys(f))for(const ring of p){
+      let first=true;
+      for(const xy of ring){
+        if(!Number.isFinite(+xy[0])||!Number.isFinite(+xy[1]))continue;
+        const [x,y]=proj(+xy[0],+xy[1]);
+        d+=(first?"M":"L")+((x-(x1+x0)/2)*s+W/2).toFixed(1)+","+((y-(y1+y0)/2)*s+H/2).toFixed(1);first=false;
+      }
+      if(!first)d+="Z";
+   }
+   if(!d)continue;
+   const path=el("path"),title=el("title"),label=(r?.label||f.properties.kommunenavn||key)+": "+compact(r?.[metric],metric);
+   path.setAttribute("d",d);path.setAttribute("fill",shade(num(r?.[metric]),max));title.textContent=label;path.append(title);
+   if(key===town.value){path.style.stroke="#fff";path.style.strokeWidth="2.4";}
+   if(r&&!r.suppressed){
+      path.setAttribute("role","button");path.setAttribute("tabindex","0");path.setAttribute("aria-label",label);
+      const choose=()=>{county.value=key.slice(0,2);const towns=data.municipalities.filter(a=>a.key.startsWith(county.value)).sort((a,b)=>a.label.localeCompare(b.label,"nb"));options(town,towns,key,"Alle kommuner");navigate();};
+      path.addEventListener("click",choose);path.addEventListener("keydown",ev=>{if(ev.key==="Enter"||ev.key===" "){ev.preventDefault();choose();}});
+   }
+   svg.append(path);
+ }
+ canvas.replaceChildren(svg);
+}
+async function show(params,signal){
+ const g=++generation;signalNow=signal;
+ const active=()=>g===generation&&!signal?.aborted;
+ params=params instanceof URLSearchParams?params:new URLSearchParams(params||"");
+ scope.value=params.get("scope")==="all"?"all":"owners";
+ measure.value=Object.hasOwn(metrics,params.get("metric"))?params.get("metric"):"share_value";
+ $("osStatus").textContent="Henter geografiske summer …";$("osContent").hidden=true;
+ try{
+    if(!data||data.scope!==scope.value||Date.now()-loadedAt>90000){
+        const r=await fetch("/skatt/api/portal/eierstatistikk?scope="+scope.value,{signal,credentials:"same-origin",cache:"no-store"});
+        if(!r.ok)throw Error("Kunne ikke hente eierstatistikk ("+r.status+").");
+        const j=await r.json();if(!active())return;if(!j.total||!Array.isArray(j.municipalities)||!Array.isArray(j.counties))throw Error("Ukjent dataformat.");
+        data=j;loadedAt=Date.now();
+    }
+    if(!active())return;
+    const co=data.counties.filter(r=>!r.suppressed).sort((a,b)=>a.label.localeCompare(b.label,"nb"));
+    options(county,co,params.get("county"),"Alle fylker");
+    const towns=county.value?data.municipalities.filter(r=>!r.suppressed&&r.key.startsWith(county.value)).sort((a,b)=>a.label.localeCompare(b.label,"nb")):[];
+    options(town,towns,params.get("town"),"Alle kommuner");town.disabled=!county.value;
+    $("osStatus").textContent="Indeks oppdatert: "+data.version;
+    $("osContent").hidden=false;renderSummary();table();
+    if(!mapFeatures){$("osMap").textContent="Henter kommunegrenser …";try{
+       const r=await fetch("/static/geo/Kommuner-S.geojson",{signal,credentials:"same-origin"});
+       if(!r.ok)throw Error("Kartgrunnlaget kunne ikke hentes.");const j=await r.json();if(!active())return;if(!Array.isArray(j.features))throw Error("Ukjent kartformat.");mapFeatures=j.features;
+    }catch(err){if(active())$("osMap").textContent="Kartgrunnlaget kunne ikke hentes. Bruk tabellen.";return;}}
+    if(active())drawMap();
+ }catch(err){if(active()){$("osStatus").textContent=err.message||"Kunne ikke hente data.";data=null;}}
+}
+scope.onchange=()=>{county.value="";town.value="";navigate()};
+county.onchange=()=>{town.value="";navigate()};
+town.onchange=navigate;measure.onchange=navigate;
+$("osReset").onclick=()=>{scope.value="owners";county.value="";town.value="";measure.value="share_value";data=null;navigate()};
+$("osControls").onsubmit=ev=>{ev.preventDefault();navigate()};
+window.PortalOwnerStats={show};
+})();
+</script>
+</section>

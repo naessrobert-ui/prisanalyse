@@ -1,0 +1,205 @@
+<style>
+#bedrifter .company-form,#bedrift .company-panel{margin-top:20px}
+.company-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px;align-items:end}
+.company-grid label{font-size:13px;color:var(--muted);display:block}
+.company-grid label input,.company-grid label select{display:block;width:100%;margin-top:5px;background:var(--panel2);border:1px solid var(--line);border-radius:9px;padding:10px;min-width:0}
+.company-grid .wide{grid-column:span 2}
+.company-range{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.company-range span{display:block;color:var(--muted);font-size:12px;margin-bottom:3px}
+.company-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:16px}
+.company-cols button{padding:0;border:0;background:transparent;font-weight:700;color:inherit;white-space:nowrap}
+.company-cols button:hover{color:var(--teal)}
+.company-value{color:var(--teal);font-weight:700}
+.company-table-footer{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-top:12px;flex-wrap:wrap}
+.company-empty{padding:16px;color:var(--muted)}
+.company-kpis{grid-template-columns:repeat(5,minmax(0,1fr))}
+@media(max-width:950px){.company-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.company-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:550px){.company-grid{grid-template-columns:1fr}.company-grid .wide{grid-column:span 1}}
+</style>
+
+<section id="bedrifter" class="section" aria-busy="false">
+ <div class="crumb"><a href="#hjem">Oversikt</a>/Bedrifter</div>
+ <h1 style="font-size:38px">Bedrifter</h1>
+ <p class="page-intro">Finn norske selskaper, sammenlign regnskap og modellverdier, og gå videre til eiere og underliggende selskaper.</p>
+ <form id="companySearchForm" class="card company-form">
+  <div class="company-grid">
+   <label class="wide">Navn eller organisasjonsnummer<input type="search" name="q" placeholder="F.eks. selskapets navn eller org.nr." maxlength="100"></label>
+   <label>Næring / næringskode<input name="industry" placeholder="F.eks. 68, 47.11, eiendom" maxlength="50"></label>
+   <label>Kommune<input name="municipality" placeholder="Navn eller kommunenummer" maxlength="80"></label>
+   <label class="wide">Utvalg<select name="scope"><option value="model">Selskaper i verdigrunnlaget 2025</option><option value="registry">Hele foretaksregisteret (avgrens søket)</option></select></label>
+   <label>Omsetning (mill. kr)<div class="company-range"><input type="number" step="any" name="min_sales" aria-label="Minste omsetning i millioner" placeholder="Fra"><input type="number" step="any" name="max_sales" aria-label="Største omsetning i millioner" placeholder="Til"></div></label>
+   <label>Driftsresultat (mill. kr)<div class="company-range"><input type="number" step="any" name="min_ebit" aria-label="Minste driftsresultat i millioner" placeholder="Fra"><input type="number" step="any" name="max_ebit" aria-label="Største driftsresultat i millioner" placeholder="Til"></div></label>
+   <label>Modellverdi (mill. kr)<div class="company-range"><input type="number" step="any" name="min_value" aria-label="Minste modellverdi i millioner" placeholder="Fra"><input type="number" step="any" name="max_value" aria-label="Største modellverdi i millioner" placeholder="Til"></div></label>
+   <p class="small subtle wide" style="margin:0">Regnskaps- og verditall i søket er fra det eksisterende verdigrunnlaget for 2025. Foretak uten dette grunnlaget vises med strek ved søk i hele registeret.</p>
+  </div>
+  <div class="company-actions"><button class="primary" type="submit">Søk i bedrifter</button><button class="ghost" type="button" id="companyReset">Nullstill</button></div>
+ </form>
+ <div id="companySearchStatus" class="result-info" aria-live="polite"></div>
+ <div id="companySearchResults"></div>
+</section>
+
+<section id="bedrift" class="section" aria-busy="false">
+ <div class="crumb"><a href="#hjem">Oversikt</a>/<a href="#bedrifter" id="companyBack">Bedrifter</a>/<span id="companyCrumb">Selskapsprofil</span></div>
+ <div id="companyProfileStatus" aria-live="polite"></div>
+ <div id="companyProfileContent"></div>
+</section>
+
+<script>
+(function(){
+"use strict";
+const by=id=>document.getElementById(id);
+const fmt=new Intl.NumberFormat("nb-NO",{maximumFractionDigits:0});
+const pctFmt=new Intl.NumberFormat("nb-NO",{maximumFractionDigits:4});
+const numeric=x=>x!==null&&x!==undefined&&x!==""&&Number.isFinite(Number(x))?Number(x):null;
+const kr=x=>numeric(x)===null?"–":fmt.format(Number(x));
+const percent=x=>numeric(x)===null?"–":pctFmt.format(Number(x)*100)+" %";
+const esc=x=>String(x===null||x===undefined?"":x).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const txt=x=>x===null||x===undefined||x===""?"–":esc(x);
+const link=(name,href,title)=>'<a class="link" href="'+esc(href)+'"'+(title?' title="'+esc(title)+'"':'')+'>'+txt(name)+'</a>';
+const href=(view,params)=>"#"+view+(params&&String(new URLSearchParams(params))?"?"+String(new URLSearchParams(params)):"");
+const orgOk=x=>/^[0-9]{9}$/.test(String(x||""));
+const companyLink=(name,org)=>orgOk(org)?link(name,href("bedrift",{org:org})):txt(name);
+const personLink=(r)=>r.link&&r.link.kind==="group"&&r.link.id&&r.link.birth?link(r.name,href("person",r.link),r.link_note):txt(r.name);
+const ownerLink=(r)=>r.kind==="company"?companyLink(r.name,r.org):personLink(r);
+const status=(el,message,cls)=>el.innerHTML='<div class="'+esc(cls||"loading")+'">'+esc(message)+'</div>';
+let previousSearch="#bedrifter",serial=0,profileData=null;
+function busy(id,v){by(id).setAttribute("aria-busy",v?"true":"false")}
+async function get(path,params,signal,post){
+ const url="/skatt/api/portal/"+path+(params?"?"+new URLSearchParams(params):"");
+ const res=await fetch(url,{signal,credentials:"same-origin",cache:"no-store",...(post?{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(post)}:{})});
+ const ct=res.headers.get("content-type")||"";
+ if(!ct.includes("json"))throw new Error(res.redirected?"Logg inn i Prisanalyse på nytt.":"Datakilden svarte ikke med JSON.");
+ const data=await res.json();
+ if(!res.ok)throw new Error(data.error||"Datakilden svarte med feil ("+res.status+").");
+ return data;
+}
+const fields=["q","industry","municipality","scope","min_sales","max_sales","min_ebit","max_ebit","min_value","max_value"];
+const cols=[["name","Selskap",false],["industry","Næring",false],["municipality","Kommune",false],["sales","Omsetning",true],["ebit","Driftsresultat",true],["profit","Årsresultat",true],["equity","Bokført EK",true],["value","Modellverdi",true]];
+function formValues(){
+ const f=by("companySearchForm"),p=new URLSearchParams();
+ fields.forEach(k=>{const v=f.elements[k].value.trim();if(v)p.set(k,v)});
+ p.set("sort","value");p.set("dir","desc");p.set("page","0");
+ return p;
+}
+function go(view,p){const target=href(view,p);if(location.hash===target&&window.PortalCompanies)window.PortalCompanies.show(view,p instanceof URLSearchParams?p:new URLSearchParams(p||{}));else location.hash=target;}
+by("companySearchForm").addEventListener("submit",e=>{e.preventDefault();go("bedrifter",formValues())});
+by("companyReset").addEventListener("click",()=>{by("companySearchForm").reset();go("bedrifter",new URLSearchParams())});
+function readSearch(params){
+ const p=new URLSearchParams(params||""),f=by("companySearchForm");
+ fields.forEach(k=>{f.elements[k].value=p.get(k)||(k==="scope"?"model":"")});
+ if(!p.get("scope"))p.set("scope","model");
+ if(!p.get("sort"))p.set("sort","value");
+ if(!p.get("dir"))p.set("dir","desc");
+ if(!p.get("page"))p.set("page","0");
+ return p;
+}
+function toApiParams(p){
+ const out=new URLSearchParams(p);
+ for(const k of fields.filter(k=>/^(min|max)_/.test(k))){
+  if(out.has(k)&&out.get(k)!==""){
+   const n=Number(out.get(k));if(!Number.isFinite(n))throw new Error("Ugyldig beløp.");
+   out.set(k,String(n*1000000));
+  }
+ }
+ return out;
+}
+function table(headers,rows,cls){
+ return '<div class="table-wrap"><table class="'+(cls||"")+'"><thead><tr>'+headers.join("")+'</tr></thead><tbody>'+rows.join("")+'</tbody></table></div>';
+}
+function th(label,number=false){return '<th class="'+(number?"num":"")+'">'+esc(label)+'</th>'}
+function td(value,cls=""){return '<td'+(cls?' class="'+cls+'"':'')+'>'+value+'</td>'}
+function pageButtons(page,more,prevId,nextId,label){
+ return '<div class="company-table-footer"><span class="small subtle">'+esc(label)+'</span><div class="company-actions" style="margin:0"><button class="ghost" id="'+prevId+'" '+(page===0?"disabled":"")+'>Forrige</button><button class="ghost" id="'+nextId+'" '+(!more?"disabled":"")+'>Neste</button></div></div>';
+}
+function renderSearch(data,p){
+ const hits=Array.isArray(data.hits)?data.hits:[],total=Number(data.total)||0,page=Number(data.page)||0;
+ by("companySearchStatus").textContent=fmt.format(total)+" treff · sortert i hele utvalget · 2025";
+ if(!hits.length){status(by("companySearchResults"),"Ingen selskaper med disse filtrene.","empty");return}
+ const sort=data.sort,dir=data.direction;
+ const header=cols.map(([key,label,num])=>'<th class="company-cols '+(num?"num":"")+'" aria-sort="'+(sort===key?(dir==="desc"?"descending":"ascending"):"none")+'"><button type="button" data-company-sort="'+key+'">'+esc(label)+' '+(sort===key?(dir==="desc"?"▼":"▲"):"↕")+'</button></th>');
+ const rows=hits.map(r=>'<tr>'+td(companyLink(r.name,r.org)+'<small class="table-note">'+txt(r.org)+(r.orgform?" · "+txt(r.orgform):"")+'</small>')+td(txt(r.industry))+td(txt(r.municipality_name||r.municipality))+td(kr(r.sales),"num")+td(kr(r.ebit),"num")+td(kr(r.profit),"num")+td(kr(r.equity),"num")+td('<span title="'+esc(r.value_note||"")+'">'+kr(r.value)+'</span>',"num company-value")+'</tr>');
+ by("companySearchResults").innerHTML=table(header,rows)+pageButtons(page,data.more,"companyPrev","companyNext","Viser "+fmt.format(page*data.page_size+1)+"–"+fmt.format(page*data.page_size+hits.length)+" av "+fmt.format(total))+'<p class="small subtle">Strek betyr manglende grunnlag, ikke null. Modellverdi er beregnet verdi av hele selskapets egenkapital.</p>';
+ by("companySearchResults").querySelectorAll("[data-company-sort]").forEach(b=>b.onclick=()=>{const k=b.dataset.companySort;const np=new URLSearchParams(p);np.set("sort",k);np.set("dir",sort===k?(dir==="desc"?"asc":"desc"):(["name","industry","municipality"].includes(k)?"asc":"desc"));np.set("page","0");go("bedrifter",np)});
+ for(const [id,step] of [["companyPrev",-1],["companyNext",1]])by(id).onclick=()=>{const np=new URLSearchParams(p);np.set("page",String(page+step));go("bedrifter",np)};
+}
+async function search(params,signal,ticket){
+ const p=readSearch(params);previousSearch=href("bedrifter",p);
+ by("companySearchStatus").textContent="";status(by("companySearchResults"),"Søker og sorterer bedrifter …");
+ busy("bedrifter",true);
+ try{const d=await get("bedrifter",toApiParams(p),signal);if(ticket!==serial||signal?.aborted)return;renderSearch(d,p)}
+ catch(e){if(ticket!==serial||signal?.aborted||e.name==="AbortError")return;status(by("companySearchResults"),e.message,"error")}
+ finally{if(ticket===serial)busy("bedrifter",false)}
+}
+function metric(label,value,note){
+ return '<div class="card metric '+(label==="Modellverdi"?"estimate":"")+'"><span class="label">'+esc(label)+'</span><strong>'+kr(value)+'</strong><span class="note">'+esc(note||"2025")+'</span></div>';
+}
+function accounts(data){
+ const raw=data.accounts||[],latest=data.latest_accounts||[];
+ let out='<div class="card company-panel"><h2>Regnskap</h2><p class="small subtle">Selskapsregnskap og konsernregnskap er separate; tallene skal ikke summeres.</p>';
+ if(raw.length)out+=table([th("År"),th("Type"),th("Driftsinntekter",true),th("Driftsresultat",true),th("Egenkapital",true)],raw.map(r=>'<tr>'+td(txt(r.aar))+td(txt(r.type))+td(kr(r.driftsinntekter),"num")+td(kr(r.driftsresultat),"num")+td(kr(r.egenkapital),"num")+'</tr>'));
+ else out+='<p class="company-empty">Ingen selskaps-/konsernregnskap tilgjengelig i denne regnskapskopien.</p>';
+ if(latest.length){out+='<h3 style="margin-top:18px">Siste registrerte regnskap</h3>'+table([th("År"),th("Omsetning",true),th("Driftsresultat",true),th("Årsresultat",true),th("Egenkapital",true),th("Eiendeler",true)],latest.map(r=>'<tr>'+td(txt(r.aar))+td(kr(r.sales),"num")+td(kr(r.ebit),"num")+td(kr(r.profit),"num")+td(kr(r.equity),"num")+td(kr(r.assets),"num")+'</tr>'))}
+ return out+'</div>';
+}
+function owners(data){
+ let out='<div class="card company-panel"><h2>Direkte eiere</h2><p class="small subtle">Aksjonærregisteret 2025. Personlenker viser navne-/fødselsårskandidater, ikke bekreftet identitet. Flere aksjeklasser vises uten samlet prosent dersom grunnlaget er usikkert.</p>';
+ if(data.owner_warning)return out+'<div class="error">'+esc(data.owner_warning)+'</div></div>';
+ if(!data.owners||!data.owners.length)return out+'<p class="company-empty">Ingen direkte eierposter funnet i den tilgjengelige kilden. Det beviser ikke at selskapet mangler eiere.</p></div>';
+ const rows=data.owners.map(r=>'<tr>'+td(ownerLink(r)+'<small class="table-note">'+(r.kind==="company"?txt(r.org):r.birth?"Født "+txt(r.birth):"")+(r.country?" · "+txt(r.country):"")+'</small>')+td(r.kind==="company"?"Selskap":r.kind==="person"?"Person":"Uklassifisert")+td(percent(r.share),"num")+td(kr(r.owner_value),"num")+td(txt([r.note,r.link_note].filter(Boolean).join(" · ")),"notes")+'</tr>');
+ return out+table([th("Eier"),th("Type"),th("Direkte andel",true),th("Eierpostens modellverdi",true),th("Merknad")],rows)+pageButtons(data.owner_page,data.owner_more,"ownerPrev","ownerNext",fmt.format(data.owner_total)+" eiergrupper · side "+(Number(data.owner_page)+1))+'</div>';
+}
+function renderChildren(data){
+ const rows=data?.children||[];
+ if(!rows.length)return '<p class="company-empty">Ingen direkte underposter funnet i denne kilden. Det beviser ikke at selskapet mangler investeringer.</p>';
+ let result=table([th("Selskap"),th("Næring"),th("Eierandel",true),th("Modellverdi av hele selskapet",true),th("Direkte eierpost",true)],rows.map(r=>{
+  const v=numeric(r.ranking?.val),a=numeric(r.share);return '<tr>'+td(companyLink(r.title,r.org)+'<small class="table-note">'+txt(r.org)+'</small>')+td(txt(r.industry_name))+td(percent(a),"num")+td(kr(v),"num")+td(kr(v!==null&&a!==null?v*a:null),"num company-value")+'</tr>'
+ }));
+ if(data.truncated)result+='<p class="small subtle">Flere direkte poster kan finnes; kildens oppslag er begrenset til 1000.</p>';
+ if(data.next)result+='<button class="ghost" id="childrenNext" data-next="'+esc(data.next)+'" type="button">Vis neste 100</button>';
+ return result;
+}
+function indirectRows(d){
+ const rows=d.paths||[];
+ let out='<p class="small subtle">Opptil '+esc(d.max_depth)+' selskapsledd; maksimalt '+esc(d.max_companies)+' undersøkte selskaper, '+esc(d.per_parent)+' største eiergrupper per selskap. Hver rad er én separat sti. Samme person kan forekomme flere ganger; stiene skal ikke summeres. Dette er ikke en komplett oversikt over reelle rettighetshavere.</p>';
+ if(d.truncated)out+='<div class="notice">Oppslaget er avgrenset. Flere indirekte eiere kan finnes.</div>';
+ if(d.uncertain_edges||d.cycles)out+='<p class="small subtle">'+fmt.format(d.uncertain_edges||0)+' stier med ukjent andel og '+fmt.format(d.cycles||0)+' sirkulære forbindelser er ikke fulgt.</p>';
+ if(!rows.length)return out+'<p class="company-empty">Ingen indirekte personstier med kjent andel funnet i det undersøkte utvalget.</p>';
+ return out+table([th("Person"),th("Via selskaper (nærmest bedriften først)"),th("Effektiv andel langs stien",true),th("Modellverdi langs stien",true)],rows.map(r=>'<tr>'+td(personLink(r)+'<small class="table-note">'+txt(r.birth)+'</small>')+td((r.path_orgs||[]).map((org,i)=>companyLink((r.path_names||[])[i]||org,org)).join(" → "),"wrap")+td(percent(r.effective_share),"num")+td(kr(r.path_value),"num company-value")+'</tr>'));
+}
+function renderProfile(data,signal,ticket){
+ profileData=data;
+ const c=data.company||{},org=c.org;
+ by("companyCrumb").textContent=c.name||"Selskapsprofil";by("companyBack").href=previousSearch;by("companyProfileStatus").textContent="";
+ by("companyProfileContent").innerHTML='<div class="title-row"><div class="title-main"><div class="avatar">AS</div><div><h1>'+txt(c.name)+'</h1><p>Org.nr. '+txt(org)+' · '+txt(c.orgform)+' · Næring '+txt(c.industry)+' · '+txt(c.municipality_name||c.municipality)+'</p></div></div></div><p class="notice">Modellverdi gjelder hele selskapet og er et anslag. Eierposter beregnes bare når andelen er kjent.</p><div class="grid company-kpis kpis">'+metric("Modellverdi",c.value,c.value_note)+metric("Omsetning",c.sales)+metric("Driftsresultat",c.ebit)+metric("Årsresultat",c.profit)+metric("Bokført EK",c.equity)+'</div>'+accounts(data)+owners(data)+'<div class="card company-panel"><h2>Underliggende selskaper</h2><p class="small subtle">Direkte eierposter fra aksjonærregisteret. Velg et selskap for neste ledd.</p><div id="companyChildren">'+(data.child_warning?'<div class="error">'+esc(data.child_warning)+'</div>':renderChildren(data.children))+'</div></div><div class="card company-panel"><h2>Indirekte personlige eiere</h2><p class="subtle">Følg eierkjeden oppover via selskapseierne. Bare stier med kjent andel vises.</p><button class="primary" id="traceIndirect">Undersøk indirekte eiere</button><div id="indirectResult" style="margin-top:12px" aria-live="polite"></div></div>';
+ for(const [id,step] of [["ownerPrev",-1],["ownerNext",1]])if(by(id))by(id).onclick=()=>go("bedrift",{org,page:String(Number(data.owner_page)+step)});
+ // Subsequent branches/pages remain explicitly scoped to this profile.
+ function bindChild(){
+  const button=by("childrenNext");if(!button)return;
+  button.onclick=async()=>{
+    const after=button.dataset.next;button.disabled=true;button.textContent="Henter …";
+    try{
+      const d=await get("eiertre",null,signal,{org,after,kurs:"2025"});if(ticket!==serial||signal?.aborted)return;
+      const wrap=document.createElement("div");wrap.innerHTML=renderChildren(d);
+      button.remove();by("companyChildren").append(wrap);bindChild();
+    }catch(e){if(ticket!==serial||signal?.aborted)return;button.disabled=false;button.textContent="Prøv igjen";button.title=e.message}
+  };
+ }
+ bindChild();
+ by("traceIndirect").onclick=async()=>{const button=by("traceIndirect");button.disabled=true;status(by("indirectResult"),"Gjennomlyser eiere …");
+  try{const d=await get("bedrift/indirekte",{org},signal);if(ticket!==serial||signal?.aborted)return;by("indirectResult").innerHTML=indirectRows(d);button.textContent="Undersøk igjen"}
+  catch(e){if(ticket!==serial||signal?.aborted)return;status(by("indirectResult"),e.message,"error")}
+  finally{if(ticket===serial&&!signal?.aborted)button.disabled=false}
+ };
+}
+async function profile(params,signal,ticket){
+ const p=new URLSearchParams(params||""),org=p.get("org"),page=p.get("page")||"0";
+ profileData=null;by("companyProfileContent").textContent="";by("companyCrumb").textContent="Selskapsprofil";
+ if(!orgOk(org)){status(by("companyProfileStatus"),"Ugyldig organisasjonsnummer.","error");return}
+ busy("bedrift",true);status(by("companyProfileStatus"),"Henter selskapsprofil …");
+ try{const d=await get("bedrift",{org,page},signal);if(ticket!==serial||signal?.aborted)return;renderProfile(d,signal,ticket)}
+ catch(e){if(ticket!==serial||signal?.aborted||e.name==="AbortError")return;status(by("companyProfileStatus"),e.message,"error")}
+ finally{if(ticket===serial)busy("bedrift",false)}
+}
+window.PortalCompanies={show(view,params,signal){const ticket=++serial;return view==="bedrift"?profile(params,signal,ticket):search(params,signal,ticket)}};
+})();
+</script>
