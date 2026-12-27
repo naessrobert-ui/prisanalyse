@@ -77,3 +77,37 @@ def test_hot_spike_on_non_road_when_daily_context_disagrees():
     hourly=[rad(sid,"air_temperature",t+timedelta(hours=h),v) for h,v in [(-1,10),(0,36),(1,12)]]
     qc._cache.clear()
     assert d not in qc.filter_daily(rows,meta,lambda *a:hourly,kn._dag)
+
+
+def test_repeated_floor_values_bracketed_by_normal_readings():
+    d=rad(SID,qc.DAY_ELEMENTS[0],DAY,-39.9)
+    t=DAY+timedelta(hours=10)
+    # Sandhornøya-like: multiple consecutive floor readings, not genuine cold.
+    raw=[rad(SID,"air_temperature",t+timedelta(minutes=m),v) for m,v in
+         [(-50,-2.4),(-10,-2.5),(30,-39.9),(40,-39.9),(50,-39.9),(60,-39.8),(70,-2.1)]]
+    qc._cache.clear()
+    assert qc.filter_daily([d],META,lambda *a:raw,kn._dag)==[]
+
+
+def test_dense_giskebrua_raw_values_contradict_daily_floor():
+    d=rad(SID,qc.DAY_ELEMENTS[0],DAY,-39.9,offset="PT18H")
+    end=DAY+timedelta(hours=18)
+    raw=[rad(SID,"air_temperature",end-timedelta(minutes=10*h),2.7) for h in range(145)]
+    qc._cache.clear()
+    assert qc.filter_daily([d],META,lambda *a:raw,kn._dag)==[]
+
+
+def test_real_cold_spell_gradual_transitions_kept():
+    d=rad(SID,qc.DAY_ELEMENTS[0],DAY,-39.9)
+    t=DAY+timedelta(hours=10)
+    raw=[rad(SID,"air_temperature",t+timedelta(hours=h),v) for h,v in
+         [(-3,-30),(-2,-34),(-1,-36),(0,-39.9),(1,-39.5),(2,-38),(3,-35),(4,-33)]]
+    qc._cache.clear()
+    assert qc.filter_daily([d],META,lambda *a:raw,kn._dag)==[d]
+
+
+def test_sparse_unmatched_extreme_not_dropped():
+    d=rad(SID,qc.DAY_ELEMENTS[0],DAY,-39.9)
+    raw=[rad(SID,"air_temperature",DAY+timedelta(hours=h),3.0) for h in range(0,18,3)]
+    qc._cache.clear()
+    assert qc.filter_daily([d],META,lambda *a:raw,kn._dag)==[d]
