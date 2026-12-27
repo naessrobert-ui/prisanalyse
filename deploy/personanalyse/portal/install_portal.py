@@ -30,7 +30,9 @@ EXPECTED.setdefault('skatt_portal_api.py',[]).append('88d985fcf0bd93dfe00f9819e7
 EXPECTED.setdefault('portal_advanced.html',[]).append('9b27e013c1e77f17caa33b70a23f493a894442db1d83c0554f1087175ea39dd3')
 EXPECTED.setdefault('portal_advanced_rank.py',[]).append('9d360293d3aab449e575fe428f88a2f81acb891a3119070c82d125c2db2e7260')
 
-STAT_FILES=('portal_company_stats.py','portal_company_stats.html','portal_owner_stats.py','portal_owner_stats.html')
+EXPECTED.setdefault('skatt_portal.html',[]).append('608456b93de1dfda02ec2b46f536ad7beaceda7e9c08eb6b94bd2e24733d00ca')
+
+STAT_FILES=('portal_kommune.html','portal_company_stats.py','portal_company_stats.html','portal_owner_stats.py','portal_owner_stats.html')
 
 def plan():
     if not (ROOT/"static/geo/Kommuner-S.geojson").is_file():raise RuntimeError("Mangler eksisterende kommunekart.")
@@ -53,7 +55,7 @@ def plan():
     company_html=(SRC/"portal_companies.html").read_bytes()
     company_py=(SRC/"portal_companies.py").read_bytes()
     jinja=Environment(loader=FileSystemLoader(SRC))
-    for fname in ("skatt_portal.html","portal_advanced.html","portal_companies.html","portal_company_stats.html","portal_owner_stats.html"):
+    for fname in ("skatt_portal.html","portal_kommune.html","portal_advanced.html","portal_companies.html","portal_company_stats.html","portal_owner_stats.html"):
         jinja.get_template(fname)
     jinja.get_template("skatt_portal.html").render()
     compile(company_py,"portal_companies.py","exec")
@@ -103,6 +105,7 @@ def ok(url,json=None):
 page=ok('/skatt/portal').data
 assert b'id="avansert"' in page and b'id="bedrifter"' in page and b'id="bedrift"' in page
 assert b'PortalAdvanced.show' in page and b'PortalCompanies.show' in page
+assert b'id="kommune"' in page and b'PortalKommune.show' in page
 assert b'id="bedriftskart"' in page and b'id="eierstatistikk"' in page
 assert b'portalCompanyStats.show' in page and b'PortalOwnerStats.show' in page
 print("Portal: person- og bedriftssøk samt begge nye statistikksider er rendret")

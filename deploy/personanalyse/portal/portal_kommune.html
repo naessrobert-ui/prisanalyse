@@ -1,0 +1,204 @@
+<style>
+.pk-tiles{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px;margin:16px 0 28px}
+.pk-tile{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px 18px;min-width:0}
+.pk-tile span{display:block;color:var(--muted);font-size:14px}
+.pk-tile b{display:block;font-size:clamp(21px,2.1vw,28px);letter-spacing:-.02em;margin:4px 0;overflow-wrap:anywhere}
+.pk-tile small{display:block;font-size:13px;color:var(--muted)}
+.pk-row{display:flex;gap:14px;align-items:end;justify-content:space-between;flex-wrap:wrap;margin:34px 0 14px}
+.pk-row h2,.pk-row p{margin:0}
+.pk-row label{font-size:13px;color:var(--muted)}
+.pk-select{display:block;margin-top:4px;background:var(--panel2);border:1px solid var(--line);border-radius:9px;padding:10px 12px;min-width:210px;max-width:100%}
+.pk-lists{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}
+.pk-lists .card{padding:20px;min-width:0}
+.pk-lists h3{margin:0 0 3px;font-size:18px}
+.pk-lists .card>p{color:var(--muted);font-size:13px;margin:0 0 12px;min-height:40px}
+.pk-bar{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:3px 10px;padding:9px 0;font-size:15px}
+.pk-bar:hover span{text-decoration:underline}
+.pk-bar span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pk-bar b{font-variant-numeric:tabular-nums;font-weight:650}
+.pk-bar i{grid-column:1/-1;height:6px;border-radius:0 4px 4px 0;background:#3987e5;min-width:2px}
+.pk-more{display:flex;gap:10px;flex-wrap:wrap;margin-top:12px}
+.pk-head{text-align:center;font-size:clamp(28px,3.4vw,44px);margin:6px 0 26px}
+.pk-doors{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px}
+.pk-doors .card{padding:28px}
+.pk-doors h2{margin:0 0 4px}
+.pk-doors p{color:var(--muted);margin:0 0 16px}
+.pk-doors .searchbox{margin:0;max-width:none;box-shadow:none}
+.pk-doors .old-link{padding:7px 12px;font-size:14px}
+.pk-short{font-size:18px;line-height:1.6;max-width:850px;margin:18px 0 6px}
+.pk-charts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+.pk-charts h3{margin:0 0 3px}
+.pk-charts .card>p{font-size:13px;color:var(--muted);margin:0 0 8px}
+.pk-chart{position:relative}
+.pk-chart svg{display:block;width:100%;height:auto;outline:none}
+.pk-chart text{fill:#9aafc4;font:13px system-ui,sans-serif}
+.pk-tip{position:absolute;top:0;pointer-events:none;background:#0b111b;border:1px solid #496784;border-radius:8px;padding:8px 11px;font-size:13px;white-space:nowrap;z-index:2}
+.pk-key{display:flex;flex-wrap:wrap;gap:6px 18px;font-size:13px;margin:0 0 4px}
+.pk-key i{display:inline-block;width:18px;height:3px;border-radius:2px;margin-right:7px;vertical-align:middle}
+#kommune .table-wrap td,#kommune .table-wrap th{font-size:14px}
+#kommune details{margin-top:28px}
+#kommune details p{color:var(--muted);margin:10px 0 0}
+@media(max-width:950px){.pk-tiles{grid-template-columns:repeat(2,minmax(0,1fr))}.pk-lists,.pk-charts{grid-template-columns:1fr}.pk-lists .card>p{min-height:0}}
+@media(max-width:760px){.pk-doors{grid-template-columns:1fr}.pk-doors .card{padding:18px}}
+@media(max-width:480px){.nav{gap:0}.nav a{padding:8px 7px}.pk-tile{padding:12px}.pk-short{font-size:16px}}
+</style>
+<section id="kommune" class="section" aria-busy="false">
+ <div class="crumb"><a href="#hjem">Oversikt</a>/Kommuner</div>
+ <div class="title-row"><h1 id="pkName" style="font-size:38px;margin:0">Kommuner</h1>
+  <label class="small subtle">Velg kommune<select id="pkSelect" class="pk-select"></select></label></div>
+ <div id="pkStatus" role="status"></div>
+ <div id="pkBody" hidden>
+  <p class="pk-short" id="pkShort"></p>
+  <div class="pk-tiles" id="pkTiles"></div>
+  <div class="pk-charts">
+   <div class="card"><h3>Inntekt på toppen</h3><p>Medianinntekt blant topp 100, indeks der 2012 = 100</p><div class="pk-key" id="pkIncomeKey"></div><div class="pk-chart" id="pkIncome"></div></div>
+   <div class="card"><h3>Formue på toppen</h3><p>Median skattbar formue blant topp 100, mill. kr</p><div class="pk-key" id="pkWealthKey"></div><div class="pk-chart" id="pkWealth"></div></div>
+  </div>
+  <div class="pk-row"><div><h2>Bedriftene</h2><p class="small subtle">Selskaper registrert i kommunen, tall fra verdigrunnlaget 2025</p></div><a class="old-link" id="pkAll">Se alle bedrifter →</a></div>
+  <div id="pkCompanies"></div>
+  <div id="pkPostBox"><div class="pk-row"><div><h2>Postnumre</h2><p class="small subtle">Topp 15 etter inntekt i hvert postnummer, 2025</p></div></div><div id="pkPost"></div></div>
+  <details class="card"><summary>Om tallene</summary>
+   <p>Kommunetallene bygger på VGs skattelister: de 100 med høyest inntekt og de 100 med høyest formue i hver kommune. De beskriver toppen, ikke en vanlig innbygger. Store kommuner ligger derfor naturlig høyt, og sammenlignes her med inntil 20 kommuner som ligger nærmest i folketall (minst tre). Medianen for disse brukes. <span id="pkPeers"></span></p>
+   <p>Beløpene er nominelle. Inntekten på toppen svinger mye med utbytte. Toppene i 2015 og 2021 faller sammen med at mange tok ut utbytte før utbytteskatten økte året etter. Skattbar formue påvirkes av verdsettelsesreglene; økningen fra 2021 til 2022 skyldes delvis lavere rabatt på aksjer. Eldre år er ført over til dagens kommuner. Kommuner med færre enn 100 personer på listen holdes utenfor rangeringene.</p>
+   <p>Omsetning og resultat er summen av juridiske enheter etter registrert adresse. Konserninterne tall kan telles flere ganger.</p></details>
+ </div>
+</section>
+<script>
+(()=>{
+"use strict";
+const $=id=>document.getElementById(id),BLUE="#3987e5",GOLD="#c98500",GREY="#8fa3b7",MIN=10,FULL=100;
+const nf=(v,d=0)=>new Intl.NumberFormat("nb-NO",{minimumFractionDigits:d,maximumFractionDigits:d}).format(v);
+const ok=v=>v!==null&&v!==undefined&&v!==""&&Number.isFinite(Number(v));
+const kr=v=>{if(!ok(v))return "–";v=Number(v);const a=Math.abs(v);return a>=1e12?nf(v/1e12,1)+" bill. kr":a>=1e9?nf(v/1e9,1)+" mrd. kr":a>=1e6?nf(v/1e6,1)+" mill. kr":nf(v)+" kr";};
+const e=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const med=a=>{a=a.filter(ok).map(Number).sort((x,y)=>x-y);const n=a.length;return n?(n%2?a[(n-1)/2]:(a[n/2-1]+a[n/2])/2):null;};
+const sizes={all:["Alle kommuner",0,1e9],big:["Over 50 000 innbyggere",50000,1e9],mid:["10 000–50 000 innbyggere",10000,50000],small:["Under 10 000 innbyggere",0,10000]};
+const FYLKE={"03":"Oslo","11":"Rogaland","15":"Møre og Romsdal","18":"Nordland","31":"Østfold","32":"Akershus","33":"Buskerud","34":"Innlandet","39":"Vestfold","40":"Telemark","42":"Agder","46":"Vestland","50":"Trøndelag","55":"Troms","56":"Finnmark"};
+// Herøy og Våler finnes i to fylker.
+const name=c=>{const n=K.kommuner[c].navn,dup=Object.values(K.kommuner).filter(k=>k.navn===n).length>1;return dup?n+" ("+(FYLKE[c.slice(0,2)]||c)+")":n;};
+let K=null,P=null,W=null,ix={},px={},loading=null;
+async function json(path,signal){
+ const r=await fetch(path,{credentials:"same-origin",signal});
+ if(!(r.headers.get("content-type")||"").includes("json"))throw Error("Logg inn i Prisanalyse på nytt.");
+ const j=await r.json();if(!r.ok)throw Error(j.error||j.melding||"Datakilden svarte med feil ("+r.status+").");return j;
+}
+// Statiske aggregater uten navn. Hentes én gang og deles av forsiden og kommunesiden.
+function load(){
+ return loading??=Promise.all([json("/skatt/api/aggregater/kommune"),json("/skatt/api/aggregater/postnr").catch(()=>null),json("/skatt/api/aggregater/lonnsvekst").catch(()=>null)])
+ .then(([k,p,w])=>{K=k;P=p;W=w;k.felt.forEach((f,i)=>ix[f]=i);p?.felt.forEach((f,i)=>px[f]=i);}).catch(x=>{loading=null;throw x;});
+}
+const last=()=>K.aar[K.aar.length-1];
+const val=(code,year,f)=>{const r=K.data[year]?.[code];return r&&ok(r[ix[f]])?Number(r[ix[f]]):null;};
+const full=(code,year,f)=>val(code,year,"n_"+f)>=FULL;
+const median=(code,year,f)=>val(code,year,"n_"+f)>=MIN?val(code,year,"median_"+f):null;
+const growth=(code,f,years)=>{const y=last(),a=median(code,y-years,f),b=median(code,y,f);return a>0&&b>0&&full(code,y,f)&&full(code,y-years,f)?100*((b/a)**(1/years)-1):null;};
+function peers(code){
+ const n=K.kommuner[code].innbyggere;if(!(n>0))return [];
+ // Inntil 20 nærmeste i folketall, men aldri mer enn 2,5 ganger større eller mindre (minst tre).
+ const near=Object.entries(K.kommuner).filter(([c,k])=>c!==code&&k.innbyggere>0).map(([c,k])=>[c,Math.abs(Math.log(k.innbyggere/n))]).sort((a,b)=>a[1]-b[1]).slice(0,20);
+ return near.filter((x,i)=>i<3||x[1]<=Math.log(2.5)).map(x=>x[0]);
+}
+const hrefK=c=>"#kommune?k="+c;
+/* ---------- forside ---------- */
+function list(id,rows,format){
+ const top=rows.filter(r=>r[1]!==null).sort((a,b)=>b[1]-a[1]).slice(0,7),max=Math.max(0,...top.map(r=>r[1]));
+ $(id).innerHTML=top.map(([c,v])=>'<a class="pk-bar" href="'+hrefK(c)+'"><span>'+e(name(c))+'</span><b>'+e(format(v))+'</b><i style="width:'+Math.max(1,100*v/max)+'%"></i></a>').join("")||'<p class="small subtle">Ingen kommuner med full liste i dette utvalget.</p>';
+}
+function drawLists(){
+ const [,lo,hi]=sizes[$("pkSize").value],y=last(),codes=Object.keys(K.kommuner).filter(c=>K.kommuner[c].innbyggere>=lo&&K.kommuner[c].innbyggere<hi);
+ const level=f=>codes.map(c=>[c,full(c,y,f)?median(c,y,f):null]);
+ list("pkTopIncome",level("inntekt"),kr);list("pkTopWealth",level("formue"),kr);
+ list("pkTopGrowth",codes.map(c=>[c,growth(c,"inntekt",5)]),v=>nf(v,1)+" %");
+}
+async function home(signal){
+ try{await load();if(signal.aborted)return;drawLists();$("pkYear").textContent="Topp 100 per kommune, inntektsåret "+last();$("pkHomeStatus").textContent="";
+}
+ catch(x){if(!signal.aborted)$("pkHomeStatus").textContent="Kommunetallene kunne ikke hentes. "+x.message;}
+ if($("pkNorway").dataset.done)return;
+ try{const n=(await json("/skatt/api/portal/bedriftsstatistikk",signal)).national;if(signal.aborted)return;
+  $("pkNorway").innerHTML=companyTiles(n);$("pkNorway").dataset.done=1;}
+ catch(x){if(!signal.aborted)$("pkNorway").innerHTML='<p class="small subtle">Bedriftstallene kunne ikke hentes. '+e(x.message)+'</p>';}
+}
+const tile=(name,value,note)=>'<div class="pk-tile"><span>'+e(name)+'</span><b>'+e(value)+'</b><small>'+e(note)+'</small></div>';
+function companyTiles(n){
+ return tile("Selskaper",nf(n.companies),"i verdigrunnlaget 2025")+tile("Samlet omsetning",kr(n.sales),nf(n.sales_n)+" selskaper med tall")+
+ tile("Samlet driftsresultat",kr(n.ebit),nf(n.ebit_n)+" selskaper med tall")+tile("Driftsmargin",ok(n.margin)?nf(n.margin,1)+" %":"–","samlet resultat av omsetning");
+}
+/* ---------- linjegraf ---------- */
+function chart(box,key,years,series,unit){
+ series=series.filter(s=>s.v.some(ok));
+ $(key).innerHTML=series.map(s=>'<span><i style="background:'+s.c+'"></i>'+e(s.n)+'</span>').join("");
+ const el=$(box),all=series.flatMap(s=>s.v).filter(ok);if(!all.length){el.textContent="For få personer på listen til å vise utvikling.";return;}
+ const w=560,h=270,L=46,R=52,T=14,B=30,rough=Math.max(...all)/4,p=10**Math.floor(Math.log10(rough)),step=[1,2,2.5,5,10].map(x=>x*p).find(x=>x>=rough);
+ const min=unit==="indeks"?Math.floor(Math.min(...all)/step)*step:0,max=Math.ceil(Math.max(...all)/step)*step;
+ const x=i=>L+(w-L-R)*i/(years.length-1),y=v=>T+(h-T-B)*(1-(v-min)/(max-min)),d=unit==="indeks"?0:step<1?1:0;
+ let s='<svg viewBox="0 0 '+w+' '+h+'" tabindex="0" role="img" aria-label="'+e(series.map(q=>q.n+": "+nf(q.v.findLast(ok),1)).join(", ")+" i "+years.at(-1))+'">';
+ for(let t=min;t<=max+step/9;t+=step)s+='<line x1="'+L+'" x2="'+(w-R)+'" y1="'+y(t)+'" y2="'+y(t)+'" stroke="#293b4f"/><text x="'+(L-8)+'" y="'+(y(t)+4)+'" text-anchor="end">'+nf(t,d)+'</text>';
+ years.forEach((a,i)=>{if((years.length-1-i)%3===0)s+='<text x="'+x(i)+'" y="'+(h-8)+'" text-anchor="middle">'+a+'</text>';});
+ for(const q of [...series].reverse()){let path="",pen=false;q.v.forEach((v,i)=>{if(ok(v)){path+=(pen?"L":"M")+x(i).toFixed(1)+","+y(v).toFixed(1);pen=true;}else pen=false;});s+='<path d="'+path+'" fill="none" stroke="'+q.c+'" stroke-width="'+(q===series[0]?3:2)+'" stroke-linejoin="round"/>';}
+ const end=series[0].v.at(-1);if(ok(end))s+='<circle cx="'+x(years.length-1)+'" cy="'+y(end)+'" r="4.5" fill="'+series[0].c+'" stroke="#111c29" stroke-width="2"/><text x="'+(w-R+9)+'" y="'+(y(end)+5)+'" style="fill:#f0f6fc;font-weight:700">'+nf(end,unit==="indeks"?0:1)+'</text>';
+ el.innerHTML=s+'<line class="x" y1="'+T+'" y2="'+(h-B)+'" stroke="#9aafc4" visibility="hidden"/></svg><div class="pk-tip" hidden></div>';
+ const svg=el.querySelector("svg"),line=el.querySelector(".x"),tip=el.querySelector(".pk-tip");let at=years.length-1;
+ const hide=()=>{line.setAttribute("visibility","hidden");tip.hidden=true;};
+ const show=i=>{at=Math.max(0,Math.min(years.length-1,i));line.setAttribute("x1",x(at));line.setAttribute("x2",x(at));line.setAttribute("visibility","visible");tip.hidden=false;
+  tip.innerHTML="<b>"+years[at]+"</b>"+series.map(q=>'<br><span style="color:'+q.c+'">●</span> '+e(q.n)+": <b>"+(ok(q.v[at])?nf(q.v[at],1):"–")+"</b>").join("");
+  const px=x(at)/w*svg.clientWidth;tip.style.left=Math.max(0,px>svg.clientWidth/2?px-tip.offsetWidth-10:px+10)+"px";};
+ svg.onpointermove=ev=>{const b=svg.getBoundingClientRect();show(Math.round(((ev.clientX-b.left)/b.width*w-L)/(w-L-R)*(years.length-1)));};
+ svg.onpointerleave=hide;svg.onblur=hide;svg.onfocus=()=>show(at);
+ svg.onkeydown=ev=>{if(ev.key==="ArrowLeft"||ev.key==="ArrowRight"){ev.preventDefault();show(at+(ev.key==="ArrowLeft"?-1:1));}};
+}
+/* ---------- kommuneside ---------- */
+function compare(v,ref){
+ if(!(ref>0)||!ok(v))return "";const p=Math.round(100*(v/ref-1));
+ return p===0?"på nivå med like store kommuner":Math.abs(p)+" % "+(p>0?"over":"under")+" like store kommuner";
+}
+function render(code){
+ const y=last(),k=K.kommuner[code],like=peers(code),inc=median(code,y,"inntekt"),wea=median(code,y,"formue");
+ const pm=(f,yy=y)=>med(like.map(c=>median(c,yy,f)));
+ const rank=f=>{if(!full(code,y,f))return "";const all=Object.keys(K.kommuner).filter(c=>full(c,y,f)).sort((a,b)=>median(b,y,f)-median(a,y,f));return "nr. "+(all.indexOf(code)+1)+" av "+all.length;};
+ $("pkName").textContent=name(code);$("pkPeers").textContent="For "+name(code)+" er det "+like.map(name).join(", ")+".";
+ const n=val(code,y,"n_inntekt")??0,g=growth(code,"inntekt",5),wg=W?100*([4,3,2,1,0].reduce((a,i)=>a*(1+(W.vekst[y-i]??0)/100),1)**.2-1):null;
+ $("pkShort").textContent=(k.innbyggere?nf(k.innbyggere)+" innbyggere. ":"")+(inc===null?"For få personer på listen til å vise inntektstall.":"Medianinntekten blant de "+(n>=FULL?"100":nf(n))+" øverste var "+kr(inc)+" i "+y+", "+compare(inc,pm("inntekt"))+".")+
+  (g!==null&&wg!==null?" De siste fem årene har den "+(g>=0?"økt":"falt")+" med "+nf(Math.abs(g),1)+" % i året, mot "+nf(wg,1)+" % for vanlig lønn.":"");
+ const limit=full(code,y,"inntekt")?val(code,y,"grense_inntekt"):null,fin=n>=MIN?val(code,y,"andel_finans"):null,pf=med(like.map(c=>val(c,y,"n_inntekt")>=MIN?val(c,y,"andel_finans"):null));
+ $("pkTiles").innerHTML=tile("Medianinntekt, topp 100",kr(inc),[rank("inntekt"),compare(inc,pm("inntekt"))].filter(Boolean).join(" · "))+
+  tile("Medianformue, topp 100",kr(wea),[rank("formue"),compare(wea,pm("formue"))].filter(Boolean).join(" · "))+
+  tile("For å komme på inntektslisten",kr(limit),limit===null?"Listen har færre enn 100 personer":"inntekten til nummer 100")+
+  tile("Andel finansinntekt (est.)",fin===null?"–":nf(fin)+" %",pf===null?"":"like store kommuner: "+nf(pf)+" %");
+ const years=K.aar,idx=f=>{const b=f(years[0]);return years.map(a=>b>0&&ok(f(a))?100*f(a)/b:null);};let level=100;
+ chart("pkIncome","pkIncomeKey",years,[{n:k.navn,c:BLUE,v:idx(a=>median(code,a,"inntekt"))},{n:"Vanlig lønnsvekst",c:GOLD,v:years.map((a,i)=>W?(i?level*=1+W.vekst[a]/100:100):null)},{n:"Like store kommuner",c:GREY,v:idx(a=>pm("inntekt",a))}],"indeks");
+ const mill=v=>ok(v)?v/1e6:null;
+ chart("pkWealth","pkWealthKey",years,[{n:k.navn,c:BLUE,v:years.map(a=>mill(median(code,a,"formue")))},{n:"Like store kommuner",c:GREY,v:years.map(a=>mill(pm("formue",a)))}],"mill");
+ renderPost(code);
+}
+function renderPost(code){
+ const rows=P?Object.entries(P.postnr).filter(([p,m])=>m.kommune===code).map(([p,m])=>{const r=P.data["2025"]?.[p],o=P.data["2024"]?.[p],g=(q,f)=>q&&q[px.n]>=MIN?q[px[f]]:null;const a=g(o,"median_inntekt"),b=g(r,"median_inntekt");return {p,m,b,w:g(r,"median_formue"),d:a>0&&b!==null?100*(b/a-1):null};}).filter(r=>r.b!==null).sort((a,b)=>b.b-a.b):[];
+ $("pkPostBox").hidden=!rows.length;
+ const draw=all=>{$("pkPost").innerHTML='<div class="table-wrap"><table><thead><tr><th>Postnummer</th><th class="num">Medianinntekt</th><th class="num">Endring fra 2024</th><th class="num">Medianformue</th></tr></thead><tbody>'+(all?rows:rows.slice(0,10)).map(r=>'<tr><td>'+e(r.p+" "+r.m.poststed)+'</td><td class="num">'+kr(r.b)+'</td><td class="num">'+(r.d===null?"–":(r.d>0?"+":"")+nf(r.d)+" %")+'</td><td class="num">'+kr(r.w)+'</td></tr>').join("")+'</tbody></table></div>'+(!all&&rows.length>10?'<button type="button" class="ghost" style="margin-top:12px">Vis alle '+rows.length+' postnumre</button>':"");const b=$("pkPost").querySelector("button");if(b)b.onclick=()=>draw(true);};
+ draw(false);
+}
+async function companies(code,signal){
+ const box=$("pkCompanies");$("pkAll").href="#bedrifter?"+new URLSearchParams({municipality:code,sort:"sales",dir:"desc"});
+ box.innerHTML='<div class="loading">Henter bedriftstall …</div>';
+ const [s,t]=await Promise.allSettled([json("/skatt/api/portal/bedriftsstatistikk?municipality="+code,signal),json("/skatt/api/portal/bedrifter?"+new URLSearchParams({municipality:code,scope:"model",sort:"sales",dir:"desc"}),signal)]);
+ if(signal.aborted)return;
+ const hits=(t.value?.hits||[]).filter(r=>ok(r.sales)).slice(0,10),fail='<p class="small subtle">Tallene kunne ikke hentes nå.</p>';
+ box.innerHTML=(s.value?'<div class="pk-tiles">'+companyTiles(s.value.totals)+'</div>':fail)+(t.value?(hits.length?'<div class="table-wrap"><table><thead><tr><th>Største bedrifter</th><th class="num">Omsetning</th><th class="num">Driftsresultat</th><th class="num">Driftsmargin</th></tr></thead><tbody>'+hits.map(r=>'<tr><td><a class="link" href="#bedrift?org='+encodeURIComponent(r.org)+'">'+e(r.name)+'</a></td><td class="num">'+kr(r.sales)+'</td><td class="num">'+kr(r.ebit)+'</td><td class="num">'+(Number(r.sales)>0&&ok(r.ebit)?nf(100*r.ebit/r.sales,1)+" %":"–")+'</td></tr>').join("")+'</tbody></table></div>':'<p class="small subtle">Ingen selskaper med omsetning i utvalget.</p>'):fail);
+}
+async function show(params,signal){
+ $("kommune").setAttribute("aria-busy","true");
+ try{
+  await load();if(signal.aborted)return;
+  const code=params.get("k")||"4601",sel=$("pkSelect");
+  if(!sel.options.length)sel.append(...Object.entries(K.kommuner).sort((a,b)=>a[1].navn.localeCompare(b[1].navn,"nb")).map(([c])=>new Option(name(c),c)));
+  if(!Object.hasOwn(K.kommuner,code)){$("pkBody").hidden=true;$("pkStatus").textContent="Fant ikke kommunen. Velg en fra listen.";return;}
+  sel.value=code;$("pkStatus").textContent="";$("pkBody").hidden=false;render(code);await companies(code,signal);
+ }catch(x){if(!signal.aborted){$("pkBody").hidden=true;$("pkStatus").textContent="Kommunetallene kunne ikke hentes. "+x.message;}}
+ finally{if(!signal.aborted)$("kommune").setAttribute("aria-busy","false");}
+}
+$("pkSelect").onchange=()=>{location.hash=hrefK($("pkSelect").value);};
+$("pkSize").replaceChildren(...Object.entries(sizes).map(([k,v])=>new Option(v[0],k)));
+$("pkSize").onchange=()=>{if(K)drawLists();};
+window.PortalKommune={show,home};
+})();
+</script>
