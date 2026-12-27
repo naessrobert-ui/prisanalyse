@@ -7,7 +7,10 @@ Legg til --pilot for å undersøke inntil ti lokale 2025-selskaper etter kontrol
 
 Kjør som vanlig bruker. Bare psql bruker sudo, med fast skrivebeskyttet SQL.
 Betalbar skatt er en balansepost. Kontantstrømlinjer er kun spor for manuell
-kontroll av selskap, valuta, fortegn, skala og år. Betalingslinjene søkes bare i PDF-tekst, ikke i skannede noter. Tomme felt betyr ukjent.
+kontroll av selskap, valuta, fortegn, skala og år. Tomme felt betyr ukjent.
+python3 skattepilot.py --betalinger STI/resultat.csv [--eiti "ORG=SELSKAP" ...]
+Etterkontrollen bruker OCR til og med side 40 og lagrer PDF/uttrekk lokalt.
+EITI krever manuelt kontrollert kobling fra orgnr til navn i 2025-arket.
 """
 import argparse
 import csv
@@ -147,10 +150,13 @@ def read_pdf(url, *, with_data=False):
             time.sleep(10)
     if len(data)>32000000 or not data.startswith(b'%PDF'):
         raise ValueError('Ugyldig PDF eller over 32 MB')
+    return pdf_text(data),(data if with_data else len(data))
+
+def pdf_text(data):
     # Fast tegnbredde bevarer samme kolonne på begge sider av sideskiftet.
     run=subprocess.run(['pdftotext','-fixed','5.76','-enc','UTF-8','-l','120','-','-'],
                        input=data,capture_output=True,timeout=45,check=True)
-    return run.stdout.decode('utf-8','replace'),(data if with_data else len(data))
+    return run.stdout.decode('utf-8','replace')
 
 def ocr_layout(data, number, scale):
     """Behold plasseringen av tall slik at tomme årskolonner forblir tomme."""
@@ -225,11 +231,181 @@ def analyse_pdf(content, data, org, year, total, control):
                 return (value,page,line,result[3]),'OCR',last
     return result,'OCR uten sikkert treff',last
 
+EITI_URL='https://www.norskpetroleum.no/wp-content/uploads/80_EITI_tabell_2021-2025.xlsx'
+
+def eiti_2025(data):
+    """Les bare skattekolonnen i Norsk Petroleums publiserte 2025-ark."""
+    import io, zipfile
+    from decimal import Decimal
+    from xml.etree import ElementTree as ET
+    with zipfile.ZipFile(io.BytesIO(data)) as z:
+        def xml(name):
+            if z.getinfo(name).file_size>8000000:
+                raise ValueError('For stor XML-fil')
+            return ET.fromstring(z.read(name))
+        sheet=xml('xl/workbook.xml').find(".//{*}sheet[@name='2025']")
+        rel=sheet.attrib['{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id']
+        target=next(x.attrib['Target'] for x in xml('xl/_rels/workbook.xml.rels') if x.attrib['Id']==rel)
+        if not re.fullmatch('worksheets/sheet[0-9]+[.]xml',target):
+            raise ValueError('Ukjent arkformat')
+        strings=[''.join(s.itertext()).strip() for s in xml('xl/sharedStrings.xml')]
+        cells={}
+        for cell in xml('xl/'+target).iterfind('.//{*}c'):
+            val=cell.findtext('{*}v')
+            if val:
+                cells[cell.attrib['r']]=strings[int(val)] if cell.get('t')=='s' else val
+    if cells.get('C5')!='Skatt' or '1000 kroner' not in cells.get('B4','') or cells.get('B38')!='Totalsum':
+        raise ValueError('Uventet kolonne, enhet eller sumrad i EITI')
+    items={}
+    for n in range(6,38):
+        if 'C'+str(n) not in cells:
+            continue
+        key=cells['B'+str(n)].casefold().strip()
+        if key in items:
+            raise ValueError('Tvetydig selskapsnavn')
+        items[key]=(Decimal(cells['C'+str(n)])*1000,n)
+    if abs(sum(t[0] for t in items.values())-Decimal(cells['C38'])*1000)>1:
+        raise ValueError('EITI-summen avviker')
+    return {k:(round(v),n) for k,(v,n) in items.items()}
+
+PAID=re.compile(r'\b(?:(?:periodens? |arets )?betalt[ea]? (?:inntekts|selskap|petroleums)?skatt(?:er)?|'
+                r'utbetaling\w* (?:av |for )?skatt\w*|skatt\w* (?:som er )?betalt|'
+                r'(?:income |corporate |petroleum )?tax(?:es)? (?:paid|payments?|refunded)|'
+                r'paid (?:income )?tax(?:es)?|payments? of (?:income )?tax(?:es)?)\b')
+CASH=re.compile(r'cash ?flows?|kontantstr.m|operasjonelle aktiviteter|operating activities')
+DUE=re.compile(r'\b(?:betalbar skatt|(?:income )?tax(?:es)? payable|current tax liabilities)\b')
+
+def evidence(text,num):
+    lines=[' '.join(x.split()) for x in text.splitlines() if x.strip()]
+    norm=[l.casefold().replace('å','a').replace('ø','o') for l in lines]
+    section=bool(CASH.search(' '.join(norm)))
+    hits=[]
+    for i,s in enumerate(norm):
+        paid=PAID.search(s)
+        if paid or (DUE.search(s) and (num<=8 or 'total' in s or 'sum' in s)):
+            which=('Kontantstrøm' if section else 'Mulig betaling') if paid else 'Balanse/note'
+            line=lines[i]
+            if not re.search(r'\d',line) and i+1<len(lines) and re.match(r'^[-(0-9]',lines[i+1]):
+                line+=' '+lines[i+1]
+            hits.append((num,which,line[:180]))
+    return hits
+
+def inspect_cash(data,content,org,folder):
+    pages=content.split('\f')
+    if pages and not pages[-1].strip():
+        pages.pop()
+    hits=[]
+    limit=min(len(pages),40)
+    for n,part in enumerate(pages[:limit],1):
+        if n%10==0:
+            print('  Går gjennom side',n,'av',limit,flush=True)
+        lines=evidence(part,n)
+        if not lines and (len(re.sub(r'\s+','',part))<160 or CASH.search(part.casefold())):
+            local=folder/f'{org}-s{n}.txt'
+            if not local.exists():
+                try:
+                    raw=ocr_layout(data,n,2048)
+                except (OSError,ValueError,subprocess.SubprocessError) as e:
+                    print('  OCR feilet på side',n,type(e).__name__)
+                    continue
+                local.write_text(raw,encoding='utf-8')
+            lines=evidence(local.read_text(encoding='utf-8'),n)
+        hits.extend(lines)
+    return hits,limit,len(pages)
+
+def payments(previous,pairs):
+    """Etterkontroll av det samme utvalget. Ingen SQL eller oppdatering av databasen."""
+    if os.geteuid()==0:
+        raise SystemExit('Kjør Python som vanlig bruker.')
+    with previous.open(encoding='utf-8-sig',newline='') as inp:
+        rows=[row for row in csv.DictReader(inp,delimiter=';') if row['år']=='2025' and row['status']!='Kontroll OK']
+    ids={r['orgnr'] for r in rows}
+    if not 1<=len(rows)<=10 or len(ids)!=len(rows) or any(not re.fullmatch('[0-9]{9}',x) for x in ids):
+        raise SystemExit('Kontroller at filen har 1–10 ulike 2025-selskaper.')
+    names={}
+    for pair in pairs:
+        org,sep,name=pair.partition('=')
+        if not sep or org not in ids or not name.strip() or org in names or name.casefold() in names.values():
+            raise SystemExit('Sjekk --eiti ORG=NAVN mot utvalget.')
+        names[org]=name.casefold()
+    cache=previous.parent/'betalingsvedlegg'
+    cache.mkdir(mode=0o700,exist_ok=True)
+    report=Path(tempfile.mkdtemp(prefix='betalinger-',dir=previous.parent))/'kontroll.csv'
+    print('Resultat:',report.resolve(),flush=True)
+    taxes={}
+    if names:
+        try:
+            file=cache/'eiti2025.xlsx'
+            if file.exists():
+                data=file.read_bytes()
+            else:
+                with urlopen(EITI_URL,timeout=35) as r:
+                    data=r.read(4000001)
+            if len(data)>4000000:
+                raise ValueError('For stor EITI-fil')
+            taxes=eiti_2025(data)
+            if not file.exists():
+                file.write_bytes(data)
+        except Exception as e:
+            print('EITI utilgjengelig, fortsetter med PDF.',type(e).__name__,str(e)[:90])
+    last=None
+    with report.open('w',encoding='utf-8-sig',newline='') as f:
+        w=csv.writer(f,delimiter=';')
+        w.writerow(['orgnr','år','betalbar_kandidat_NOK','betalt_sokkel_EITI_NOK','kilde','status','linjer_til_kontroll'])
+        for row in rows:
+            org=row['orgnr']
+            prior=row['betalbar_skatt_NOK']
+            if not prior.isdigit():
+                prior=''
+            key=names.get(org)
+            if key in taxes:
+                value,ref=taxes[key]
+                print(org,'Betalt skatt sokkel',value,'NOK (EITI 2025, C'+str(ref)+')',flush=True)
+                w.writerow([org,2025,prior,value,EITI_URL,'EITI 2025 C'+str(ref),key])
+                f.flush()
+                continue
+            url=f'{BASE}/{org}/2025'
+            file=cache/f'{org}.pdf'
+            print(org,'Leser kontantstrøm og skattenote …',flush=True)
+            try:
+                if file.exists():
+                    data=file.read_bytes()
+                    content=pdf_text(data)
+                else:
+                    if last is not None:
+                        time.sleep(max(0,10-(time.monotonic()-last)))
+                    last=time.monotonic()
+                    content,data=read_pdf(url,with_data=True)
+                    tmp=file.with_suffix('.part')
+                    tmp.write_bytes(data)
+                    tmp.replace(file)
+                hits,n,pages=inspect_cash(data,content,org,cache)
+                review=[f's. {k} {kind} | {line}' for k,kind,line in hits]
+                for line in review[:15]:
+                    print(' ',line,flush=True)
+                status='Sjekk betalingslinjer' if any(h[1]!='Balanse/note' for h in hits) else 'Betaling uavklart'
+                print(' ',status,'(søk til side',n,'av',pages,')',flush=True)
+                w.writerow([org,2025,prior,'',url,status,' // '.join(review)[:30000]])
+            except (URLError,OSError,ValueError,subprocess.SubprocessError) as e:
+                print(org,'Feil',str(e)[:130],flush=True)
+                w.writerow([org,2025,prior,'',url,type(e).__name__,''])
+                if isinstance(e,HTTPError) and (e.code in (403,406,429) or e.code>=500):
+                    raise SystemExit('Stoppet. Tidligere vedlegg beholdes for ny kjøring.')
+            f.flush()
+    print('Ferdig. Sjekk år, enhet og selskap i PDF før bruk. Tomt felt betyr ukjent.')
+
+
 def main():
     p=argparse.ArgumentParser(description=__doc__,formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument('--pilot',action='store_true')
     p.add_argument('--kontroll',nargs=4,metavar=('ORG','ÅR','GJELD','SKATT'))
+    p.add_argument('--betalinger',type=Path)
+    p.add_argument('--eiti',nargs='+',default=[])
     a=p.parse_args()
+    if a.betalinger:
+        if a.pilot or a.kontroll:
+            p.error('Bruk --betalinger uten --pilot eller --kontroll.')
+        return payments(a.betalinger,a.eiti)
     selftest()
     if not (a.pilot or a.kontroll):
         return
