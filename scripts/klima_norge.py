@@ -29,6 +29,7 @@ from typing import Any, Callable, Iterable, Optional
 from zoneinfo import ZoneInfo
 
 import requests
+from scripts import temperaturkontroll
 
 log = logging.getLogger(__name__)
 
@@ -58,7 +59,7 @@ _VARSEL_TRAADER = int(os.getenv("KLIMA_NORGE_VARSEL_TRAADER", "12"))
 _FROST_BATCH = 60
 TOPP_N = 10
 # Økes når payloaden endrer form, så lagrede tall bygges på nytt med en gang.
-VERSJON = 4
+VERSJON = 5
 
 _S3_KEY = os.getenv("KLIMA_NORGE_S3_KEY", "klima-norge/payload.json")
 _LOKAL = Path(__file__).resolve().parents[1] / "data" / "klima_norge.json"
@@ -248,7 +249,10 @@ def _frost_hent(ids: list[str], elementer: list[str], referencetime: str,
                     v = _f(obs.get("value"))
                     if v is not None:
                         ut.append({"id": sid, "el": obs.get("elementId"),
-                                   "t": obs.get("referenceTime") or t, "v": v})
+                                   "t": obs.get("referenceTime") or t, "v": v,
+                                   "source": item.get("sourceId"),
+                                   "offset": obs.get("timeOffset"),
+                                   "quality": obs.get("qualityCode")})
     return ut
 
 
@@ -489,7 +493,7 @@ def bygg_sist(stasjoner: list[dict[str, Any]], naa: Optional[datetime] = None) -
     meta = {s["id"]: s for s in stasjoner}
     fra = (naa - timedelta(days=3)).strftime("%Y-%m-%dT%H:%M:%SZ")
     rader = _frost_hent(list(meta), _DOGN_ELEMENTER, f"{fra}/{naa.strftime('%Y-%m-%dT%H:%M:%SZ')}")
-    data = _rydd(rader)
+    data = _rydd(temperaturkontroll.filter_daily(rader, meta, _frost_hent, _dag))
     normal = _normaler()
 
     # Frost viser også døgnet som pågår (maks/min så langt i dag). "Siste
@@ -607,7 +611,7 @@ def bygg_mnd(stasjoner: list[dict[str, Any]], naa: Optional[datetime] = None
     fra = (datetime(start.year, start.month, start.day, tzinfo=OSLO) - timedelta(days=1)).astimezone(timezone.utc)
     rader = _frost_hent(list(meta), _DOGN_ELEMENTER,
                         f"{fra.strftime('%Y-%m-%dT%H:%M:%SZ')}/{naa.strftime('%Y-%m-%dT%H:%M:%SZ')}")
-    data = _rydd(rader)
+    data = _rydd(temperaturkontroll.filter_daily(rader, meta, _frost_hent, _dag))
     agg = _mnd_agg(data, start)
     mnavn = MAANEDER[start.month - 1]
     dager_gaatt = (slutt_dato - start).days + 1
@@ -753,7 +757,7 @@ def bygg_aar(stasjoner: list[dict[str, Any]], mnd_agg: Optional[dict[str, Any]],
     per: dict[str, dict[str, tuple[float, str]]] = {}
     if lokal.month > 1:
         rader = _frost_hent(list(meta), _MAANED_ELEMENTER, f"{lokal.year}-01-01/{mnd_start.isoformat()}")
-        for typ, serier in _rydd(rader).items():
+        for typ, serier in _rydd(temperaturkontroll.filter_monthly(rader, meta, _frost_hent, _dag)).items():
             for sid, serie in serier.items():
                 for mnd, v in serie.items():
                     if not str(mnd).startswith(str(lokal.year)):
