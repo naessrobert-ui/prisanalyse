@@ -141,3 +141,48 @@ def test_known_sensor_fault_does_not_remove_supported_real_cold():
             [(-3,-30),(-2,-34),(-1,-36),(0,-39.8),(1,-39.5),(2,-38),(3,-35),(4,-33)]]
     qc._cache.clear()
     assert qc.filter_daily([d1,d2],META,lambda *a:raw,kn._dag)==[d2]
+
+
+def test_winter_warm_vagsbotn_record_under_32_flagged():
+    sid="SN50815"
+    d=rad(sid,qc.DAY_ELEMENTS[1],DAY,30.6)
+    t=DAY+timedelta(hours=10)
+    raw=[rad(sid,"air_temperature",t+timedelta(minutes=m),v) for m,v in [(0,13),(10,30.6),(20,13.5)]]
+    qc._cache.clear()
+    assert qc.filter_daily([d],{sid:{"sted":"E39 Vågsbotn"}},lambda *a:raw,kn._dag)==[]
+
+
+def test_winter_warm_dense_normal_series_disagrees():
+    sid="SN50815"
+    d=rad(sid,qc.DAY_ELEMENTS[1],DAY,30.6)
+    t=DAY+timedelta(hours=18)
+    raw=[rad(sid,"air_temperature",t-timedelta(minutes=10*h),19.1) for h in range(145)]
+    qc._cache.clear()
+    assert qc.filter_daily([d],{sid:{"sted":"E39 Vågsbotn"}},lambda *a:raw,kn._dag)==[]
+
+
+def test_winter_foehn_record_with_gradual_support_kept():
+    sid="SN50815"
+    d=rad(sid,qc.DAY_ELEMENTS[1],DAY,22.0)
+    t=DAY+timedelta(hours=10)
+    raw=[rad(sid,"air_temperature",t+timedelta(hours=h),v) for h,v in [(-2,15),(-1,18),(0,22),(1,21),(2,19)]]
+    qc._cache.clear()
+    assert qc.filter_daily([d],{sid:{"sted":"E39 Vågsbotn"}},lambda *a:raw,kn._dag)==[d]
+
+
+def test_summer_30_6_not_automatically_suspicious():
+    sid="SN50815"
+    d=rad(sid,qc.DAY_ELEMENTS[1],DAY.replace(month=7),30.6)
+    def fetch(*args):raise AssertionError("ordinary summer temperature should not trigger extra calls")
+    qc._cache.clear()
+    assert qc.filter_daily([d],{sid:{"sted":"E39 Vågsbotn"}},fetch,kn._dag)==[d]
+
+
+def test_annual_winter_hot_month_rechecked():
+    sid="SN50815"
+    m=rad(sid,"max(air_temperature P1M)",DAY.replace(day=1),30.6)
+    daily=[rad(sid,qc.DAY_ELEMENTS[1],DAY.replace(day=d),30.6 if d==8 else (16 if d==20 else 10.0)) for d in range(1,32)]
+    t=DAY+timedelta(hours=12)
+    hourly=[rad(sid,"air_temperature",t+timedelta(hours=h),v) for h,v in [(-1,10),(0,30.6),(1,11)]]
+    qc._cache.clear()
+    assert qc.filter_monthly([m],{sid:{"sted":"E39 Vågsbotn"}},lambda i,e,t:daily if e==qc.DAY_ELEMENTS else hourly,kn._dag)[0]["v"]==16
