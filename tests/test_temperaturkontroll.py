@@ -1,0 +1,79 @@
+from datetime import datetime, timedelta, timezone
+from scripts import temperaturkontroll as qc
+from scripts import klima_norge as kn
+
+DAY=datetime(2026,12,8,tzinfo=timezone.utc)
+SID="SN60980"
+META={SID:{"sted":"Fv5957 Giskebrua"}, "SN97251":{"sted":"Karasjok"}, "SN2":{"sted":"Rv92 Innland"}}
+
+
+def rad(sid, el, t, v, **kw):
+    return dict(id=sid,el=el,t=t.isoformat(),v=v,**kw)
+
+
+def test_single_spike_dropped_real_cold_kept():
+    day=rad(SID,qc.DAY_ELEMENTS[0],DAY,-39.9,offset="PT18H")
+    real=rad("SN2",qc.DAY_ELEMENTS[0],DAY,-39.9,offset="PT18H")
+    met=rad("SN97251",qc.DAY_ELEMENTS[0],DAY,-42)
+    t=DAY+timedelta(hours=12)
+    raw=[rad(SID,"air_temperature",t+timedelta(hours=h),v) for h,v in [(-1,3.1),(0,-39.9),(1,2.2)]]
+    raw.extend(rad("SN2","air_temperature",t+timedelta(hours=h),v) for h,v in [(-1,-38.0),(0,-39.9),(1,-38.2)])
+    qc._cache.clear()
+    assert qc.filter_daily([day,real,met],META,lambda *a:raw,kn._dag)==[real,met]
+
+
+def test_one_side_or_missing_data_not_evidence():
+    d=rad(SID,qc.DAY_ELEMENTS[0],DAY,-39.9)
+    t=DAY+timedelta(hours=12)
+    qc._cache.clear()
+    raw=[rad(SID,"air_temperature",t,-39.9),rad(SID,"air_temperature",t+timedelta(hours=1),0)]
+    assert qc.filter_daily([d],META,lambda *a:raw,kn._dag)==[d]
+    assert qc.filter_daily([d],META,lambda *a:[],kn._dag)==[d]
+
+
+def test_same_spike_in_both_hourly_and_raw_is_not_corroboration():
+    t=DAY+timedelta(hours=12)
+    d=rad(SID,qc.DAY_ELEMENTS[0],DAY,-39.9)
+    raw=[rad(SID,"air_temperature",t+timedelta(hours=h),v) for h,v in [(-1,1),(0,-39.9),(1,2)]]
+    raw.append(rad(SID,qc.HOUR_ELEMENTS[1],t+timedelta(hours=1),-39.9))
+    qc._cache.clear()
+    assert qc.filter_daily([d],META,lambda *a:raw,kn._dag)==[]
+
+
+def test_genuine_multi_hour_minus_forty():
+    d=rad(SID,qc.DAY_ELEMENTS[0],DAY,-40.0)
+    end=DAY+timedelta(hours=18)
+    raw=[rad(SID,qc.HOUR_ELEMENTS[1],end-timedelta(hours=h),-39.8-h/10) for h in (1,2,3)]
+    qc._cache.clear()
+    assert qc.filter_daily([d],META,lambda *a:raw,kn._dag)==[d]
+
+
+def test_complete_hourly_min_contradicts_daily():
+    d=rad(SID,qc.DAY_ELEMENTS[0],DAY,-39.9)
+    end=DAY+timedelta(hours=18)
+    raw=[rad(SID,qc.HOUR_ELEMENTS[1],end-timedelta(hours=h),1.0) for h in range(24)]
+    qc._cache.clear()
+    assert qc.filter_daily([d],META,lambda *a:raw,kn._dag)==[]
+
+
+def test_year_recomputes_suspect_month_using_remaining_days():
+    m=rad(SID,"min(air_temperature P1M)",DAY.replace(day=1),-39.9)
+    daily=[rad(SID,qc.DAY_ELEMENTS[0],DAY.replace(day=d),-39.9 if d==8 else (-6 if d==20 else 1.0)) for d in range(1,32)]
+    t=DAY+timedelta(hours=12)
+    hourly=[rad(SID,"air_temperature",t+timedelta(hours=h),v) for h,v in [(-1,3),(0,-39.9),(1,2)]]
+    def fetch(ids,elements,interval):
+        return daily if elements==qc.DAY_ELEMENTS else hourly
+    qc._cache.clear()
+    assert qc.filter_monthly([m],META,fetch,kn._dag)[0]["v"]==-6
+
+
+def test_hot_spike_on_non_road_when_daily_context_disagrees():
+    sid="SN2";v=36; meta={sid:{"sted":"Normal stasjon"}}
+    d=rad(sid,qc.DAY_ELEMENTS[1],DAY,v)
+    rows=[d,rad(sid,qc.DAY_ELEMENTS[2],DAY,10),
+          rad(sid,qc.DAY_ELEMENTS[1],DAY-timedelta(days=1),10),
+          rad(sid,qc.DAY_ELEMENTS[1],DAY+timedelta(days=1),11)]
+    t=DAY+timedelta(hours=12)
+    hourly=[rad(sid,"air_temperature",t+timedelta(hours=h),v) for h,v in [(-1,10),(0,36),(1,12)]]
+    qc._cache.clear()
+    assert d not in qc.filter_daily(rows,meta,lambda *a:hourly,kn._dag)
