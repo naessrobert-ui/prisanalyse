@@ -23,7 +23,7 @@ body{overflow-x:hidden}.pilot-banner{background:#132b37;border-bottom:1px solid 
 #results .table-footer p{margin:0 auto 0 0}
 .main:has(#avansert.active),.main:has(#bedrifter.active),.main:has(#bedrift.active){max-width:1650px}.company-profile-link{color:var(--blue);font-weight:650}.company-profile-link:hover{text-decoration:underline}.tree-meta .company-profile-link{margin-left:7px}@media(max-width:650px){.home-grid{grid-template-columns:1fr}}</style></head><body><header class="top"><div class="top-inner">
 <a class="brand" href="#hjem" aria-label="Skatt og eierskap, oversikt"><span class="logo"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 20V9M9 20V13M15 20V5M21 20V2" stroke="#6ce0c4" stroke-linecap="round"/></svg></span><span><b>Skatt &amp; eierskap</b><small>Prisanalyse</small></span></a>
-<nav class="nav" aria-label="Hovedmeny"><a href="#hjem">Oversikt</a><a href="#personer">Personer</a><a href="#bedrifter">Selskaper</a><a href="#kommune">Kommuner</a><a href="#statistikk">Kart</a></nav>
+<nav class="nav" aria-label="Hovedmeny"><a href="#hjem">Oversikt</a><a href="#personer">Personer</a><a href="#bedrifter">Selskaper</a><a href="#skatteutvalg">Skatt</a><a href="#kommune">Kommuner</a><a href="#statistikk">Kart</a></nav>
 <a class="small old-link" href="/skatt/">Dagens løsning →</a>
 </div></header>
 <div class="pilot-banner">Testportal · Verdier og koblinger er ikke alltid komplette</div>
@@ -101,6 +101,7 @@ body{overflow-x:hidden}.pilot-banner{background:#132b37;border-bottom:1px solid 
 {% include "portal_companies.html" %}
 {% include "portal_company_stats.html" %}
 {% include "portal_owner_stats.html" %}
+{% include "portal_tax_select.html" %}
 </main><footer class="footer">PRISANALYSE · Skatt &amp; eierskap · Innlogget testportal · Kun lesing</footer>
 <script>
 "use strict";
@@ -149,7 +150,7 @@ function showPage(){
  const g=++routeGeneration;treeGeneration++;if(routeController)routeController.abort();routeController=new AbortController();const signal=routeController.signal;
  let hash=location.hash.slice(1)||"hjem";
  const cut=hash.indexOf("?");let view=cut<0?hash:hash.slice(0,cut),params=query(cut<0?"":hash.slice(cut+1));
- if(!["hjem","kommune","personer","avansert","person","bedrifter","bedrift","statistikk","bedriftskart","eierstatistikk","yrker","stortinget"].includes(view))view="hjem";
+ if(!["hjem","kommune","personer","avansert","person","bedrifter","bedrift","statistikk","bedriftskart","eierstatistikk","skatteutvalg","yrker","stortinget"].includes(view))view="hjem";
  document.querySelectorAll(".section").forEach(s=>s.classList.toggle("active",s.id===view));
  document.querySelectorAll(".nav a").forEach(a=>{if(a.getAttribute("href")==="#"+(["person","avansert"].includes(view)?"personer":view==="bedrift"?"bedrifter":["bedriftskart","eierstatistikk"].includes(view)?"statistikk":view))a.setAttribute("aria-current","page");else a.removeAttribute("aria-current");});
  if(view==="hjem"){window.PortalKommune.home(signal);}
@@ -163,6 +164,7 @@ function showPage(){
  else if(view==="bedrifter"||view==="bedrift"){lastCompanyHash=route(view,params);window.PortalCompanies.show(view,params,signal);}
  else if(view==="bedriftskart"){window.portalCompanyStats.show(params,signal);}
  else if(view==="eierstatistikk"){window.PortalOwnerStats.show(params,signal);}
+ else if(view==="skatteutvalg"){window.PortalTaxSelect.show(params,signal);}
  else if(view==="stortinget"){loadMP(g,signal);}
  lastView=view;window.scrollTo(0,0);
 }

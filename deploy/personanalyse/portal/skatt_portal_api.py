@@ -535,3 +535,5 @@ def register(bp):
     import portal_company_stats, portal_owner_stats
     portal_company_stats.register(bp,sys.modules[__name__])
     portal_owner_stats.register(bp,sys.modules[__name__])
+    import portal_tax_select
+    portal_tax_select.register(bp,sys.modules[__name__])
