@@ -32,7 +32,10 @@ EXPECTED.setdefault('portal_advanced_rank.py',[]).append('9d360293d3aab449e575fe
 
 EXPECTED.setdefault('skatt_portal.html',[]).append('608456b93de1dfda02ec2b46f536ad7beaceda7e9c08eb6b94bd2e24733d00ca')
 
-STAT_FILES=('portal_kommune.html','portal_company_stats.py','portal_company_stats.html','portal_owner_stats.py','portal_owner_stats.html')
+EXPECTED.setdefault('skatt_portal.html',[]).append('67fbc73ebc8cafb18a70a6b104384ff6fefee4420b1c4e70b48734c305c02039')
+EXPECTED.setdefault('skatt_portal_api.py',[]).append('bcb7ee5289ded25f4de73b9cfda3e0c1f87a56f7839225a51e041cd40b52116d')
+
+STAT_FILES=('portal_kommune.html','portal_company_stats.py','portal_company_stats.html','portal_owner_stats.py','portal_owner_stats.html','portal_tax_select.py','portal_tax_select.html')
 
 def plan():
     if not (ROOT/"static/geo/Kommuner-S.geojson").is_file():raise RuntimeError("Mangler eksisterende kommunekart.")
@@ -392,7 +395,7 @@ def apply(files):
     legacy=ROOT/"templates/skatt.html";legacy_before=legacy.read_bytes()
     try:
         for p,data in files.items():put(p,data)
-        sp.run([sys.executable,"-c","import skatt_routes; from flask import Flask; a=Flask('t');a.register_blueprint(skatt_routes.skatt_bp); r={x.rule for x in a.url_map.iter_rules()}; assert '/skatt/' in r and '/skatt/portal' in r and '/skatt/api/portal/storting' in r and '/skatt/api/portal/bedrifter' in r and '/skatt/api/portal/bedrift' in r and '/skatt/api/portal/bedrift/indirekte' in r and '/skatt/api/portal/avansert' in r and '/skatt/api/portal/bedriftsstatistikk' in r and '/skatt/api/portal/eierstatistikk' in r"],env=env(),cwd=ROOT,check=True)
+        sp.run([sys.executable,"-c","import skatt_routes; from flask import Flask; a=Flask('t');a.register_blueprint(skatt_routes.skatt_bp); r={x.rule for x in a.url_map.iter_rules()}; assert '/skatt/' in r and '/skatt/portal' in r and '/skatt/api/portal/storting' in r and '/skatt/api/portal/bedrifter' in r and '/skatt/api/portal/bedrift' in r and '/skatt/api/portal/bedrift/indirekte' in r and '/skatt/api/portal/avansert' in r and '/skatt/api/portal/bedriftsstatistikk' in r and '/skatt/api/portal/eierstatistikk' in r and '/skatt/api/portal/skatteutvalg' in r"],env=env(),cwd=ROOT,check=True)
         ctl("restart")
         for _ in range(35):
             time.sleep(1)

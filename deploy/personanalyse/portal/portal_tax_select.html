@@ -1,0 +1,189 @@
+<section id="skatteutvalg" class="section" aria-labelledby="tsTitle" aria-busy="false">
+<style>
+#skatteutvalg .ts-controls{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:14px;padding:18px;margin:22px 0 10px}
+#skatteutvalg .ts-controls label{display:flex;flex-direction:column;gap:5px;color:var(--muted);font-size:13px}
+#skatteutvalg .ts-controls select,#skatteutvalg .ts-controls input{width:100%;background:var(--panel2);border:1px solid var(--line);padding:9px 10px;border-radius:8px;min-width:0}
+#skatteutvalg .ts-pair{display:flex;gap:6px;align-items:center}
+#skatteutvalg .ts-pair span{color:var(--muted)}
+#skatteutvalg .ts-actions{display:flex;gap:8px;align-items:end;flex-wrap:wrap}
+#skatteutvalg .ts-check{flex-direction:row!important;align-items:center;gap:8px!important;margin-top:22px}
+#skatteutvalg .ts-check input{width:auto}
+#skatteutvalg .ts-presets{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 18px;font-size:13px;color:var(--muted);align-items:center}
+#skatteutvalg .ts-presets button{padding:5px 11px;font-size:12px;background:#142234}
+#skatteutvalg .ts-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;margin:14px 0}
+#skatteutvalg .ts-kpi{background:var(--panel);border:1px solid var(--line);padding:14px;border-radius:12px;min-width:0}
+#skatteutvalg .ts-kpi b{font-size:22px;display:block;font-variant-numeric:tabular-nums;letter-spacing:-.02em}
+#skatteutvalg .ts-kpi small{display:block;color:var(--muted);font-size:12px}
+#skatteutvalg .ts-kpi.hi{border-color:#387469;background:linear-gradient(120deg,#132a32,#172c39)}
+#skatteutvalg .ts-bands{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;margin:18px 0}
+#skatteutvalg .ts-band{display:grid;grid-template-columns:minmax(110px,150px) 1fr 120px;gap:10px;align-items:center;font-size:13px;margin:8px 0}
+#skatteutvalg .ts-band .num{text-align:right;font-variant-numeric:tabular-nums}
+#skatteutvalg .ts-band small{color:var(--muted);display:block}
+#skatteutvalg th button{border:0;padding:0;background:none;font-size:inherit;color:inherit}
+#skatteutvalg th[aria-sort=ascending],#skatteutvalg th[aria-sort=descending]{color:var(--teal)}
+#skatteutvalg .ts-pager{display:flex;gap:8px;justify-content:flex-end;align-items:center;margin-top:12px;color:var(--muted);font-size:13px}
+#skatteutvalg [hidden]{display:none!important}
+@media(max-width:780px){ #skatteutvalg .ts-bands{grid-template-columns:1fr}}
+</style>
+<div class="crumb"><a href="#hjem">Oversikt</a><span>›</span><span>Skatt</span></div>
+<h1 id="tsTitle" style="font-size:38px">Skatt – hvem betaler hva?</h1>
+<p class="page-intro subtle">Velg et utvalg etter formue, inntekt, lønn og alder, og se hvor mye skatt og formuesskatt de betaler – samlet og per person.</p>
+
+<form class="card ts-controls" id="tsForm" autocomplete="off">
+  <label>Inntektsår<select name="aar" id="tsYear"></select></label>
+  <label>Formue regnet som<select name="grunnlag" id="tsBasis"><option value="ligning">Ligningsformue (skattbar)</option><option value="virkelig">Virkelig formue (anslag)</option></select></label>
+  <label>Formue, mill. kr<span class="ts-pair"><input name="formue_min" inputmode="decimal" placeholder="fra"><span>–</span><input name="formue_max" inputmode="decimal" placeholder="til"></span></label>
+  <label>Inntekt, mill. kr<span class="ts-pair"><input name="inntekt_min" inputmode="decimal" placeholder="fra"><span>–</span><input name="inntekt_max" inputmode="decimal" placeholder="til"></span></label>
+  <label>Lønn (anslag), mill. kr<span class="ts-pair"><input name="lonn_min" inputmode="decimal" placeholder="fra"><span>–</span><input name="lonn_max" inputmode="decimal" placeholder="til"></span></label>
+  <label>Alder<span class="ts-pair"><input name="alder_min" inputmode="numeric" placeholder="fra"><span>–</span><input name="alder_max" inputmode="numeric" placeholder="til"></span></label>
+  <label>Kommunenr.<input name="kommune" inputmode="numeric" maxlength="4" placeholder="f.eks. 4601"></label>
+  <label class="ts-check"><input type="checkbox" name="kun_formuesskatt"> Bare de som betaler formuesskatt</label>
+  <div class="ts-actions"><button class="primary" type="submit">Vis skatt</button><button type="button" id="tsReset" class="ghost">Nullstill</button></div>
+</form>
+<div class="ts-presets">Hurtigvalg:
+  <button type="button" data-preset='{"formue_min":100}'>Formue over 100 mill.</button>
+  <button type="button" data-preset='{"grunnlag":"virkelig","formue_min":1000}'>Virkelig formue over 1 mrd.</button>
+  <button type="button" data-preset='{"inntekt_max":1,"formue_min":50}'>Lav inntekt, høy formue</button>
+  <button type="button" data-preset='{"lonn_min":5}'>Lønn over 5 mill.</button>
+  <button type="button" data-preset='{"alder_max":35,"formue_min":20}'>Under 35 med 20 mill.+</button>
+</div>
+
+<p id="tsStatus" class="small subtle" role="status">Velg kriterier og trykk «Vis skatt».</p>
+<div id="tsContent" hidden>
+  <h2 id="tsHeading">Utvalget</h2>
+  <div id="tsKpis" class="ts-kpis"></div>
+  <p class="small subtle" id="tsCoverage"></p>
+  <div class="ts-bands">
+    <div class="card"><h3>Etter formue</h3><p class="small subtle" id="tsWealthNote">Antall og samlet formuesskatt per formuesbånd.</p><div id="tsByWealth"></div></div>
+    <div class="card"><h3>Etter alder</h3><p class="small subtle">Antall og samlet skatt per aldersgruppe.</p><div id="tsByAge"></div></div>
+  </div>
+  <h3>Personene i utvalget</h3>
+  <p class="small subtle">Klikk en kolonne for å sortere. Trykk på et navn for å åpne personprofilen.</p>
+  <div id="tsTable" class="table-wrap"></div>
+  <div class="ts-pager"><span id="tsPageInfo"></span><button type="button" id="tsPrev" class="ghost">← Forrige</button><button type="button" id="tsNext" class="ghost">Neste →</button></div>
+  <details class="card" style="margin-top:20px"><summary>Datagrunnlag og metode</summary>
+    <p class="subtle small">Utvalget er personene i de publiserte skattelistene (VG og BA) for valgt år – ikke hele befolkningen. Summene er derfor summer for dette utvalget, ikke nasjonale tall. Samme person i begge listene telles én gang.</p>
+    <p class="subtle small">Inntekt, ligningsformue og skatt er skattelistens tall. Lønn (personinntekt) og formuesskatt er anslag beregnet fra disse. Alder er inntektsåret minus fødselsår.</p>
+    <p class="subtle small">Virkelig formue finnes bare for 2025: skattbar formue + anslått merverdi på aksjer fra eiermodellen, når én entydig eierkandidat med full verdidekning stemmer på navn, fødselsår, inntekt og formue. Personer uten aksjer i eiermodellen får virkelig formue lik ligningsformuen. Personer med uavklart kobling er utelatt når du filtrerer på virkelig formue.</p>
+  </details>
+</div>
+
+<script>
+(()=>{
+const $=id=>document.getElementById(id);
+const form=$("tsForm"),M=1e6;
+const YEARS=Array.from({length:14},(_,i)=>2025-i);
+$("tsYear").replaceChildren(...YEARS.map(y=>new Option(y,y)));
+const MONEY=["formue","inntekt","lonn"],RANGE=[...MONEY,"alder"];
+let page=0,sort="skatt",dir="desc",ctrl=null;
+const num=x=>x===null||x===undefined||x===""?null:Number(x);
+const nf=new Intl.NumberFormat("nb-NO",{maximumFractionDigits:0});
+function kr(x){x=num(x);if(x===null||!isFinite(x))return "–";const a=Math.abs(x);
+  if(a>=1e9)return (x/1e9).toLocaleString("nb-NO",{maximumFractionDigits:1})+" mrd.";
+  if(a>=1e6)return (x/1e6).toLocaleString("nb-NO",{maximumFractionDigits:1})+" mill.";
+  return nf.format(x)+" kr";}
+const pct=x=>{x=num(x);return x===null||!isFinite(x)?"–":x.toLocaleString("nb-NO",{maximumFractionDigits:1})+" %";};
+const cnt=x=>nf.format(num(x)||0);
+
+function readForm(){
+  const f=new FormData(form),q={aar:Number(f.get("aar")),grunnlag:f.get("grunnlag"),sort,dir,page};
+  for(const k of RANGE)for(const end of ["min","max"]){
+    const raw=String(f.get(k+"_"+end)||"").replace(/\s/g,"").replace(",",".");
+    if(!raw)continue;const v=Number(raw);if(!isFinite(v))throw Error("Ugyldig tall i "+k+".");
+    q[k+"_"+end]=Math.round(MONEY.includes(k)?v*M:v);}
+  const kom=String(f.get("kommune")||"").trim();if(kom)q.kommune=kom.padStart(4,"0");
+  if(f.get("kun_formuesskatt"))q.kun_formuesskatt=true;
+  if(q.grunnlag==="virkelig"&&q.aar!==2025)throw Error("Virkelig formue finnes bare for 2025.");
+  return q;}
+function writeForm(params){
+  form.reset();
+  for(const [k,v] of params){const el=form.elements.namedItem(k);if(!el)continue;
+    if(el.type==="checkbox")el.checked=v==="1"||v==="true";else el.value=v;}
+  if(!form.elements.aar.value)form.elements.aar.value="2025";}
+function toHash(){
+  const f=new FormData(form),p=new URLSearchParams();
+  for(const [k,v] of f)if(v!==""&&!(k==="aar"&&v==="2025")&&!(k==="grunnlag"&&v==="ligning"))p.set(k,k==="kun_formuesskatt"?"1":v);
+  if(sort!=="skatt")p.set("sort",sort);if(dir!=="desc")p.set("dir",dir);if(page)p.set("page",page);
+  const qs=p.toString();location.hash="#skatteutvalg"+(qs?"?"+qs:"");}
+
+function kpi(label,value,note,hi){const d=document.createElement("div");d.className="ts-kpi"+(hi?" hi":"");
+  const s=document.createElement("small");s.textContent=label;const b=document.createElement("b");b.textContent=value;d.append(s,b);
+  if(note){const n=document.createElement("small");n.textContent=note;d.append(n);}return d;}
+function bandList(el,rows,valueKey,valueLabel){
+  const max=Math.max(1,...rows.map(r=>Math.abs(num(r[valueKey])||0)));
+  el.replaceChildren(...rows.map(r=>{const row=document.createElement("div");row.className="ts-band";
+    const l=document.createElement("div");l.textContent=r.label;const sm=document.createElement("small");sm.textContent=cnt(r.antall)+" pers."+(valueKey==="formuesskatt"?" · "+cnt(r.betalere)+" betaler":"");l.append(sm);
+    const bar=document.createElement("div");bar.className="bar";const sp=document.createElement("span");sp.style.width=(100*Math.abs(num(r[valueKey])||0)/max)+"%";bar.append(sp);
+    const v=document.createElement("div");v.className="num";v.textContent=kr(r[valueKey]);const e=document.createElement("small");e.textContent=valueLabel==="eff"?"eff. "+pct(r.effektiv):"";v.append(e);
+    row.append(l,bar,v);return row;}));}
+
+const COLS=[["navn","Navn",0],["alder","Alder",1],["inntekt","Inntekt",1],["lonn","Lønn (anslag)",1],["formue","Ligningsformue",1],["virkelig","Virkelig formue",1],["skatt","Skatt",1],["formuesskatt","Formuesskatt (anslag)",1],["effektiv","Skatt i % av inntekt",1]];
+function table(j){
+  const showReal=j.virkelig_tilgjengelig,cols=COLS.filter(c=>showReal||c[0]!=="virkelig");
+  const t=document.createElement("table"),th=document.createElement("thead"),tr=document.createElement("tr");
+  for(const [k,label,isNum] of cols){const h=document.createElement("th");if(isNum)h.className="num";
+    if(k===sort)h.setAttribute("aria-sort",dir==="asc"?"ascending":"descending");
+    const b=document.createElement("button");b.type="button";b.textContent=label+(k===sort?(dir==="asc"?" ↑":" ↓"):"");
+    b.onclick=()=>{if(sort===k)dir=dir==="asc"?"desc":"asc";else{sort=k;dir=k==="navn"?"asc":"desc";}page=0;toHash();};h.append(b);tr.append(h);}
+  th.append(tr);const tb=document.createElement("tbody");
+  for(const r of j.rows){const row=document.createElement("tr");
+    for(const [k,,isNum] of cols){const td=document.createElement("td");if(isNum)td.className="num";
+      if(k==="navn"){const a=document.createElement("a");a.className="link";a.textContent=r.navn+(r.fodselsaar?" ("+r.fodselsaar+")":"");
+        a.href="#personer?q="+encodeURIComponent(r.navn+" "+(r.fodselsaar||""));td.append(a);}
+      else if(k==="alder")td.textContent=r.alder??"–";
+      else if(k==="effektiv")td.textContent=pct(r.effektiv);
+      else if(k==="virkelig"){td.textContent=kr(r.virkelig);if(r.modell)td.title="Inkl. anslått merverdi på aksjer";}
+      else td.textContent=kr(r[k]);
+      row.append(td);}
+    tb.append(row);}
+  if(!j.rows.length){const row=document.createElement("tr"),td=document.createElement("td");td.colSpan=cols.length;td.textContent="Ingen personer i utvalget.";row.append(td);tb.append(row);}
+  t.append(th,tb);$("tsTable").replaceChildren(t);
+  $("tsPageInfo").textContent="Side "+(j.page+1);$("tsPrev").disabled=j.page===0;$("tsNext").disabled=!j.more;}
+
+function render(j){
+  const s=j.summary,n=num(s.antall)||0,real=j.grunnlag==="virkelig";
+  $("tsHeading").textContent=cnt(n)+" personer · inntektsår "+j.aar;
+  $("tsKpis").replaceChildren(
+    kpi("Samlet skatt",kr(s.sum_skatt),"median "+kr(s.median_skatt)+" per person",true),
+    kpi("Samlet formuesskatt (anslag)",kr(s.sum_formuesskatt),cnt(s.betaler_formuesskatt)+" av "+cnt(n)+" betaler · median "+kr(s.median_formuesskatt),true),
+    kpi("Skatt i % av inntekt",pct(num(s.sum_inntekt)>0?100*num(s.sum_skatt)/num(s.sum_inntekt):null),"median per person "+pct(s.median_effektiv)),
+    kpi("Formuesskatt i % av samlet skatt",pct(num(s.sum_skatt)>0?100*num(s.sum_formuesskatt)/num(s.sum_skatt):null)),
+    kpi("Samlet inntekt",kr(s.sum_inntekt),"median "+kr(s.median_inntekt)),
+    kpi("Samlet lønn (anslag)",kr(s.sum_lonn),cnt(s.n_lonn)+" med anslag"),
+    kpi("Samlet ligningsformue",kr(s.sum_formue),real?null:"median "+kr(s.median_formue)),
+    ...(j.virkelig_tilgjengelig?[kpi("Samlet virkelig formue",kr(s.sum_virkelig),(real?"median "+kr(s.median_formue)+" · ":"")+cnt(s.n_modell)+" med aksjemodell")]:[])
+  );
+  $("tsCoverage").textContent=j.virkelig_tilgjengelig&&!real&&num(s.n_virkelig)<n?"Virkelig formue mangler for "+cnt(n-num(s.n_virkelig))+" personer med uavklart eierkobling; summen gjelder de øvrige.":"";
+  $("tsWealthNote").textContent="Antall og samlet formuesskatt per "+(real?"virkelig":"ligningsformue")+"-bånd.";
+  bandList($("tsByWealth"),j["formuesbånd"],"formuesskatt");
+  bandList($("tsByAge"),j["aldersbånd"],"skatt","eff");
+  table(j);}
+
+async function show(params,signal){
+  writeForm(params);sort=params.get("sort")||"skatt";dir=params.get("dir")||"desc";page=Number(params.get("page")||0)||0;
+  $("tsBasis").querySelector('[value=virkelig]').disabled=form.elements.aar.value!=="2025";
+  if(![...params.keys()].length){$("tsStatus").textContent="Velg kriterier og trykk «Vis skatt» – eller bruk et hurtigvalg.";$("tsContent").hidden=true;return;}
+  let q;try{q=readForm();}catch(e){$("tsStatus").textContent=e.message;return;}
+  $("tsStatus").textContent="Henter …";$("skatteutvalg").setAttribute("aria-busy","true");
+  try{
+    const r=await fetch("/skatt/api/portal/skatteutvalg",{method:"POST",signal,credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify(q)});
+    if(r.status===401||r.status===403)throw Error("Tilgangen er utløpt. Logg inn i Prisanalyse på nytt.");
+    if(r.status===400)throw Error("Ugyldig kombinasjon av kriterier.");
+    if(!r.ok)throw Error("Datakilden svarte med feil ("+r.status+").");
+    const j=await r.json();if(signal&&signal.aborted)return;
+    render(j);$("tsStatus").textContent="";$("tsContent").hidden=false;
+  }catch(e){if(!(signal&&signal.aborted)){$("tsStatus").textContent=e.message||"Kunne ikke hente data.";$("tsContent").hidden=true;}}
+  finally{$("skatteutvalg").setAttribute("aria-busy","false");}}
+
+form.onsubmit=ev=>{ev.preventDefault();page=0;try{readForm();toHash();}catch(e){$("tsStatus").textContent=e.message;}};
+form.elements.aar.onchange=()=>{const v=$("tsBasis").querySelector('[value=virkelig]');v.disabled=form.elements.aar.value!=="2025";if(v.disabled&&$("tsBasis").value==="virkelig")$("tsBasis").value="ligning";};
+$("tsReset").onclick=()=>{sort="skatt";dir="desc";page=0;location.hash="#skatteutvalg";};
+$("tsPrev").onclick=()=>{if(page>0){page--;toHash();}};
+$("tsNext").onclick=()=>{page++;toHash();};
+document.querySelectorAll("#skatteutvalg [data-preset]").forEach(b=>b.onclick=()=>{
+  const p=new URLSearchParams();for(const [k,v] of Object.entries(JSON.parse(b.dataset.preset)))p.set(k,v);
+  if(p.get("grunnlag")==="virkelig")p.set("aar","2025");location.hash="#skatteutvalg?"+p.toString();});
+window.PortalTaxSelect={show};
+})();
+</script>
+</section>
