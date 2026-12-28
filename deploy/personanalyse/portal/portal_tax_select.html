@@ -58,7 +58,7 @@
     <div class="card"><h3>Etter alder</h3><p class="small subtle">Antall og samlet skatt per aldersgruppe.</p><div id="tsByAge"></div></div>
   </div>
   <h3>Personene i utvalget</h3>
-  <p class="small subtle">Klikk en kolonne for å sortere. Trykk på et navn for å åpne personprofilen.</p>
+  <p class="small subtle">Klikk en kolonne for å sortere. Trykk på et navn for å åpne personprofilen. Land og poststed kommer fra entydige eierkoblinger for 2025; ukjente vises som ukjent.</p>
   <div id="tsTable" class="table-wrap"></div>
   <div class="ts-pager"><span id="tsPageInfo"></span><button type="button" id="tsPrev" class="ghost">← Forrige</button><button type="button" id="tsNext" class="ghost">Neste →</button></div>
   <details class="card" style="margin-top:20px"><summary>Datagrunnlag og metode</summary>
@@ -117,9 +117,9 @@ function bandList(el,rows,valueKey,valueLabel){
     const v=document.createElement("div");v.className="num";v.textContent=kr(r[valueKey]);const e=document.createElement("small");e.textContent=valueLabel==="eff"?"eff. "+pct(r.effektiv):"";v.append(e);
     row.append(l,bar,v);return row;}));}
 
-const COLS=[["navn","Navn",0],["alder","Alder",1],["inntekt","Inntekt",1],["lonn","Lønn (anslag)",1],["formue","Ligningsformue",1],["virkelig","Virkelig formue",1],["skatt","Skatt",1],["formuesskatt","Formuesskatt (anslag)",1],["effektiv","Skatt i % av inntekt",1]];
+const COLS=[["navn","Navn",0],["bosted","Land / poststed (reg.)",0],["alder","Alder",1],["inntekt","Inntekt",1],["lonn","Lønn (anslag)",1],["formue","Ligningsformue",1],["virkelig","Virkelig formue",1],["skatt","Skatt",1],["formuesskatt","Formuesskatt (anslag)",1],["effektiv","Skatt i % av inntekt",1]];
 function table(j){
-  const showReal=j.virkelig_tilgjengelig,cols=COLS.filter(c=>showReal||c[0]!=="virkelig");
+  const showReal=j.virkelig_tilgjengelig,cols=COLS.filter(c=>showReal||!["virkelig","bosted"].includes(c[0]));
   const t=document.createElement("table"),th=document.createElement("thead"),tr=document.createElement("tr");
   for(const [k,label,isNum] of cols){const h=document.createElement("th");if(isNum)h.className="num";
     if(k===sort)h.setAttribute("aria-sort",dir==="asc"?"ascending":"descending");
@@ -130,6 +130,13 @@ function table(j){
     for(const [k,,isNum] of cols){const td=document.createElement("td");if(isNum)td.className="num";
       if(k==="navn"){const a=document.createElement("a");a.className="link";a.textContent=r.navn+(r.fodselsaar?" ("+r.fodselsaar+")":"");
         a.href="#personer?q="+encodeURIComponent(r.navn+" "+(r.fodselsaar||""));td.append(a);}
+      else if(k==="bosted"){
+        let land=r.country;
+        if(land)try{land=new Intl.DisplayNames(["nb"],{type:"region"}).of(land)||land;}catch(e){}
+        td.textContent=[land||"Ukjent land",r.place].filter(Boolean).join(" · ");
+        if(r.country&&r.country!=="NO")td.style.color="var(--teal)";
+        td.title="Registrering i eierregisteret 2025, ikke nødvendigvis skattemessig bosted.";
+      }
       else if(k==="alder")td.textContent=r.alder??"–";
       else if(k==="effektiv")td.textContent=pct(r.effektiv);
       else if(k==="virkelig"){td.textContent=kr(r.virkelig);td.title=r.modell?"Inkl. anslått merverdi på aksjer":r.virkelig!==null?"Entydig nullpost i eierindeksen":"Uavklart eierkobling";}
@@ -157,6 +164,10 @@ function render(j){
   $("tsWealthNote").textContent="Antall og samlet formuesskatt per "+(real?"virkelig":"ligningsformue")+"-bånd.";
   bandList($("tsByWealth"),j["formuesbånd"],"formuesskatt");
   bandList($("tsByAge"),j["aldersbånd"],"skatt","eff");
+  if(j.virkelig_tilgjengelig){
+    const note="Land kjent for "+cnt(s.n_land)+" av "+cnt(n)+"; "+cnt(s.n_utland)+" registrert i utlandet. Registrert poststed/land er ikke dokumentasjon av skattemessig bosted.";
+    $("tsCoverage").textContent=[$("tsCoverage").textContent,note].filter(Boolean).join(" ");
+  }
   table(j);}
 
 async function show(params,signal){

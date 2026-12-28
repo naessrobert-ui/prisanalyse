@@ -10,6 +10,8 @@ bare personene som er med i de publiserte listene, ikke hele befolkningen.
   inntekt og formue, og har full verdidekning (samme regel som eierstatistikken).
   Bare entydige, skattebekreftede nullposter i eierindeksen får virkelig formue
   = ligningsformue. Manglende/uklare treff er ukjent, ikke null.
+* Registrert land/poststed fra eierindeksen for entydige 2025-koblinger,
+  ikke dokumentasjon av skattemessig bosted.
 
 Alle summer, medianer og fordelinger beregnes i PostgreSQL over hele utvalget,
 før sideinndeling.
@@ -28,7 +30,7 @@ BASES = ("ligning", "virkelig")
 SORTS = {
     "skatt": "skatt", "formuesskatt": "formuesskatt", "inntekt": "inntekt",
     "lonn": "lonn", "formue": "formue", "virkelig": "virkelig",
-    "alder": "alder", "effektiv": "effektiv", "navn": "navn",
+    "alder": "alder", "effektiv": "effektiv", "navn": "navn", "bosted": "country",
 }
 RANGES = ("formue", "inntekt", "lonn", "alder", "skatt")
 WEALTH_BANDS = (  # nedre grense, etikett
@@ -101,7 +103,7 @@ def base_sql(year, with_real, rank_source_sql=None, *, tax_source_sql=None):
     if tax_source_sql is not None:
         tax = tax_source_sql  # only used by read-only synthetic SQL regression
     if not with_real:
-        return f"(SELECT t.*, NULL::numeric virkelig, false modell FROM ({tax}) t) b"
+        return f"(SELECT t.*, NULL::numeric virkelig, false modell, NULL::text country, NULL::text place FROM ({tax}) t) b"
     # Count ALL same-name/year candidates before applying the quality criteria.
     # An excluded or competing owner must not silently become zero holdings.
     real = f"""
@@ -110,11 +112,14 @@ def base_sql(year, with_real, rank_source_sql=None, *, tax_source_sql=None):
                CASE WHEN ({TAX_OK}) AND gap_kr IS NOT NULL AND posts>0 THEN formue
                     WHEN ({TAX_OK}) AND posts=0 THEN wealth END) END virkelig,
              CASE WHEN count(*)=1 THEN bool_or(posts>0 AND ({TAX_OK}) AND gap_kr IS NOT NULL)
-                  ELSE false END modell
+                  ELSE false END modell,
+             CASE WHEN count(*)=1 THEN min(CASE WHEN ({TAX_OK}) AND upper(trim(country::text)) ~ '^[A-Z]{{2}}$'
+                    AND upper(trim(country::text)) NOT IN ('XX','ZZ') THEN upper(trim(country::text)) END) END country,
+             CASE WHEN count(*)=1 THEN min(CASE WHEN ({TAX_OK}) THEN nullif(trim(place::text),'') END) END place
       FROM {rank_source_sql}
       GROUP BY 1,2"""
     return f"""(SELECT t.*, r.virkelig,
-                  coalesce(r.modell,false) modell
+                  coalesce(r.modell,false) modell, r.country, r.place
                FROM ({tax}) t LEFT JOIN ({real}) r
                  ON r.n=t.navn_sok AND r.b=t.fodselsaar::text
                 AND r.income=t.inntekt AND r.wealth=t.formue) b"""
@@ -126,19 +131,23 @@ def regression_sql(c):
     vals = ",".join(f"('{n}',1980,100,200)" for n in names)
     tax = f"SELECT * FROM (VALUES {vals}) t(navn_sok,fodselsaar,inntekt,formue)"
     source = """(VALUES
-      ('model','1980',100,200,1,100,300,false,NULL::int,'yes'),
-      ('zero','1980',100,200,0,NULL,200,false,NULL,'yes'),
-      ('ambiguous','1980',100,200,0,NULL,200,false,NULL,'yes'),
-      ('ambiguous','1980',100,200,1,300,500,true,NULL,'yes'),
-      ('incomplete','1980',100,200,1,NULL,200,false,NULL,'yes'),
-      ('excluded','1980',100,200,0,NULL,200,true,NULL,'yes'),
-      ('mismatch','1980',110,200,1,300,500,false,NULL,'yes')
-    ) p(n,ident,income,wealth,posts,gap_kr,formue,usikker,fleks,taxmatch)"""
-    rows = c.execute("SELECT navn_sok,virkelig,modell FROM " +
+      ('model','1980',100,200,1,100,300,false,NULL::int,'yes','NO','OSLO'),
+      ('zero','1980',100,200,0,NULL,200,false,NULL,'yes','CH','GENEVE'),
+      ('ambiguous','1980',100,200,0,NULL,200,false,NULL,'yes','NO','OSLO'),
+      ('ambiguous','1980',100,200,1,300,500,true,NULL,'yes','NO','OSLO'),
+      ('incomplete','1980',100,200,1,NULL,200,false,NULL,'yes','NO','OSLO'),
+      ('excluded','1980',100,200,0,NULL,200,true,NULL,'yes','NO','OSLO'),
+      ('mismatch','1980',110,200,1,300,500,false,NULL,'yes','NO','OSLO')
+    ) p(n,ident,income,wealth,posts,gap_kr,formue,usikker,fleks,taxmatch,country,place)"""
+    rows = c.execute("SELECT navn_sok,virkelig,modell,country,place FROM " +
                      base_sql(2025, True, source, tax_source_sql=tax)).fetchall()
     got = {r["navn_sok"]: (r["virkelig"], r["modell"]) for r in rows}
     assert got == {**dict.fromkeys(names, (None, False)),
                    "model": (300, True), "zero": (200, False)}, "Uavklart eierkobling tolket som formue"
+    addresses = {r["navn_sok"]: (r["country"], r["place"]) for r in rows}
+    assert addresses == {**dict.fromkeys(names, (None, None)),
+                         "model": ("NO","OSLO"), "zero": ("CH","GENEVE"),
+                         "incomplete": ("NO","OSLO")}, "Uavklart eierkobling tolket som bosted"
 
 
 def where_sql(a, kommune_post):
@@ -183,6 +192,7 @@ def query(c, a, rank_source_sql=None, kommune_post=()):
     summary = c.execute(f"""
       WITH f AS ({filtered})
       SELECT count(*) antall,
+        count(country) n_land, count(*) FILTER (WHERE country IS NOT NULL AND country<>'NO') n_utland,
         sum(skatt) sum_skatt, sum(inntekt) sum_inntekt, sum(formue) sum_formue,
         sum(virkelig) sum_virkelig, count(virkelig) n_virkelig, count(*) FILTER (WHERE modell) n_modell,
         sum(formuesskatt) sum_formuesskatt, count(formuesskatt) n_formuesskatt,
@@ -225,8 +235,8 @@ def query(c, a, rank_source_sql=None, kommune_post=()):
     rows = c.execute(f"""
       WITH f AS ({filtered})
       SELECT navn, fodselsaar, alder, inntekt, lonn, formue, virkelig, modell, skatt,
-             formuesskatt, effektiv, kommune, postnummer
-      FROM f ORDER BY {order} {a['direction']} {nulls}, navn_sok, fodselsaar
+             formuesskatt, effektiv, kommune, postnummer, country, place
+      FROM f ORDER BY {order} {a['direction']} {nulls}, {'place ASC NULLS LAST,' if a['sort']=='bosted' else ''} navn_sok, fodselsaar
       LIMIT %s OFFSET %s""", (*params, PAGE_SIZE + 1, a["page"] * PAGE_SIZE)).fetchall()
     more = len(rows) > PAGE_SIZE
     return dict(

@@ -38,6 +38,9 @@ EXPECTED.setdefault('skatt_portal_api.py',[]).append('bcb7ee5289ded25f4de73b9cfd
 EXPECTED.setdefault('portal_tax_select.py',[]).append('6800e136271ba1c39d5e89428c7510d0913ece15b200ebbf976cf577acea7240')
 EXPECTED.setdefault('portal_tax_select.html',[]).append('101499c025e25d026fbe962a9f27caab5a43750484dd7661c075a2922d4e7414')
 
+EXPECTED.setdefault('portal_tax_select.py',[]).append('7c00ab1462259fe763620f122a6eabbde7181fce86cc314dd5f0e254c1f94497')
+EXPECTED.setdefault('portal_tax_select.html',[]).append('11f6310d42c7104abb6b8b1ec64140cfed3510cc59052844fa773a8f4c7a6eb9')
+
 STAT_FILES=('portal_kommune.html','portal_company_stats.py','portal_company_stats.html','portal_owner_stats.py','portal_owner_stats.html','portal_tax_select.py','portal_tax_select.html')
 
 def plan():
@@ -368,6 +371,7 @@ def check_tax(q):
     assert n>0 and 0<=s['betaler_formuesskatt']<=s['n_formuesskatt']<=n
     assert 0<=s['n_sammenlignbar_skatt']<=s['n_formuesskatt']
     assert 0<=s['n_modell']<=s['n_virkelig']<=n
+    assert 0<=s['n_utland']<=s['n_land']<=n
     assert sum(r['antall'] for r in j['formuesbånd'])==n
     assert sum(r['antall'] for r in j['aldersbånd'])==n
     assert sum(r['n_formuesskatt'] for r in j['formuesbånd'])==s['n_formuesskatt']
@@ -387,6 +391,12 @@ for q in (
 ):
     print('Skatt:',q['aar'],q['grunnlag'], 'treff / virkelig formue / formuesskattanslag:',check_tax(q))
 assert client.post('/skatt/api/portal/skatteutvalg',json={'aar':2024,'grunnlag':'virkelig'}).status_code==400
+# Exact cohort reviewed with Robert, verify nonempty country coverage and sorted output.
+a=ok('/skatt/api/portal/skatteutvalg',{'aar':2025,'grunnlag':'ligning','formue_min':0,'formue_max':0,'inntekt_min':100000001,'sort':'bosted','dir':'asc'}).json
+assert a['summary']['antall']>0 and a['summary']['n_land']>0
+codes=[r['country'] for r in a['rows'] if r['country'] is not None]
+assert codes==sorted(codes) and all(r['country'] is None for r in a['rows'][len(codes):])
+print('Skatt nullformue / inntekt over 100 mill.:',a['summary']['antall'],'treff;',a['summary']['n_land'],'med land;',a['summary']['n_utland'],'registrert i utlandet.')
 print('Skatt: syntetiske eierkoblinger, faktisk POST, dekningskontroll og eldre år OK.')
 print('Alle API-kontroller OK.')
 """
