@@ -92,3 +92,71 @@ def test_datofilter_sendes_uten_nulldatoer(monkeypatch):
     tv.discover(8, **{"air_date.gte": _siden(14)})
     assert kall[0]["include_null_first_air_dates"] == "true"
     assert "include_null_first_air_dates" not in kall[1] and kall[1]["air_date.gte"] == _siden(14)
+
+
+def test_film_og_serie_med_samme_id(filer, monkeypatch):
+    import gzip
+    import io
+
+    kall = []
+    filmer = [{"id": 7, "release_date": _siden(12)}, {"id": 9, "release_date": _siden(900)}]
+
+    def tmdb(sti, **param):
+        kall.append(sti)
+        if sti.startswith("/watch/providers/"):
+            assert param["watch_region"] == "NO"
+            return {"results": [{"provider_name": "Netflix", "provider_id": 8 if sti.endswith("tv") else 3}]}
+        if sti.startswith("/discover/"):
+            film = sti.endswith("movie")
+            assert param["with_watch_providers"] == (3 if film else 8)
+            assert param["watch_region"] == "NO"
+            if film:
+                assert "include_null_first_air_dates" not in param
+                assert param["sort_by"] == "primary_release_date.desc"
+            treff = filmer if film else [{"id": 7}]
+            return {"total_results": len(treff), "total_pages": 1, "results": treff}
+        if sti == "/tv/7":
+            return {"name": "Serien", "first_air_date": _siden(800),
+                    "seasons": [{"season_number": 3, "air_date": _siden(6)}],
+                    "external_ids": {"imdb_id": "tt1"}}
+        if sti == "/movie/7":
+            return {"title": "Filmen", "original_title": "The Movie", "release_date": _siden(12),
+                    "imdb_id": "tt2", "genres": [{"id": 53, "name": "Thriller"}]}
+        if sti == "/movie/10":
+            return {"title": "Klassiker", "release_date": _siden(800)}
+        raise AssertionError(sti)
+
+    def imdb(url, timeout):
+        kall.append("IMDb")
+        return io.BytesIO(gzip.compress(b"tconst\taverageRating\tnumVotes\ntt1\t7.3\t500\ntt2\t8.2\t3500\n"))
+
+    monkeypatch.setattr(tv, "tmdb", tmdb)
+    monkeypatch.setattr(tv.urllib.request, "urlopen", imdb)
+    tv.oppdater()
+    assert kall.count("IMDb") == 1
+    assert "/movie/9" not in kall
+    serie, = tv.bygg_data(tv.aapne())
+    film, = tv.bygg_data(tv.aapne("movie"), "movie")
+    assert (serie["id"], serie["h"], serie["se"], serie["r"]) == (7, "sesong", 3, 7.3)
+    assert (film["id"], film["n"], film["o"], film["r"], film["v"]) == (7, "Filmen", "The Movie", 8.2, 3500)
+    assert film["g"] == ["Thriller"] and film["t"] == ["Netflix"]
+    assert film["h"] == "ny" and film["d"] == _siden(12) and not film["sd"]
+
+    filmer.append({"id": 10, "release_date": _siden(800)})
+    tv.oppdater()
+    assert kall.count("/movie/7") == 1
+    ny = next(f for f in tv.bygg_data(tv.aapne("movie"), "movie") if f["id"] == 10)
+    assert ny["h"] == "lagt_til" and ny["sd"] and ny["d"] == _siden(0)
+    kall.clear()
+    tv.oppdater(hent=False)
+    side = tv.SIDE.read_text(encoding="utf-8")
+    assert not kall and all(tittel in side for tittel in ("Serien", "Filmen", "Klassiker"))
+
+
+def test_filmer_faar_egen_grunnlinje_ved_oppgradering(filer):
+    serier = tv.aapne()
+    tv.lagre_katalog(serier, "Netflix", {7}, True, _siden(15))
+    filmer = tv.aapne("movie")
+    assert tv.lagre_katalog(filmer, "Netflix", {7, 8}, True, _siden(0)) == 0
+    assert filmer.execute("SELECT count(*) FROM tilbud WHERE lagt_til IS NULL").fetchone()[0] == 2
+    assert serier.execute("SELECT sist_sett FROM tilbud").fetchone()[0] == _siden(15)
