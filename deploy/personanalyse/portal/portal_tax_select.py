@@ -8,7 +8,8 @@ bare personene som er med i de publiserte listene, ikke hele befolkningen.
 * Virkelig formue (bare 2025) er eiermodellens anslag: skattbar formue + merverdi
   på aksjer. Den kobles bare når én unik eierkandidat har samme navn, fødselsår,
   inntekt og formue, og har full verdidekning (samme regel som eierstatistikken).
-  Personer uten aksjer i eiermodellen får virkelig formue = ligningsformue.
+  Bare entydige, skattebekreftede nullposter i eierindeksen får virkelig formue
+  = ligningsformue. Manglende/uklare treff er ukjent, ikke null.
 
 Alle summer, medianer og fordelinger beregnes i PostgreSQL over hele utvalget,
 før sideinndeling.
@@ -65,7 +66,7 @@ def parse(q):
             or type(page) is not int or not 0 <= page <= MAX_PAGE
             or not isinstance(kommune, str) or (kommune and not kommune.isdigit()) or len(kommune) > 4):
         abort(400)
-    if sort == "virkelig" and basis != "virkelig":
+    if sort == "virkelig" and year != REAL_YEAR:
         sort = "formue"
     bounds = {}
     for k in RANGES:
@@ -79,7 +80,7 @@ def parse(q):
                 kun_formuesskatt=q.get("kun_formuesskatt") is True)
 
 
-def base_sql(year, with_real, rank_source_sql=None):
+def base_sql(year, with_real, rank_source_sql=None, *, tax_source_sql=None):
     """Én rad per skattelisteperson. VG og BA dedupliseres på navn, fødselsår og tall."""
     tax = f"""
       SELECT (array_agg(navn ORDER BY pri))[1] navn, navn_sok, fodselsaar, inntekt, formue, skatt,
@@ -97,22 +98,47 @@ def base_sql(year, with_real, rank_source_sql=None):
       ) u
       WHERE fodselsaar BETWEEN 1800 AND {int(year)}
       GROUP BY navn_sok, fodselsaar, inntekt, formue, skatt"""
+    if tax_source_sql is not None:
+        tax = tax_source_sql  # only used by read-only synthetic SQL regression
     if not with_real:
         return f"(SELECT t.*, NULL::numeric virkelig, false modell FROM ({tax}) t) b"
-    # Virkelig formue fra eiermodellen, bare ved én entydig kandidat.
+    # Count ALL same-name/year candidates before applying the quality criteria.
+    # An excluded or competing owner must not silently become zero holdings.
     real = f"""
-      SELECT n, ident::text b, income, wealth,
+      SELECT n, ident::text b, min(income) income, min(wealth) wealth,
              CASE WHEN count(*)=1 THEN min(
-               CASE WHEN gap_kr IS NOT NULL THEN formue
-                    WHEN posts=0 THEN wealth END) END virkelig
+               CASE WHEN ({TAX_OK}) AND gap_kr IS NOT NULL AND posts>0 THEN formue
+                    WHEN ({TAX_OK}) AND posts=0 THEN wealth END) END virkelig,
+             CASE WHEN count(*)=1 THEN bool_or(posts>0 AND ({TAX_OK}) AND gap_kr IS NOT NULL)
+                  ELSE false END modell
       FROM {rank_source_sql}
-      WHERE {TAX_OK}
-      GROUP BY 1,2,3,4"""
-    return f"""(SELECT t.*, coalesce(r.virkelig, CASE WHEN r.n IS NULL THEN t.formue END) virkelig,
-                  r.virkelig IS NOT NULL modell
+      GROUP BY 1,2"""
+    return f"""(SELECT t.*, r.virkelig,
+                  coalesce(r.modell,false) modell
                FROM ({tax}) t LEFT JOIN ({real}) r
                  ON r.n=t.navn_sok AND r.b=t.fodselsaar::text
                 AND r.income=t.inntekt AND r.wealth=t.formue) b"""
+
+
+def regression_sql(c):
+    """Run the exact wealth-join SQL with synthetic cohorts on PostgreSQL."""
+    names = ("model", "zero", "ambiguous", "incomplete", "unknown", "excluded", "mismatch")
+    vals = ",".join(f"('{n}',1980,100,200)" for n in names)
+    tax = f"SELECT * FROM (VALUES {vals}) t(navn_sok,fodselsaar,inntekt,formue)"
+    source = """(VALUES
+      ('model','1980',100,200,1,100,300,false,NULL::int,'yes'),
+      ('zero','1980',100,200,0,NULL,200,false,NULL,'yes'),
+      ('ambiguous','1980',100,200,0,NULL,200,false,NULL,'yes'),
+      ('ambiguous','1980',100,200,1,300,500,true,NULL,'yes'),
+      ('incomplete','1980',100,200,1,NULL,200,false,NULL,'yes'),
+      ('excluded','1980',100,200,0,NULL,200,true,NULL,'yes'),
+      ('mismatch','1980',110,200,1,300,500,false,NULL,'yes')
+    ) p(n,ident,income,wealth,posts,gap_kr,formue,usikker,fleks,taxmatch)"""
+    rows = c.execute("SELECT navn_sok,virkelig,modell FROM " +
+                     base_sql(2025, True, source, tax_source_sql=tax)).fetchall()
+    got = {r["navn_sok"]: (r["virkelig"], r["modell"]) for r in rows}
+    assert got == {**dict.fromkeys(names, (None, False)),
+                   "model": (300, True), "zero": (200, False)}, "Uavklart eierkobling tolket som formue"
 
 
 def where_sql(a, kommune_post):
@@ -161,6 +187,9 @@ def query(c, a, rank_source_sql=None, kommune_post=()):
         sum(virkelig) sum_virkelig, count(virkelig) n_virkelig, count(*) FILTER (WHERE modell) n_modell,
         sum(formuesskatt) sum_formuesskatt, count(formuesskatt) n_formuesskatt,
         count(*) FILTER (WHERE formuesskatt>0) betaler_formuesskatt,
+        sum(skatt) FILTER (WHERE formuesskatt IS NOT NULL AND skatt IS NOT NULL) skatt_med_formuesskatt,
+        sum(formuesskatt) FILTER (WHERE skatt IS NOT NULL) formuesskatt_med_skatt,
+        count(*) FILTER (WHERE formuesskatt IS NOT NULL AND skatt IS NOT NULL) n_sammenlignbar_skatt,
         sum(personinntekt_est) sum_lonn, count(personinntekt_est) n_lonn,
         percentile_cont(.5) WITHIN GROUP (ORDER BY skatt) median_skatt,
         percentile_cont(.5) WITHIN GROUP (ORDER BY formuesskatt) FILTER (WHERE formuesskatt>0) median_formuesskatt,
@@ -173,6 +202,7 @@ def query(c, a, rank_source_sql=None, kommune_post=()):
         rows = c.execute(f"""
           WITH f AS ({filtered})
           SELECT {expr} k, count(*) antall, sum(skatt) skatt, sum(formuesskatt) formuesskatt,
+                 count(formuesskatt) n_formuesskatt,
                  count(*) FILTER (WHERE formuesskatt>0) betalere, sum(inntekt) inntekt
           FROM f GROUP BY 1 ORDER BY 1""", params).fetchall()
         by = {r["k"]: r for r in rows}
@@ -183,6 +213,7 @@ def query(c, a, rank_source_sql=None, kommune_post=()):
                             skatt=r["skatt"] if r else None,
                             formuesskatt=r["formuesskatt"] if r else None,
                             betalere=r["betalere"] if r else 0,
+                            n_formuesskatt=r["n_formuesskatt"] if r else 0,
                             effektiv=(100 * r["skatt"] / r["inntekt"]) if r and r["inntekt"] and r["skatt"] is not None and r["inntekt"] > 0 else None))
         return out
 

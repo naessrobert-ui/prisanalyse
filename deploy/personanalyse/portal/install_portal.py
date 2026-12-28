@@ -35,6 +35,9 @@ EXPECTED.setdefault('skatt_portal.html',[]).append('608456b93de1dfda02ec2b46f536
 EXPECTED.setdefault('skatt_portal.html',[]).append('67fbc73ebc8cafb18a70a6b104384ff6fefee4420b1c4e70b48734c305c02039')
 EXPECTED.setdefault('skatt_portal_api.py',[]).append('bcb7ee5289ded25f4de73b9cfda3e0c1f87a56f7839225a51e041cd40b52116d')
 
+EXPECTED.setdefault('portal_tax_select.py',[]).append('6800e136271ba1c39d5e89428c7510d0913ece15b200ebbf976cf577acea7240')
+EXPECTED.setdefault('portal_tax_select.html',[]).append('101499c025e25d026fbe962a9f27caab5a43750484dd7661c075a2922d4e7414')
+
 STAT_FILES=('portal_kommune.html','portal_company_stats.py','portal_company_stats.html','portal_owner_stats.py','portal_owner_stats.html','portal_tax_select.py','portal_tax_select.html')
 
 def plan():
@@ -73,7 +76,7 @@ def plan():
             path=ROOT/"templates"/fname
         files[path]=data
     for path,data in files.items():
-        if path.name in ("portal_companies.py","portal_companies.html",*STAT_FILES) and path.exists() and path.read_bytes()!=data:raise RuntimeError("En annen "+path.name+" finnes allerede.")
+        if path.name in ("portal_companies.py","portal_companies.html",*STAT_FILES) and path.name not in EXPECTED and path.exists() and path.read_bytes()!=data:raise RuntimeError("En annen "+path.name+" finnes allerede.")
         if path.name in EXPECTED and path.exists():
             oldhash=hashlib.sha256(path.read_bytes()).hexdigest()
             if oldhash not in (*EXPECTED[path.name],hashlib.sha256(data).hexdigest()):
@@ -111,6 +114,7 @@ assert b'PortalAdvanced.show' in page and b'PortalCompanies.show' in page
 assert b'id="kommune"' in page and b'PortalKommune.show' in page
 assert b'id="bedriftskart"' in page and b'id="eierstatistikk"' in page
 assert b'portalCompanyStats.show' in page and b'PortalOwnerStats.show' in page
+assert b'id="skatteutvalg"' in page and b'PortalTaxSelect.show' in page
 print("Portal: person- og bedriftssøk samt begge nye statistikksider er rendret")
 a=ok('/skatt/api/portal/sok?q=kjell%20inge%20r%C3%B8kke').json
 print('Personsøk: ',len(a['hits']),'treff (Røkke-kontroll)')
@@ -353,9 +357,40 @@ for r in (*ow['municipalities'],*ow['counties'],*ow['other'],*(row for rows in o
     elif r['count'] is not None:
         assert r['count']==0 or r['count']>=ow['min_cell']
 print('Eierkart:',total['count'],'eierkandidater;',len(ow['municipalities']),'kommuner;',total['n_gap'],'sammenlignbar formue. Formuesavvik, dekning og postnummergrupper OK.')
+# Skatt: exercise the exact blueprint POST (isolated Flask test client) with real read-only data.
+from portal_tax_select import regression_sql
+with m.db() as c:
+    m.start(c)
+    regression_sql(c)
+def check_tax(q):
+    j=ok('/skatt/api/portal/skatteutvalg',q).json
+    s=j['summary']; n=s['antall']
+    assert n>0 and 0<=s['betaler_formuesskatt']<=s['n_formuesskatt']<=n
+    assert 0<=s['n_sammenlignbar_skatt']<=s['n_formuesskatt']
+    assert 0<=s['n_modell']<=s['n_virkelig']<=n
+    assert sum(r['antall'] for r in j['formuesbånd'])==n
+    assert sum(r['antall'] for r in j['aldersbånd'])==n
+    assert sum(r['n_formuesskatt'] for r in j['formuesbånd'])==s['n_formuesskatt']
+    vals=[dd(r['skatt']) for r in j['rows'] if r['skatt'] is not None]
+    assert vals==sorted(vals,reverse=True)
+    col='virkelig' if q.get('grunnlag')=='virkelig' else 'formue'
+    assert all(r[col] is not None and dd(r[col])>=q['formue_min'] for r in j['rows'])
+    if col=='virkelig':
+        assert j['virkelig_tilgjengelig'] and s['n_virkelig']==n
+    if q['aar']!=2025:
+        assert not j['virkelig_tilgjengelig'] and s['n_virkelig']==0
+    return n,s['n_virkelig'],s['n_formuesskatt']
+for q in (
+    {'aar':2025,'grunnlag':'ligning','formue_min':100000000,'sort':'skatt'},
+    {'aar':2025,'grunnlag':'virkelig','formue_min':1000000000,'sort':'skatt'},
+    {'aar':2024,'grunnlag':'ligning','formue_min':100000000,'sort':'skatt'},
+):
+    print('Skatt:',q['aar'],q['grunnlag'], 'treff / virkelig formue / formuesskattanslag:',check_tax(q))
+assert client.post('/skatt/api/portal/skatteutvalg',json={'aar':2024,'grunnlag':'virkelig'}).status_code==400
+print('Skatt: syntetiske eierkoblinger, faktisk POST, dekningskontroll og eldre år OK.')
 print('Alle API-kontroller OK.')
 """
-    sp.run([sys.executable,"-c",code,str(SRC)],cwd=ROOT,env=env(),check=True,timeout=480)
+    sp.run([sys.executable,"-c",code,str(SRC)],cwd=ROOT,env=env(),check=True,timeout=660)
 
 def http_status(path,post=None):
     args=["curl","-s","-o","/dev/null","-w","%{http_code}","--max-time","6"]
@@ -371,7 +406,8 @@ def auth_check():
            ("/skatt/api/portal/bedrifter?q=uma",None),("/skatt/api/portal/bedrift?org=930217638",None),
            ("/skatt/api/portal/bedrift/indirekte?org=930217638",None),
            ("/skatt/api/portal/bedriftsstatistikk",None),("/skatt/api/portal/eierstatistikk",None),
-           ("/skatt/api/portal/eiertre",'{"org":"930217638","after":"","kurs":"2025"}')]
+           ("/skatt/api/portal/eiertre",'{"org":"930217638","after":"","kurs":"2025"}'),
+           ("/skatt/api/portal/skatteutvalg",'{"aar":2025,"grunnlag":"virkelig","formue_min":1000000000}')]
     for path,post in paths:
         code=http_status(path,post)
         if code not in (b"302",b"303",b"401",b"403"):raise RuntimeError("Tilgangskontroll ikke bekreftet: "+path.partition("?")[0]+" "+code.decode())
@@ -384,7 +420,8 @@ def put(path,data):
 def apply(files):
     ctl("is-active","--quiet")
     old={p:p.read_bytes() if p.exists() else None for p in files}
-    if all(old[p]==data for p,data in files.items()):print("Testportalen er allerede installert.");return
+    if all(old[p]==data for p,data in files.items()):
+        auth_check();print("Testportalen er allerede installert; tilgangskontroll OK.");return
     state=Path.home()/".local/state";state.mkdir(parents=True,exist_ok=True)
     backup=Path(tempfile.mkdtemp(prefix="skatt-portal-",dir=state))
     for p,data in old.items():

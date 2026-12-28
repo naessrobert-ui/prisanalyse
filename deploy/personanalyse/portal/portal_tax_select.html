@@ -27,7 +27,7 @@
 </style>
 <div class="crumb"><a href="#hjem">Oversikt</a><span>›</span><span>Skatt</span></div>
 <h1 id="tsTitle" style="font-size:38px">Skatt – hvem betaler hva?</h1>
-<p class="page-intro subtle">Velg et utvalg etter formue, inntekt, lønn og alder, og se hvor mye skatt og formuesskatt de betaler – samlet og per person.</p>
+<p class="page-intro subtle">Velg et utvalg etter formue, inntekt, lønn og alder, og se registrert skatt og anslått formuesskatt, samlet og per person.</p>
 
 <form class="card ts-controls" id="tsForm" autocomplete="off">
   <label>Inntektsår<select name="aar" id="tsYear"></select></label>
@@ -37,7 +37,7 @@
   <label>Lønn (anslag), mill. kr<span class="ts-pair"><input name="lonn_min" inputmode="decimal" placeholder="fra"><span>–</span><input name="lonn_max" inputmode="decimal" placeholder="til"></span></label>
   <label>Alder<span class="ts-pair"><input name="alder_min" inputmode="numeric" placeholder="fra"><span>–</span><input name="alder_max" inputmode="numeric" placeholder="til"></span></label>
   <label>Kommunenr.<input name="kommune" inputmode="numeric" maxlength="4" placeholder="f.eks. 4601"></label>
-  <label class="ts-check"><input type="checkbox" name="kun_formuesskatt"> Bare de som betaler formuesskatt</label>
+  <label class="ts-check"><input type="checkbox" name="kun_formuesskatt"> Bare med positivt formuesskattanslag</label>
   <div class="ts-actions"><button class="primary" type="submit">Vis skatt</button><button type="button" id="tsReset" class="ghost">Nullstill</button></div>
 </form>
 <div class="ts-presets">Hurtigvalg:
@@ -64,7 +64,7 @@
   <details class="card" style="margin-top:20px"><summary>Datagrunnlag og metode</summary>
     <p class="subtle small">Utvalget er personene i de publiserte skattelistene (VG og BA) for valgt år – ikke hele befolkningen. Summene er derfor summer for dette utvalget, ikke nasjonale tall. Samme person i begge listene telles én gang.</p>
     <p class="subtle small">Inntekt, ligningsformue og skatt er skattelistens tall. Lønn (personinntekt) og formuesskatt er anslag beregnet fra disse. Alder er inntektsåret minus fødselsår.</p>
-    <p class="subtle small">Virkelig formue finnes bare for 2025: skattbar formue + anslått merverdi på aksjer fra eiermodellen, når én entydig eierkandidat med full verdidekning stemmer på navn, fødselsår, inntekt og formue. Personer uten aksjer i eiermodellen får virkelig formue lik ligningsformuen. Personer med uavklart kobling er utelatt når du filtrerer på virkelig formue.</p>
+    <p class="subtle small">Virkelig formue finnes bare for 2025: skattbar formue + anslått merverdi på aksjer fra eiermodellen, når én entydig eierkandidat med full verdidekning stemmer på navn, fødselsår, inntekt og formue. Bare personer med en entydig skattebekreftet nullpost i eierindeksen får anslag lik ligningsformuen. Manglende, tvetydige og ufullstendige eierkoblinger gir ukjent virkelig formue og utelates ved dette formuesfilteret. En nullpost er ikke bevis på at personen ikke eier andre investeringer. Formuesskatt er et estimat; manglende estimater regnes ikke som null.</p>
   </details>
 </div>
 
@@ -112,7 +112,7 @@ function kpi(label,value,note,hi){const d=document.createElement("div");d.classN
 function bandList(el,rows,valueKey,valueLabel){
   const max=Math.max(1,...rows.map(r=>Math.abs(num(r[valueKey])||0)));
   el.replaceChildren(...rows.map(r=>{const row=document.createElement("div");row.className="ts-band";
-    const l=document.createElement("div");l.textContent=r.label;const sm=document.createElement("small");sm.textContent=cnt(r.antall)+" pers."+(valueKey==="formuesskatt"?" · "+cnt(r.betalere)+" betaler":"");l.append(sm);
+    const l=document.createElement("div");l.textContent=r.label;const sm=document.createElement("small");sm.textContent=cnt(r.antall)+" pers."+(valueKey==="formuesskatt"?" · "+cnt(r.betalere)+" av "+cnt(r.n_formuesskatt)+" positive anslag":"");l.append(sm);
     const bar=document.createElement("div");bar.className="bar";const sp=document.createElement("span");sp.style.width=(100*Math.abs(num(r[valueKey])||0)/max)+"%";bar.append(sp);
     const v=document.createElement("div");v.className="num";v.textContent=kr(r[valueKey]);const e=document.createElement("small");e.textContent=valueLabel==="eff"?"eff. "+pct(r.effektiv):"";v.append(e);
     row.append(l,bar,v);return row;}));}
@@ -132,7 +132,7 @@ function table(j){
         a.href="#personer?q="+encodeURIComponent(r.navn+" "+(r.fodselsaar||""));td.append(a);}
       else if(k==="alder")td.textContent=r.alder??"–";
       else if(k==="effektiv")td.textContent=pct(r.effektiv);
-      else if(k==="virkelig"){td.textContent=kr(r.virkelig);if(r.modell)td.title="Inkl. anslått merverdi på aksjer";}
+      else if(k==="virkelig"){td.textContent=kr(r.virkelig);td.title=r.modell?"Inkl. anslått merverdi på aksjer":r.virkelig!==null?"Entydig nullpost i eierindeksen":"Uavklart eierkobling";}
       else td.textContent=kr(r[k]);
       row.append(td);}
     tb.append(row);}
@@ -145,15 +145,15 @@ function render(j){
   $("tsHeading").textContent=cnt(n)+" personer · inntektsår "+j.aar;
   $("tsKpis").replaceChildren(
     kpi("Samlet skatt",kr(s.sum_skatt),"median "+kr(s.median_skatt)+" per person",true),
-    kpi("Samlet formuesskatt (anslag)",kr(s.sum_formuesskatt),cnt(s.betaler_formuesskatt)+" av "+cnt(n)+" betaler · median "+kr(s.median_formuesskatt),true),
+    kpi("Formuesskatt (sum anslag)",kr(s.sum_formuesskatt),cnt(s.betaler_formuesskatt)+" av "+cnt(s.n_formuesskatt)+" med anslag er positive · "+cnt(n-num(s.n_formuesskatt))+" mangler",true),
     kpi("Skatt i % av inntekt",pct(num(s.sum_inntekt)>0?100*num(s.sum_skatt)/num(s.sum_inntekt):null),"median per person "+pct(s.median_effektiv)),
-    kpi("Formuesskatt i % av samlet skatt",pct(num(s.sum_skatt)>0?100*num(s.sum_formuesskatt)/num(s.sum_skatt):null)),
+    kpi("Formuesskatt i % av samlet skatt",pct(num(s.skatt_med_formuesskatt)>0&&num(s.formuesskatt_med_skatt)!==null?100*num(s.formuesskatt_med_skatt)/num(s.skatt_med_formuesskatt):null),"Samme "+cnt(s.n_sammenlignbar_skatt)+" personer med begge tall"),
     kpi("Samlet inntekt",kr(s.sum_inntekt),"median "+kr(s.median_inntekt)),
     kpi("Samlet lønn (anslag)",kr(s.sum_lonn),cnt(s.n_lonn)+" med anslag"),
     kpi("Samlet ligningsformue",kr(s.sum_formue),real?null:"median "+kr(s.median_formue)),
-    ...(j.virkelig_tilgjengelig?[kpi("Samlet virkelig formue",kr(s.sum_virkelig),(real?"median "+kr(s.median_formue)+" · ":"")+cnt(s.n_modell)+" med aksjemodell")]:[])
+    ...(j.virkelig_tilgjengelig?[kpi("Virkelig formue (sum anslag)",kr(s.sum_virkelig),(real?"median "+kr(s.median_formue)+" · ":"")+cnt(s.n_virkelig)+" av "+cnt(n)+" med anslag · "+cnt(s.n_modell)+" med aksjemodell")]:[])
   );
-  $("tsCoverage").textContent=j.virkelig_tilgjengelig&&!real&&num(s.n_virkelig)<n?"Virkelig formue mangler for "+cnt(n-num(s.n_virkelig))+" personer med uavklart eierkobling; summen gjelder de øvrige.":"";
+  $("tsCoverage").textContent=j.virkelig_tilgjengelig&&!real&&num(s.n_virkelig)<n?"Virkelig formue mangler for "+cnt(n-num(s.n_virkelig))+" personer med uavklart eierkobling; summen gjelder de øvrige.":real?"Bare personer med entydig og fullstendig formuesgrunnlag inngår; ukjente er utelatt.":"";
   $("tsWealthNote").textContent="Antall og samlet formuesskatt per "+(real?"virkelig":"ligningsformue")+"-bånd.";
   bandList($("tsByWealth"),j["formuesbånd"],"formuesskatt");
   bandList($("tsByAge"),j["aldersbånd"],"skatt","eff");
