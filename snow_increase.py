@@ -12,9 +12,11 @@ Frost API-nøkkel: sett FROST_CLIENT_ID i .env eller miljøvariabler
 from __future__ import annotations
 
 import os
+import math
+import threading
 import time
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Optional
 
@@ -122,41 +124,94 @@ def frost_get_json(
 #  Frost: hent siste snødybde for én stasjon
 # ══════════════════════════════════════════════════════════════════════════════
 
+SNØ_MAKSALDER = timedelta(hours=48)
+_SNØ_CACHE: dict[str, tuple[datetime, float]] = {}
+_SNØ_CACHE_LOCK = threading.Lock()
+
+
+def _snømålinger(data: dict, stasjon_id: str, nå: datetime) -> list[tuple[datetime, float]]:
+    """Kun reelle, tidsfestede målinger fra samme stasjon; 0 er gyldig."""
+    treff = []
+    for item in data.get("data", []) or []:
+        if str(item.get("sourceId", "")).split(":")[0] != stasjon_id:
+            continue
+        for obs in item.get("observations", []) or []:
+            if obs.get("elementId") != ELEMENT_SNOW or obs.get("unit", "cm") != "cm":
+                continue
+            try:
+                verdi = obs.get("value")
+                if isinstance(verdi, bool):
+                    continue
+                cm = float(verdi)
+                t = datetime.fromisoformat(str(obs.get("referenceTime") or item.get("referenceTime")).replace("Z", "+00:00"))
+                if t.tzinfo is None:
+                    continue
+                t = t.astimezone(timezone.utc)
+                if not math.isfinite(cm) or cm < 0 or not nå - SNØ_MAKSALDER <= t <= nå:
+                    continue
+                treff.append((t, cm))
+            except (TypeError, ValueError, OverflowError):
+                continue
+    return treff
+
+
+def hent_snømåling_frost(
+    stasjon_id: str, *, session: requests.Session, auth: FrostAuth,
+    timeout: int = DEFAULT_TIMEOUT, nå: datetime | None = None,
+) -> dict | None:
+    """Siste gyldige observasjon, med maksalder. Historikk ved manglende latest.
+
+    Ved midlertidig nettfeil kan siste gyldige måling brukes innenfor samme
+    tidsgrense. Hentetidspunktet erstatter aldri observasjonens tidspunkt.
+    """
+    nå = nå or datetime.now(timezone.utc)
+    params = {"sources": stasjon_id, "elements": ELEMENT_SNOW,
+              "timeoffsets": "default", "levels": "default",
+              "qualities": "0,1,2,3,4"}
+    def hent(ref, limit):
+        try:
+            data = frost_get_json(session, "/observations/v0.jsonld",
+                                  {**params, "referencetime": ref, "limit": limit},
+                                  auth=auth, timeout=min(timeout, 8), retries=1)
+            return _snømålinger(data, stasjon_id, nå)
+        except Exception:
+            # Ingen måling, ikke null snø. Unngå lange retry-kjeder i webkall.
+            return []
+
+    målinger = hent("latest", 1)
+    kilde = "latest"
+    if not målinger:
+        ref = f"{(nå-SNØ_MAKSALDER).isoformat()}/{nå.isoformat()}"
+        målinger = hent(ref, 500)
+        kilde = "historikk"
+    ny = max(målinger, default=None, key=lambda x: x[0])
+    with _SNØ_CACHE_LOCK:
+        for sid, (t, _) in list(_SNØ_CACHE.items()):
+            if t < nå-SNØ_MAKSALDER or t > nå:
+                _SNØ_CACHE.pop(sid, None)
+        gammel = _SNØ_CACHE.get(stasjon_id)
+        if ny is not None and (gammel is None or ny[0] >= gammel[0]):
+            _SNØ_CACHE[stasjon_id] = ny
+            valgt = ny
+        else:
+            valgt = gammel
+            kilde = "cache"
+        if len(_SNØ_CACHE) > 2000:
+            _SNØ_CACHE.pop(min(_SNØ_CACHE, key=lambda sid: _SNØ_CACHE[sid][0]), None)
+    if valgt is None:
+        return None
+    t, cm = valgt
+    return {"cm": cm, "målt_tid": t.isoformat(),
+            "alder_timer": round((nå-t).total_seconds()/3600, 2), "oppslag": kilde}
+
+
 def hent_snødybde_frost(
-    stasjon_id: str,
-    *,
-    session: requests.Session,
-    auth: FrostAuth,
+    stasjon_id: str, *, session: requests.Session, auth: FrostAuth,
     timeout: int = DEFAULT_TIMEOUT,
 ) -> float | None:
-    """Henter siste observerte snødybde (cm). Returnerer float eller None."""
-    params: dict[str, str | int] = {
-        "sources":       stasjon_id,
-        "elements":      ELEMENT_SNOW,
-        "referencetime": "latest",
-        "limit":         1,
-        "timeoffsets":   "default",
-        "levels":        "default",
-        "qualities":     "0,1,2,3,4",
-    }
-
-    data = frost_get_json(session, "/observations/v0.jsonld", params, auth=auth, timeout=timeout)
-
-    if data.get("@type") == "ErrorResponse":
-        print(f"  Frost ErrorResponse for {stasjon_id}: {data.get('error', {}).get('message', '')}")
-        return None
-
-    for item in data.get("data", []):
-        for obs in item.get("observations", []):
-            verdi = obs.get("value")
-            ref   = obs.get("referenceTime") or item.get("referenceTime", "?")
-            if verdi is not None:
-                cm = float(verdi)
-                print(f"  Frost ({stasjon_id}): snødybde = {cm} cm  (obs: {ref})")
-                return cm
-
-    print(f"  Frost ({stasjon_id}): ingen observasjon funnet.")
-    return None
+    """Kompatibel verdi-only wrapper."""
+    måling = hent_snømåling_frost(stasjon_id, session=session, auth=auth, timeout=timeout)
+    return måling["cm"] if måling is not None else None
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -201,10 +256,10 @@ def beregn_smelting(temperatur: float, timer: float) -> float:
 
 def simuler_snøprognose(
     intervaller: list[dict],
-    start_snødybde_cm: float,
+    start_snødybde_cm: float | None,
 ) -> pd.DataFrame:
     """Simulerer snøutvikling intervall for intervall (1t eller 6t)."""
-    snødybde_mm = start_snødybde_cm * 10
+    snødybde_mm = start_snødybde_cm * 10 if start_snødybde_cm is not None else float("nan")
     rader: list[dict] = []
 
     for iv in intervaller:
@@ -216,9 +271,9 @@ def simuler_snøprognose(
         ny_snø_mm   = nedbør * faktor
         # Kan ikke smelte mer snø enn det som finnes (eksisterende + nysnø i intervallet)
         tilgjengelig_mm = snødybde_mm + ny_snø_mm
-        smelting_mm = min(beregn_smelting(temp, timer), tilgjengelig_mm)
+        smelting_mm = min(beregn_smelting(temp, timer), tilgjengelig_mm) if math.isfinite(tilgjengelig_mm) else float("nan")
 
-        snødybde_mm = max(0.0, tilgjengelig_mm - smelting_mm)
+        snødybde_mm = max(0.0, tilgjengelig_mm - smelting_mm) if math.isfinite(smelting_mm) else float("nan")
 
         rader.append({
             "kilde":        iv.get("kilde", "yr"),
@@ -389,8 +444,7 @@ def main() -> None:
         # 1) Observert snødybde
         snødybde_cm = hent_snødybde_frost(config["frost_id"], session=session, auth=auth)
         if snødybde_cm is None:
-            snødybde_cm = 0.0
-            print(f"  Bruker startverdi: {snødybde_cm} cm (ingen Frost-data)")
+            print("  Mangler startdybde. Bare nysnø, ikke total snødybde, kan beregnes.")
         else:
             print(f"  Startverdi snødybde: {snødybde_cm} cm")
 

@@ -136,7 +136,7 @@ document.addEventListener('DOMContentLoaded',()=>{
     buttons.forEach(b=>b.setAttribute('aria-pressed',String(+b.dataset.hours===hours)));
     if(!data)return;
     const start=data.modell.startdybde;
-    const known=start.kilde!=='Frost'||start.stasjon_cm!=null;
+    const known=data.sammendrag.start_snødybde_cm!=null&&(start.kilde!=='Frost'||start.stasjon_cm!=null);
     const base=known?data.sammendrag.start_snødybde_cm:null;
     const spans=[];
     let elapsed=0,fresh=0;

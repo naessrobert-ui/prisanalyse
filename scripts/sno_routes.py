@@ -220,36 +220,6 @@ def _hent_frost_historikk(stasjon_id: str, timer: int = 24) -> list:
         traceback.print_exc()
         return []
 
-def _hent_frost_sno_na(stasjon_id: str) -> Optional[float]:
-    """Siste snødybde fra Frost."""
-    try:
-        client_id     = os.getenv("FROST_CLIENT_ID", "")
-        client_secret = os.getenv("FROST_CLIENT_SECRET", "")
-        if not client_id:
-            return None
-        r = requests.get(
-            f"{FROST_BASE_URL}/observations/v0.jsonld",
-            auth=(client_id, client_secret),
-            params={
-                "sources":       stasjon_id,
-                "referencetime": "latest",
-                "elements":      "surface_snow_thickness",
-                "limit":         1,
-            },
-            timeout=FROST_TIMEOUT,
-        )
-        if r.status_code != 200:
-            return None
-        data = r.json().get("data", [])
-        if not data:
-            return None
-        for obs in data[0].get("observations", []):
-            if obs.get("elementId") == "surface_snow_thickness":
-                return obs.get("value")
-        return None
-    except Exception:
-        return None
-
 # ── AI-tolkning ───────────────────────────────────────────────────────────────
 _AI_PROMPT = """Du er en lokal værvakt som skriver engasjerende meldinger til en hytteeier.
 Skriv naturlig, muntlig norsk bokmål.
@@ -264,6 +234,8 @@ Svar KUN med gyldig JSON (ingen markdown):
 5. icon: ⛷️ 🎿 ☀️ 🌨️ 🌧️ 🌫️ 🥶 💧""".strip()
 
 def _ai_tolkning(sno_data: dict, sno_na: Optional[float]) -> dict:
+    if sno_na is None:
+        return {"verdict": "Mangler snødybdemåling", "detail": "Nysnø kan anslås fra værvarselet, men skiføret kan ikke bedømmes fra snødybden.", "snow_quality": "Ukjent", "badge_color": "amber", "icon": "🏔️"}
     if not ANTHROPIC_API_KEY or not sno_data:
         return {"verdict": "Henter data...", "detail": "", "snow_quality": "Ukjent",
                 "badge_color": "amber", "icon": "🏔️"}
@@ -316,14 +288,9 @@ def _refresh_status(stasjon_id: str, lat: float, lon: float):
         return
     _REFRESHING.add(stasjon_id)
     try:
-        import concurrent.futures
-        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as ex:
-            fut_sno    = ex.submit(_hent_snovarsel, lat, lon, stasjon_id)
-            fut_sno_na = ex.submit(_hent_frost_sno_na, stasjon_id)
-            sno_data = fut_sno.result(timeout=60)
-            sno_na   = fut_sno_na.result(timeout=20)
-
-        s        = sno_data.get("sammendrag", {})
+        sno_data = _hent_snovarsel(lat, lon, stasjon_id)
+        s = sno_data.get("sammendrag", {})
+        sno_na = s.get("start_snødybde_cm")
 
         # Bygg payload uten AI først – returner raskt
         payload = _build_payload({}, sno_data, sno_na, s)
@@ -335,7 +302,7 @@ def _refresh_status(stasjon_id: str, lat: float, lon: float):
         # Kjør AI i bakgrunnen og oppdater cachen
         import threading
         def _ai_update():
-            tolkning = _ai_tolkning(sno_data, sno_na or s.get("start_snødybde_cm"))
+            tolkning = _ai_tolkning(sno_data, sno_na if sno_na is not None else s.get("start_snødybde_cm"))
             payload_med_ai = _build_payload(tolkning, sno_data, sno_na, s)
             _STATUS_CACHE[stasjon_id] = {
                 "expires_at": time.time() + _CACHE_TTL,
@@ -355,7 +322,8 @@ def _build_payload(tolkning: dict, sno_data: dict, sno_na, s: dict) -> dict:
         "hentet":   datetime.now().isoformat(timespec="seconds"),
         "tolkning": tolkning,
         "sno": {
-            "dybde_cm":      sno_na or s.get("start_snødybde_cm"),
+            "dybde_cm":      sno_na if sno_na is not None else s.get("start_snødybde_cm"),
+            "dybde_tekst":   ((sno_data.get("modell") or {}).get("startdybde") or {}).get("tekst"),
             "temp_na_c":     s.get("temperatur_nå_c"),
             "ny_sno_48t_cm": s.get("total_ny_snø_cm"),
             "min_temp_c":    s.get("min_temp_c"),
@@ -1737,7 +1705,7 @@ function init(){
     .then(r=>r.json())
     .then(d=>{
       renderStatus(d);
-      const harData = d.sno && d.sno.dybde_cm != null;
+      const harData = d.sno && d.intervaller && d.intervaller.length>0;
       const harAI   = d.tolkning && d.tolkning.verdict;
       if(!harData){
         setTimeout(init, 3000);       // Ingen data ennå – poll raskt
@@ -1772,8 +1740,8 @@ function renderStatus(d){
         </div>
       </div>`;
 
-    if(s.dybde_cm!=null) document.getElementById('m-dybde').textContent=s.dybde_cm+' cm';
-    if(s.ny_sno_48t_cm!=null) document.getElementById('m-dybde-sub').textContent='+'+s.ny_sno_48t_cm+' cm siste 48t';
+    document.getElementById('m-dybde').textContent=s.dybde_cm!=null?s.dybde_cm+' cm':'–';
+    document.getElementById('m-dybde-sub').textContent=s.dybde_tekst||'Mangler måling';
     document.getElementById('m-temp').textContent=fmtTemp(s.temp_na_c);
     if(s.min_temp_c!=null) document.getElementById('m-temp-sub').textContent=`min ${fmtTemp(s.min_temp_c)} / maks ${fmtTemp(s.maks_temp_c)}`;
     if(s.ny_sno_48t_cm!=null) document.getElementById('m-nysno').textContent=s.ny_sno_48t_cm+' cm';

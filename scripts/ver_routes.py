@@ -49,7 +49,7 @@ from snow_increase import (
     STASJONER,
     _env_auth,
     hent_intervaller,
-    hent_snødybde_frost,
+    hent_snømåling_frost,
     simuler_snøprognose,
     snøandel,
     snødybde_spenn,
@@ -701,8 +701,12 @@ def _hent_prognose_data(
     yr_place = Place(place.name, p_lat, p_lon, int(round(hoyde))) if hoyde is not None else place
 
     # 1) Startdybde: egen verdi, seNorge i ønsket høyde, eller stasjonsmålingen
-    stasjon_cm = hent_snødybde_frost(config["frost_id"], session=session, auth=auth)
-    start_info: dict[str, Any] = {"stasjon_cm": stasjon_cm, "stasjon_moh": stasjon_moh}
+    måling = hent_snømåling_frost(config["frost_id"], session=session, auth=auth)
+    stasjon_cm = måling["cm"] if måling is not None else None
+    start_info: dict[str, Any] = {"stasjon_cm": stasjon_cm, "stasjon_moh": stasjon_moh,
+                                "målt_tid": måling["målt_tid"] if måling else None,
+                                "alder_timer": måling["alder_timer"] if måling else None,
+                                "oppslag": måling["oppslag"] if måling else None}
     snødybde_cm: Optional[float] = None
     if startdybde_cm is not None and startdybde_cm >= 0:
         snødybde_cm = float(startdybde_cm)
@@ -714,13 +718,18 @@ def _hent_prognose_data(
             start_info.update(kilde="seNorge", senorge=sn,
                               tekst=f"seNorge (NVE) i {round(hoyde)} moh: {snødybde_cm:g} cm")
         else:
-            start_info["merknad"] = "seNorge svarte ikke, bruker stasjonsmålingen"
+            start_info["merknad"] = "seNorge svarte ikke; bruker siste stasjonsmåling hvis tilgjengelig"
     if snødybde_cm is None:
-        snødybde_cm = float(stasjon_cm) if stasjon_cm is not None else 0.0
+        snødybde_cm = stasjon_cm
         hvor = f" ({round(stasjon_moh)} moh)" if stasjon_moh else ""
-        start_info.update(kilde="Frost", tekst=(
-            f"Målt på {config['frost_id']}{hvor}: {snødybde_cm:g} cm" if stasjon_cm is not None
-            else f"Ingen måling fra {config['frost_id']}, starter på 0 cm"))
+        if måling is not None:
+            from zoneinfo import ZoneInfo
+            lokal = datetime.fromisoformat(måling["målt_tid"]).astimezone(ZoneInfo("Europe/Oslo"))
+            start_info.update(kilde="Frost", tekst=(
+                f"Sist målt {lokal:%d.%m. kl. %H:%M} på {config['frost_id']}{hvor}: {stasjon_cm:g} cm"))
+        else:
+            start_info.update(kilde="mangler", tekst="Mangler gyldig snødybdemåling siste 48 timer. Bare nysnø kan anslås.")
+    kjent_dybde = snødybde_cm is not None
 
     # 2) YR-varsel i ønsket høyde (MET korrigerer temperaturen), nedbør skalert
     faktor = sno_hoyde.nedbør_faktor(hoyde, stasjon_moh) if hoyde is not None else 1.0
@@ -751,8 +760,8 @@ def _hent_prognose_data(
 
     # 3) Simuler
     df = simuler_snøprognose(intervaller, snødybde_cm).copy()
-    lav, høy = snødybde_spenn(intervaller, snødybde_cm)
-    if len(lav) == len(df):
+    lav, høy = snødybde_spenn(intervaller, snødybde_cm) if kjent_dybde else ([], [])
+    if kjent_dybde and len(lav) == len(df):
         df["snødybde_lav_cm"] = [min(a, b) for a, b in zip(lav, høy)]
         df["snødybde_høy_cm"] = [max(a, b) for a, b in zip(lav, høy)]
 
@@ -881,7 +890,7 @@ def _hent_prognose_data(
             "maks_temp_c":       rad["maks_temp_c"],
             "total_nedbør_mm":   rad["total_nedbør_mm"],
             "total_ny_snø_mm":   rad["total_ny_snø_mm"],
-            "total_smelting_mm": rad["total_smelting_mm"],
+            "total_smelting_mm": rad["total_smelting_mm"] if kjent_dybde else None,
             "snødybde_slutt_cm": rad["snødybde_slutt_cm"],
             "vind_ms_snitt":     rad["vind_ms_snitt"],
             "vind_ms_maks":      rad["vind_ms_maks"],
@@ -892,6 +901,8 @@ def _hent_prognose_data(
 
     # 6) Nærprognose (neste 1t / 3t / 24t)
     def _snødybde_ved_timer(timer_frem: float) -> float:
+        if not kjent_dybde:
+            return float("nan")
         if df.empty:
             return float(snødybde_cm)
 
@@ -901,6 +912,7 @@ def _hent_prognose_data(
             return float(df["snødybde_cm"].iloc[-1])
         return float(treff.iloc[0]["snødybde_cm"])
 
+    base_for_regning = snødybde_cm if kjent_dybde else float("nan")
     snø_1t = _snødybde_ved_timer(1.0)
     snø_3t = _snødybde_ved_timer(3.0)
     snø_24t = _snødybde_ved_timer(24.0)
@@ -910,23 +922,23 @@ def _hent_prognose_data(
     sammendrag = {
         "start_snødybde_cm": snødybde_cm,
         "slutt_snødybde_cm": float(df["snødybde_cm"].iloc[-1]) if not df.empty else snødybde_cm,
-        "endring_cm":        round(float(df["snødybde_cm"].iloc[-1]) - snødybde_cm, 1) if not df.empty else 0,
+        "endring_cm":        round(float(df["snødybde_cm"].iloc[-1]) - base_for_regning, 1) if kjent_dybde and not df.empty else None,
         "snø_neste_time_cm": round(snø_1t, 1),
         "snø_neste_3t_cm":   round(snø_3t, 1),
         "snø_neste_døgn_cm": round(snø_24t, 1),
-        "endring_neste_time_cm": round(snø_1t - snødybde_cm, 1),
-        "endring_neste_3t_cm":   round(snø_3t - snødybde_cm, 1),
-        "endring_neste_døgn_cm": round(snø_24t - snødybde_cm, 1),
+        "endring_neste_time_cm": round(snø_1t - base_for_regning, 1),
+        "endring_neste_3t_cm":   round(snø_3t - base_for_regning, 1),
+        "endring_neste_døgn_cm": round(snø_24t - base_for_regning, 1),
         "total_nedbør_mm":   round(float(df_48["nedbør_mm"].sum()), 1),
         "total_ny_snø_mm":   round(float(df_48["ny_snø_mm"].sum()), 1),
         "total_ny_snø_cm":   round(float(df_48["ny_snø_mm"].sum()) / 10, 1),
-        "total_smelting_mm": round(float(df_48["smelting_mm"].sum()), 1),
+        "total_smelting_mm": round(float(df_48["smelting_mm"].sum()), 1) if kjent_dybde else None,
         "temperatur_nå_c":   round(float(df["temperatur_c"].iloc[0]), 1) if not df.empty else None,
         "min_temp_c":        round(float(df_48["temperatur_c"].min()), 1),
         "maks_temp_c":       round(float(df_48["temperatur_c"].max()), 1),
     }
 
-    return {
+    return _json_safe({
         "modell": {
             "høyde_moh":      round(mål_moh) if mål_moh is not None else None,
             "stasjon_moh":    stasjon_moh,
@@ -944,7 +956,7 @@ def _hent_prognose_data(
         "sammendrag":  sammendrag,
         "intervaller": intervall_data,
         "daglig":      daglig_data,
-    }
+    })
 
 
 def _weathernext_for(lat: float, lon: float) -> Optional[dict[str, Any]]:
@@ -1098,6 +1110,9 @@ def _kort_snodybde_kvamskogen() -> dict[str, Any]:
         "moh": data.get("moh"),
         "frost_id": data.get("frost_id"),
         "malt_cm": start.get("stasjon_cm"),
+        "malt_tid": start.get("målt_tid"),
+        "malt_alder_timer": start.get("alder_timer"),
+        "start_kilde": start.get("kilde"),
         "start_cm": sammendrag.get("start_snødybde_cm"),
         "start_tekst": start.get("tekst"),
         "neste_dogn_cm": sammendrag.get("snø_neste_døgn_cm"),
@@ -1358,7 +1373,7 @@ function renderModell(d){
   lines.push(`<b>Høyde:</b> ${m.høyde_moh!=null?m.høyde_moh+' moh':'stasjonens høyde'}`+
     (m.stasjon_moh!=null && m.høyde_moh!==m.stasjon_moh?` (stasjonen står på ${Math.round(m.stasjon_moh)} moh)`:''));
   lines.push(`<b>Startdybde:</b> ${st.tekst||'ukjent'}`+
-    (st.kilde!=='Frost' && st.stasjon_cm!=null?`. Stasjonen måler ${st.stasjon_cm} cm`:'')+
+    (st.kilde!=='Frost' && st.stasjon_cm!=null?`. Siste stasjonsmåling ${st.stasjon_cm} cm`:'')+
     (st.senorge&&st.senorge.cm_pr_100m!=null?`. seNorge rundt punktet: ${st.senorge.cm_pr_100m>0?'+':''}${st.senorge.cm_pr_100m} cm per 100 m`:'')+
     (st.merknad?`. ${st.merknad}`:''));
   if(m.nedbør_faktor && m.nedbør_faktor!==1) lines.push(`<b>Nedbør:</b> skalert ×${m.nedbør_faktor} for høyden (tommelfingerregel 5 % per 100 m)`);
@@ -1372,22 +1387,23 @@ function render(d){renderSummary(d);renderModell(d);renderSnowChart(d);renderTem
 function renderSummary(d){
   const s=d.sammendrag;
   const endring=s.endring_cm;
-  const fmtDelta=(v)=>`${v>=0?'+':''}${v}`;
-  const cls=(v)=>v>=0?'pos':'neg';
+  const fmtDelta=(v)=>v==null?'–':`${v>=0?'+':''}${v}`;
+  const fmtDepth=v=>v==null?'–':v;
+  const cls=(v)=>v==null?'':v>=0?'pos':'neg';
   const tempNow = s.temperatur_nå_c ?? 0;
   document.getElementById('sum-grid').innerHTML=`
-    <div class="sb ${cls(s.endring_neste_time_cm)}"><div class="v">${fmtDelta(s.endring_neste_time_cm)} cm</div><div class="l">Endring neste time</div><div class="m">Snødybde: ${s.snø_neste_time_cm} cm</div></div>
-    <div class="sb ${cls(s.endring_neste_3t_cm)}"><div class="v">${fmtDelta(s.endring_neste_3t_cm)} cm</div><div class="l">Endring neste 3 timer</div><div class="m">Snødybde: ${s.snø_neste_3t_cm} cm</div></div>
-    <div class="sb ${cls(s.endring_neste_døgn_cm)}"><div class="v">${fmtDelta(s.endring_neste_døgn_cm)} cm</div><div class="l">Endring neste døgn</div><div class="m">Snødybde: ${s.snø_neste_døgn_cm} cm</div></div>
-    <div class="sb snow"><div class="v">${s.start_snødybde_cm}</div><div class="l">Snødybde nå (cm)</div></div>
-    <div class="sb ${endring>=0?'pos':'neg'}"><div class="v">${endring>=0?'+':''}${endring}</div><div class="l">Endring (cm)</div></div>
-    <div class="sb snow"><div class="v">${s.slutt_snødybde_cm.toFixed(1)}</div><div class="l">Prognose slutt (cm)</div><div class="m">${d.modell&&d.modell.slutt?fmtDato(d.modell.slutt):''}</div></div>
+    <div class="sb ${cls(s.endring_neste_time_cm)}"><div class="v">${fmtDelta(s.endring_neste_time_cm)} cm</div><div class="l">Endring neste time</div><div class="m">Snødybde: ${fmtDepth(s.snø_neste_time_cm)} cm</div></div>
+    <div class="sb ${cls(s.endring_neste_3t_cm)}"><div class="v">${fmtDelta(s.endring_neste_3t_cm)} cm</div><div class="l">Endring neste 3 timer</div><div class="m">Snødybde: ${fmtDepth(s.snø_neste_3t_cm)} cm</div></div>
+    <div class="sb ${cls(s.endring_neste_døgn_cm)}"><div class="v">${fmtDelta(s.endring_neste_døgn_cm)} cm</div><div class="l">Endring neste døgn</div><div class="m">Snødybde: ${fmtDepth(s.snø_neste_døgn_cm)} cm</div></div>
+    <div class="sb snow"><div class="v">${fmtDepth(s.start_snødybde_cm)}</div><div class="l">Snødybde, start (cm)</div><div class="m">${(d.modell.startdybde||{}).tekst||""}</div></div>
+    <div class="sb ${endring>=0?'pos':'neg'}"><div class="v">${fmtDelta(endring)}</div><div class="l">Endring (cm)</div></div>
+    <div class="sb snow"><div class="v">${s.slutt_snødybde_cm==null?'–':s.slutt_snødybde_cm.toFixed(1)}</div><div class="l">Prognose slutt (cm)</div><div class="m">${d.modell&&d.modell.slutt?fmtDato(d.modell.slutt):''}</div></div>
     <div class="sb rain"><div class="v">${s.total_nedbør_mm}</div><div class="l">Nedbør 48t (mm)</div></div>
     <div class="sb snow"><div class="v">${s.total_ny_snø_cm.toFixed(1)}</div><div class="l">Ny snø 48t (cm)</div></div>
     <div class="sb warm"><div class="v">${s.maks_temp_c}°</div><div class="l">Maks temp</div></div>
     <div class="sb ${tempNow<=0?'cold':'warm'}"><div class="v">${tempNow>0?'+':''}${tempNow}°</div><div class="l">Temperatur nå</div></div>
     <div class="sb cold"><div class="v">${s.min_temp_c}°</div><div class="l">Min temp</div></div>
-    <div class="sb neg"><div class="v">${s.total_smelting_mm}</div><div class="l">Smelting 48t (mm)</div></div>`;
+    <div class="sb neg"><div class="v">${fmtDepth(s.total_smelting_mm)}</div><div class="l">Smelting 48t (mm)</div></div>`;
 }
 
 function renderSnowChart(d){
@@ -1398,7 +1414,7 @@ function renderSnowChart(d){
   // Venstre akse skaleres etter snødybden (ikke spennet), og nullpunktet
   // legges i samme høyde på begge aksene.
   const niceCeil=v=>{if(v<=0)return 1;const st=Math.pow(10,Math.floor(Math.log10(v)));return Math.ceil(v/st*2)/2*st;};
-  const sd=iv.map(x=>x.snødybde_cm||0), net=iv.map(x=>x.netto_mm||0);
+  const sd=iv.map(x=>x.snødybde_cm??null), net=iv.map(x=>x.netto_mm??null);
   const maxSd=Math.max(0,...sd);
   const yTop=niceCeil(Math.max(maxSd*1.4,maxSd+5,5));
   const nPos=Math.max(0,...net), nNeg=Math.max(0,...net.map(v=>-v));
@@ -1450,7 +1466,7 @@ function renderHourly(d){
       <div class="pr">${iv.nedbør_mm>0?iv.nedbør_mm+'mm':''}</div>
       <div class="sn">${iv.ny_snø_mm>0?'❄ '+(iv.ny_snø_mm/10).toFixed(1)+'cm':''}</div>
       <div class="pr">${iv.vind_ms!==null?'💨 '+iv.vind_ms+' m/s':''}</div>
-      <div class="sd">${iv.snødybde_cm}cm</div>
+      <div class="sd">${iv.snødybde_cm==null?'–':iv.snødybde_cm+'cm'}</div>
     </div>`;}
   el.innerHTML=html+'</div>';
 }
@@ -1467,7 +1483,7 @@ function renderDaily(d){
       <div class="dp">${dag.total_nedbør_mm>0?'💧 '+dag.total_nedbør_mm+'mm':''}</div>
       <div class="ds">${dag.total_ny_snø_mm>0?'❄ +'+(dag.total_ny_snø_mm/10).toFixed(1)+'cm':''}</div>
       <div class="dp">${dag.vind_ms_snitt!==null?'💨 '+dag.vind_ms_snitt+' m/s':''}</div>
-      <div class="dd">Snø: ${dag.snødybde_slutt_cm}cm</div>
+      <div class="dd">Snø: ${dag.snødybde_slutt_cm==null?'–':dag.snødybde_slutt_cm+'cm'}</div>
     </div>`;}
   document.getElementById('daily-grid').innerHTML=html;
 }

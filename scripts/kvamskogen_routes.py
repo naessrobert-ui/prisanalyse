@@ -573,7 +573,9 @@ def _ai_tolkning(sno_data: dict, loyper_data: dict, kamera_data: dict | None = N
 def _fallback_tolkning(sno_data: dict, loyper_data: dict) -> dict:
     s         = sno_data.get("sammendrag", {})
     temp      = s.get("temperatur_nå_c") or 0
-    dybde     = s.get("start_snødybde_cm") or 0
+    dybde     = s.get("start_snødybde_cm")
+    if dybde is None:
+        return {"verdict": "Mangler snødybdemåling", "detail": "Sjekk løypekartet og webkamera for forholdene. Nysnø kan anslås, men snødybden er ukjent.", "snow_quality": "Ukjent", "badge_color": "amber", "icon": "🏔️"}
     ny_sno    = s.get("total_ny_snø_cm") or 0
     preparert = loyper_data.get("freshly_groomed", 0)
 
@@ -705,6 +707,7 @@ def _build_payload(tolkning, sno_data, loyper_data, s, daglig, kamera_data=None)
         "tolkning": tolkning,
         "sno": {
             "dybde_cm":          s.get("start_snødybde_cm"),
+            "dybde_tekst":       ((sno_data.get("modell") or {}).get("startdybde") or {}).get("tekst"),
             "endring_1t_cm":     s.get("endring_neste_time_cm"),
             "endring_3t_cm":     s.get("endring_neste_3t_cm"),
             "endring_24t_cm":    s.get("endring_neste_døgn_cm"),
@@ -2666,7 +2669,7 @@ function init(){
     .then(r=>r.json())
     .then(d=>{
       renderStatus(d);
-      if(!d.sno||d.sno.dybde_cm==null){
+      if(!d.sno||!d.intervaller||!d.intervaller.length){
         setTimeout(init, 3000);
       } else {
         // Data er klart – sett opp periodisk refresh
@@ -2694,7 +2697,7 @@ function renderStatus(d){
 
   document.getElementById('hero').innerHTML=`<div class="hero-top"><div class="hero-icon">${t.icon||'🏔️'}</div><div class="hero-text"><div class="hero-verdict">${t.verdict||'Kvamskogen'}</div><div class="hero-detail">${detailHtml}</div>${skiSummaryHtml}<span class="hero-badge ${bc}">${t.snow_quality||'Ukjent'} skiføre</span></div></div>`;
   document.getElementById('m-dybde').textContent=s.dybde_cm!=null?s.dybde_cm+' cm':'–';
-  document.getElementById('m-dybde-sub').textContent=s.ny_sno_48t_cm!=null?'+'+s.ny_sno_48t_cm+' cm siste 48t':'';
+  document.getElementById('m-dybde-sub').textContent=s.dybde_tekst||'Mangler måling';
   document.getElementById('m-1t').textContent=fmtDelta(s.endring_1t_cm);
   document.getElementById('m-3t').textContent=fmtDelta(s.endring_3t_cm);
   document.getElementById('m-temp').textContent=fmtTemp(s.temp_na_c);
